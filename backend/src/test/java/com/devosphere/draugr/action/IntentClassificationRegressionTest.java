@@ -4706,4 +4706,23 @@ class IntentClassificationRegressionTest {
         assertEquals("COLLECT_WATER", classify("Collect water in the clay pot"));
         assertEquals("GATHER_CLAY", classify("gather clay"), "and clay is still dug");
     }
+
+    /** #991: unbanking contains the word "bank", and uncovering contains "cover the coals". */
+    @Test void unbankingIsNotBankingAgain() throws Exception {
+        for (String phrase : new String[]{"Unbank the fire.", "unbank the fire", "un-bank the coals",
+                "uncover the coals", "uncover the embers", "uncover the fire", "rake the ash off the coals",
+                "rake back the ash from the embers", "open up the fire", "open the fire up", "wake the coals",
+                "rouse the embers"})
+            assertEquals("UNBANK_FIRE", classify(phrase), phrase);
+        // The act it is the opposite of keeps every one of its words.
+        assertEquals("BANK_FIRE", classify("bank the fire for the night"));
+        assertEquals("BANK_FIRE", classify("cover the coals to keep the embers"));
+        assertEquals("BANK_FIRE", classify("rake the coals together and bank them"));
+        assertEquals("BANK_FIRE", classify("bank it for the night"));
+        assertEquals("BANK_FIRE", classify("damp it down"));
+        // And the neighbours: breathing on embers, killing the fire, feeding it.
+        assertEquals("LIGHT_FIRE", classify("blow on the embers"));
+        assertEquals("EXTINGUISH_FIRE", classify("put out the fire"));
+        assertEquals("FEED_FIRE", classify("feed the fire"));
+    }
 }

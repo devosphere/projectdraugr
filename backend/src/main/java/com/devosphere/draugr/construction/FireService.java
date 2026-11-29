@@ -183,10 +183,52 @@ public class FireService {
         // not free fuel: LEAST means a fire without the fuel for it simply does not get there, and banking a
         // fire that already burns longer than the cap must not shorten it — which is why fuel_minutes is
         // never lowered here.
-        jdbc.update("UPDATE fire_state SET fuel_minutes=GREATEST(fuel_minutes, LEAST(fuel_minutes+?,?)), banked=true, last_updated_at=? WHERE construction_id=?",
-            poker?130:90, poker?540:420, Timestamp.from(now),pit);
+        // HOW FAR THE SAME WOOD WAS STRETCHED (#991). Banking does not add wood. It makes the wood already
+        // there last longer, so the minutes it adds are ember-minutes. open_burn_ratio records what one of
+        // those is worth as open flame, so that uncovering the coals can give back exactly the burn the wood
+        // holds and no more. Banking an already banked fire compounds the ratio, because the wood is the same
+        // wood stretched twice. All right-hand sides read the OLD row, which is what makes this one statement.
+        jdbc.update("UPDATE fire_state SET open_burn_ratio=(CASE WHEN banked THEN open_burn_ratio ELSE 1 END) * fuel_minutes::numeric / GREATEST(fuel_minutes, LEAST(fuel_minutes+?,?)), " +
+                    "fuel_minutes=GREATEST(fuel_minutes, LEAST(fuel_minutes+?,?)), banked=true, last_updated_at=? WHERE construction_id=?",
+            poker?130:90, poker?540:420, poker?130:90, poker?540:420, Timestamp.from(now),pit);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'FIRE_BANKED','{}'::jsonb)",pit,Timestamp.from(now));
         return true;
+    }
+
+    /** What uncovering a hearth found (#991). */
+    public enum UnbankResult { OPENED, NOT_BANKED, DEAD, NO_FIRE }
+    public record Unbanked(UnbankResult result, int fuelMinutes) { }
+
+    /**
+     * Unbank a fire (#991): rake the ash back off the coals so they burn as an open fire again.
+     *
+     * <p>"Unbank the fire" used to bank it again, because the classifier found "bank" inside "unbank". Nothing
+     * could undo a banking except putting wood on.
+     *
+     * <p><b>It gives back the burn the wood holds, not the minutes banking added.</b> Those were ember-minutes:
+     * the same coals covered, burning slowly. Opening them up at the full banked figure would turn a
+     * 45-minute fire into nine hours of open flame for the price of raking it twice. {@code open_burn_ratio}
+     * reverses the stretch exactly, so banking and unbanking together never make wood. Coals that are still
+     * alive keep at least a minute, because they are visibly still alight. No fuel bonus applies here.
+     */
+    @Transactional
+    public Unbanked unbank(UUID location, Instant now) {
+        UUID pit = activeFirePit(location);
+        if (pit == null) {
+            // Distinguish a hearth that went out under its ash from ground with no hearth at all: the first is
+            // worth telling, because the Chronicle banked it expecting it to hold.
+            Boolean dead = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM fire_state fs JOIN construction_project cp ON cp.object_id=fs.construction_id " +
+                "JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND w.lifecycle_state='ACTIVE' " +
+                "AND cp.state='COMPLETED' AND fs.active=false)", Boolean.class, location);
+            return new Unbanked(Boolean.TRUE.equals(dead) ? UnbankResult.DEAD : UnbankResult.NO_FIRE, 0);
+        }
+        boolean banked = Boolean.TRUE.equals(jdbc.queryForObject("SELECT banked FROM fire_state WHERE construction_id=?", Boolean.class, pit));
+        if (!banked) return new Unbanked(UnbankResult.NOT_BANKED, fuelMinutesHere(location));
+        jdbc.update("UPDATE fire_state SET fuel_minutes=GREATEST(1, FLOOR(fuel_minutes*open_burn_ratio))::int, banked=false, open_burn_ratio=1, last_updated_at=? WHERE construction_id=?",
+            Timestamp.from(now), pit);
+        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'FIRE_UNBANKED','{}'::jsonb)", pit, Timestamp.from(now));
+        return new Unbanked(UnbankResult.OPENED, fuelMinutesHere(location));
     }
     /**
      * Cook a raw food the Chronicle carries over an active fire here (#37, V396).
