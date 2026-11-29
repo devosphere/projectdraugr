@@ -708,7 +708,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles"):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -716,9 +716,9 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones"):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+            int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches"):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -6089,6 +6089,11 @@ public class ChronicleActionService {
         // which is what would let a verb govern across a noun it was not talking about.
         "plant", "green", "wild", "soft", "long", "short", "thin", "flat", "flexible", "inner", "outer",
         "raw", "spare", "few", "several", "plenty", "enough", "any", "all", "that", "this", "those", "these",
+        // AND THE WORDS A PLAYER REACHES FOR WHEN BEING PRECISE (#989/#1018). "Gather 4 FALLEN DRY branches
+        // from the immediate surroundings" missed the branch gatherer and was answered by combing the
+        // ground for two, while the blunter "gather dry branches" worked — so describing what you wanted
+        // more carefully got you less of it. Each of these can only qualify the thing named after it.
+        "fallen", "dead", "deadwood", "broken", "thick", "stout", "straight", "ripe", "standing",
         // "for" is how a taking verb reaches its object — forage FOR plant fibre, dig FOR clay, search FOR
         // flint. It was the single phrase of the 147 already held that this rule moved, which is as precise
         // a signpost as a missing word ever gets. "with" and "from" are deliberately NOT here: they are what
@@ -6198,6 +6203,11 @@ public class ChronicleActionService {
         return body.isEmpty() ? null : body;
     }
 
+    /** Is this word a number the player wrote as a count — "4 branches", "four branches"? */
+    static boolean isACount(String word) {
+        return word.matches("\\d{1,3}") || SPELLED_OUT.containsKey(word);
+    }
+
     static boolean makingGoverns(String value, String noun, String... verbs) {
         if (value == null) return false;
         String[] said = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().split(" ");
@@ -6206,7 +6216,16 @@ public class ChronicleActionService {
             if (!said[at].equals(noun)) continue;
             for (int back = at - 1; back >= 0 && at - back <= 4; back--) {
                 if (governing.contains(said[back])) return true;
-                if (!DECORATES_A_NOUN.contains(said[back])) break;
+                // A COUNT DECORATES A NOUN EXACTLY AS AN ADJECTIVE DOES (#989/#1018). This walk-back broke
+                // on any word not in DECORATES_A_NOUN, and a bare numeral is not in it — so STATING A
+                // QUANTITY CHANGED WHICH ACTION RAN. Measured live:
+                //
+                //   gather dry branches     -> GATHER_BRANCHES, "gather what dry wood it has to give"
+                //   gather 4 dry branches   -> FORAGE_GROUND,   "you comb the ground", 2 to hand
+                //
+                // The player who was precise got the worse answer, which is the opposite of what precision
+                // should buy. "four" breaks it the same way, so both forms are let through.
+                if (!DECORATES_A_NOUN.contains(said[back]) && !isACount(said[back])) break;
             }
         }
         return false;
@@ -8860,6 +8879,21 @@ public class ChronicleActionService {
         String n = m.group(1);
         int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
         return Math.max(1, Math.min(cap, asked));
+    }
+
+    /**
+     * WHY FEWER CAME BACK THAN WERE ASKED FOR (#989).
+     *
+     * <p>"Gather 4 fallen dry branches" returned three and said nothing about the fourth; "gather 3 loose
+     * field stones" returned two. The yields alone do not tell a player whether the ground was bare, their
+     * pack was full, or the request was simply ignored — and it WAS simply ignored, because nothing read
+     * the number at all. Now that the target is honoured, a shortfall has a reason and the reason is said.
+     */
+    private String shortOfWhatWasAsked(UUID chronicle, String itemKey, int asked, int got) {
+        if (asked <= 1 || got >= asked) return "";
+        return items.packIsFullOf(chronicle, itemKey)
+            ? " You meant to take " + asked + ", but there is no room left in the pack for more."
+            : " You meant to take " + asked + "; that is all this ground had loose within reach.";
     }
 
     private int gatherBonus(String text, UUID chronicle) {
