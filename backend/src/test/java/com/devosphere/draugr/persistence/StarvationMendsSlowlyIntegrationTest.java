@@ -174,6 +174,7 @@ class StarvationMendsSlowlyIntegrationTest {
      */
     private int mendedOverFourFedStretches(int startingStarvation) {
         UUID me = chronicle();
+        java.sql.Timestamp clockWas = pinTheClock(me);
         jdbc.update("UPDATE chronicle_physiology SET starvation_severity=?, energy_reserves=60, nutrition=60 " +
                     " WHERE chronicle_id=?", startingStarvation, me);
         for (int stretch = 0; stretch < 4; stretch++) {
@@ -190,7 +191,31 @@ class StarvationMendsSlowlyIntegrationTest {
         }
         int mended = startingStarvation - guts(me, "starvation_severity");
         retire(me);
+        restoreTheClock(clockWas);
         return mended;
+    }
+
+    /**
+     * THE SAME SKY FOR BOTH BODIES. The weather is a pure function of the clock (seed, date, hour), and the
+     * clock is seeded from the real now() -- so each comparison in this class measured its two bodies in two
+     * DIFFERENT stretches of weather, one after the other, in whatever month CI happened to run. On 29
+     * November that put colder hours under one of them and the comparison read shallow=2 deep=2: a statement
+     * about the weather, not about the rate of mending. Each measurement now starts from the same June
+     * morning, so the only thing that differs between the two bodies is what the test set.
+     */
+    private static final java.time.Instant MEASURED_FROM = java.time.Instant.parse("2031-06-10T08:00:00Z");
+
+    private java.sql.Timestamp pinTheClock(UUID me) {
+        java.sql.Timestamp was = jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1",
+            java.sql.Timestamp.class);
+        jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", java.sql.Timestamp.from(MEASURED_FROM));
+        jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update=? WHERE chronicle_id=?",
+            java.sql.Timestamp.from(MEASURED_FROM), me);
+        return was;
+    }
+
+    private void restoreTheClock(java.sql.Timestamp was) {
+        if (was != null) jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", was);
     }
 
     @Test void theDeeperTheDamageTheSlowerItMends() {
@@ -234,6 +259,7 @@ class StarvationMendsSlowlyIntegrationTest {
     /** Sixteen genuinely fed hours, with or without water and rest. */
     private int mendedOverTenFedHours(int startingStarvation, boolean parchedAndSleepless) {
         UUID me = chronicle();
+        java.sql.Timestamp clockWas = pinTheClock(me);
         jdbc.update("UPDATE chronicle_physiology SET starvation_severity=?, energy_reserves=60, nutrition=60, " +
                     " stomach_fullness_ml=0, stomach_kcal=0, illness_severity=0, injury_severity=0, " +
                     " blood_loss_ml=0 WHERE chronicle_id=?", startingStarvation, me);
@@ -247,6 +273,7 @@ class StarvationMendsSlowlyIntegrationTest {
         ticks.advanceBy(java.time.Duration.ofHours(FED_STRETCH_HOURS));
         int mended = startingStarvation - guts(me, "starvation_severity");
         retire(me);
+        restoreTheClock(clockWas);
         return mended;
     }
 
