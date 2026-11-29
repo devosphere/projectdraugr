@@ -231,9 +231,19 @@ public class PhysicalItemService {
     public String namedFoodInReach(UUID chronicle, String lowerText) {
         if (lowerText == null) return null;
         java.util.List<String[]> foods = reachableFoods(chronicle);
-        // The full name first, as the catalogue spells it or as its key reads.
+        // The full name first, as the catalogue spells it or as its key reads — AND IN THE PLURAL (#1004).
+        //
+        // Every rung of this ladder matched the singular only, while the REFUSAL path beside it understood
+        // plurals perfectly: `eat the ripe bramble berries` found no food here, and then
+        // foodTheSentenceAsksFor saw the standalone word "berries" (the head noun of Wild berries) and
+        // answered "there is none within reach" about six blackberries in the pack. A family word has two
+        // sides and only one of them had learned to count.
+        //
+        // `eat blackberries` is the same defect with a luckier ending: no standalone "berries" in that
+        // sentence, so the refusal did not fire either, and the generic fallback ate a blackberry BY CHANCE.
+        // It looked like it worked. It was not naming anything.
         String exact = foods.stream()
-            .filter(f -> lowerText.contains(f[0].replace("_", " ")) || lowerText.contains(f[1].toLowerCase(java.util.Locale.ROOT)))
+            .filter(f -> saysTheName(lowerText, f[0].replace("_", " ")) || saysTheName(lowerText, f[1].toLowerCase(java.util.Locale.ROOT)))
             .map(f -> f[0]).findFirst().orElse(null);
         if (exact != null) return exact;
         // ...THEN THE HEAD NOUN, which is the word a hungry person actually says (#37). Without this,
@@ -247,7 +257,9 @@ public class PhysicalItemService {
                 String name = f[1].toLowerCase(java.util.Locale.ROOT);
                 int cut = Math.max(name.lastIndexOf(' '), name.lastIndexOf('-'));
                 String head = cut < 0 ? name : name.substring(cut + 1);
-                return !head.isBlank() && padded.contains(" " + head + " ");
+                // Singular or plural (#1004): "eat the mushrooms" is the same request as "eat the mushroom".
+                return !head.isBlank()
+                    && (padded.contains(" " + head + " ") || padded.contains(" " + pluralOf(head) + " "));
             })
             .map(f -> f[0]).findFirst().orElse(null);
         if (byHead != null) return byHead;
@@ -264,15 +276,60 @@ public class PhysicalItemService {
         // Any whole word of the name will do, except the words that say how a food was PREPARED rather than what
         // it is -- otherwise `eat the dried fish` and `eat the smoked fish` would answer to each other. Asked of
         // the foods actually in reach, which is a handful, so this is a short list and not the whole catalogue.
-        return foods.stream()
+        String byWord = foods.stream()
             .filter(f -> namesIt(padded, f[1]))
             .map(f -> f[0]).findFirst().orElse(null);
+        if (byWord != null) return byWord;
+        // ...AND LAST, THE PLANT IT CAME FROM (#1004).
+        //
+        // The game itself said both names in one breath: "You gather 6 blackberry from the BRAMBLE BERRY
+        // growing here." It knows the plant is a bramble berry and that it yields blackberries; only this
+        // method did not. So `eat the ripe bramble berries`, submitted in the same breath as the gather that
+        // produced them, was refused.
+        //
+        // Not a special case for brambles: 123 plant-to-item pairs in this catalogue have a plant whose name
+        // differs from what it drops, across 102 plants. An onion plant yields a bulb, an oak yields acorns,
+        // a nettle yields leaves. A player who gathered from a plant by name has every reason to eat from it
+        // by the same name.
+        //
+        // LAST, deliberately. It is the broadest rung, so the item's own name always wins first: a sentence
+        // that names the food outright is never answered about the plant instead.
+        return plantNamedInReach(chronicle, padded, foods);
+    }
+
+    /**
+     * The food a reachable item came from, named by its PLANT rather than by itself (#1004).
+     *
+     * <p>Asked only of the foods actually in reach, so this is a handful of rows and not the whole flora
+     * catalogue, and the plant name is matched as whole words — singular or plural — never as a substring.
+     */
+    private String plantNamedInReach(UUID chronicle, String padded, java.util.List<String[]> foods) {
+        if (foods.isEmpty()) return null;
+        java.util.List<String> keys = foods.stream().map(f -> f[0]).toList();
+        // Placeholders rather than an array bind, which is how this file asks the question everywhere else.
+        String places = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
+        java.util.List<String[]> plants = jdbc.query(
+            "SELECT DISTINCT replace(fd.flora_key,'_',' '), fd.item_key FROM flora_drop fd " +
+            " WHERE fd.item_key IN (" + places + ") ORDER BY 1",
+            (rs, row) -> new String[]{rs.getString(1), rs.getString(2)},
+            keys.toArray());
+        for (String[] p : plants)
+            if (padded.contains(" " + p[0] + " ") || padded.contains(" " + pluralOf(p[0]) + " ")) return p[1];
+        return null;
+    }
+
+    /** Whether the sentence says this whole name, as written or in the plural (#1004). */
+    private static boolean saysTheName(String lowerText, String name) {
+        return lowerText.contains(name) || lowerText.contains(pluralOf(name));
     }
 
     /** Whether the sentence says any whole word of this thing's name that is part of WHAT it is. */
     private static boolean namesIt(String padded, String displayName) {
         for (String w : displayName.toLowerCase(java.util.Locale.ROOT).split("[ -]")) {
-            if (w.length() >= 3 && !HOW_IT_WAS_PREPARED.contains(w) && padded.contains(" " + w + " ")) return true;
+            if (w.length() < 3 || HOW_IT_WAS_PREPARED.contains(w)) continue;
+            // The plural as well as the singular (#1004): "eat the nettle leaves" and "eat the blackberries"
+            // name their foods exactly as plainly as the singular does.
+            if (padded.contains(" " + w + " ") || padded.contains(" " + pluralOf(w) + " ")) return true;
         }
         return false;
     }
@@ -4928,6 +4985,16 @@ public class PhysicalItemService {
         // Unchanged in the plural, which is its own trap: "two sheeps" is how a matcher gives itself away.
         if (name.endsWith("sheep") || name.endsWith("deer") || name.endsWith("trout")
             || name.endsWith("fish") || name.endsWith("swine")) return name;
+        // THE y THAT TURNS TO ies, which this rule could not say and the catalogue needs badly (#1004). Fourteen
+        // item names end in a consonant and a y, and THIRTEEN OF THEM ARE BERRIES — blackberry, cranberry,
+        // cloudberry, lingonberry, elderberry, bilberry, wild strawberry, wild cherry and the rest. A berry is
+        // the one food a player gathers by the handful and so almost always names in the plural, and "eat the
+        // blackberries" was asking for a thing this project could not spell.
+        //
+        // The preceding letter decides it: clay and honey take a plain s, and "claies" would be a new defect
+        // wearing a fix's clothes.
+        if (name.length() >= 2 && name.endsWith("y") && "aeiou".indexOf(name.charAt(name.length() - 2)) < 0)
+            return name.substring(0, name.length() - 1) + "ies";
         // And the ordinary rule for words an s cannot simply follow: fox -> foxes, thrush -> thrushes.
         if (name.endsWith("x") || name.endsWith("s") || name.endsWith("z")
             || name.endsWith("sh") || name.endsWith("ch")) return name + "es";
