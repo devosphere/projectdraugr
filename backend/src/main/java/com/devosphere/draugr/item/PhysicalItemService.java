@@ -3558,7 +3558,19 @@ public class PhysicalItemService {
             "SELECT item_key, quantity FROM material_process_input WHERE process_key=?", key);
         for (java.util.Map<String,Object> in : fixed)
             if (!hasAtLeastHere(chronicle, location, (String) in.get("item_key"), ((Number) in.get("quantity")).intValue())) {
-                String need = ((String) in.get("item_key")).replace('_', ' ');
+                // THE CATALOGUE'S WORD FOR IT, NOT THE KEY (#1012). This prettified the item_key into prose, and
+                // the either/or groups forty lines below have asked namedInTheCatalogue since #894 — one question
+                // with two readers, and only one of them was ever fixed.
+                //
+                // A runtime-authored item is what made it visible. The Architect scopes a new item per Chronicle
+                // by suffixing its key (RuntimeAuthoringService.insertScopedProcess: "_c" + the first eight hex
+                // digits of the chronicle id), so `bark_strips_ce830be15` became the sentence "You have not got
+                // enough bark strips ce830be15 within reach." The display_name was correct the whole time.
+                //
+                // It was never only an AI problem: 167 of 752 catalogued items have a display_name that the
+                // prettified key does not match, so a fifth of the catalogue was being named to the player by
+                // its database key.
+                String need = namedInTheCatalogue((String) in.get("item_key"));
                 String where = knownLocationOf(chronicle, (String) in.get("item_key"), location);
                 // Three situations, and there used to be two sentences (#37). A Chronicle holding two bundles of
                 // fibre for a three-bundle job was told "it lies wherever you last set it down, and you have not
