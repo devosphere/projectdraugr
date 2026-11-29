@@ -250,9 +250,26 @@ public class PhysicalItemService {
         }
         return false;
     }
-    /** Words in a thing's name that say how it was treated, not what it is. */
+    /**
+     * Words in a thing's name that say how it was treated, not what it is — and the joining words that say
+     * nothing at all.
+     *
+     * <p>⚠ "and" IS WHY THIS LIST HAD TO GROW (#993). {@link #namesIt} splits a display name on spaces AND
+     * HYPHENS, so "Bark-and-charcoal water filter" yielded the word {@code and} — three letters, so it
+     * cleared the length guard — and every sentence in the game containing the word "and" therefore named
+     * that filter. Measured live:
+     *
+     * <pre>
+     *   eat the bread and the cheese                    -> "You go looking for bark-and-charcoal water filter"
+     *   Remove the shell fragments and eat the kernels  -> the same
+     * </pre>
+     *
+     * <p>Which is to say every compound request in the game was answered by one obscure item. A joining word
+     * is not part of WHAT a thing is, and the hyphen is what made it look like one.
+     */
     private static final java.util.Set<String> HOW_IT_WAS_PREPARED = java.util.Set.of(
-        "dried", "salted", "smoked", "cooked", "raw", "fresh", "boiled", "roasted", "wild", "whole", "the");
+        "dried", "salted", "smoked", "cooked", "raw", "fresh", "boiled", "roasted", "wild", "whole", "the",
+        "and", "with", "for", "from", "its", "his", "her", "their", "that", "this");
 
     /**
      * The thing in reach that answers to a word the sentence says, by its display name, or null (#37).
