@@ -34,7 +34,7 @@ public class ChroniclePhysiologyService {
 
     @Transactional
     public void advanceTo(Instant now) {
-        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
+        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
             if (!rs.next()) return null;
             UUID id = rs.getObject(1, UUID.class);
             Timestamp ts = Timestamp.from(now);
@@ -54,6 +54,8 @@ public class ChroniclePhysiologyService {
             // stomachful of watercress fed a body as well as a stomachful of pemmican.
             int stomachKcal = rs.getInt(23);
             int digestRate  = Math.max(20, rs.getInt(24));
+            // The fractions these three had earned and could not keep (#997/#998).
+            double starvationCarry = rs.getDouble(25), reservesCarry = rs.getDouble(26), nutritionCarry = rs.getDouble(27);
             // Kept so the tick can account for what it changed, rather than only leaving the result (#960).
             final int reservesAtStart = reserves, starvationAtStart = starvation;
 
@@ -260,7 +262,8 @@ public class ChroniclePhysiologyService {
             // is starving, and that is a different thing -- which is the distinction #959 asks for and the
             // old single counter could not make.
             if (store < 0) {
-                starvation = clamp((int) Math.round(starvation + Math.min(-store, hours * 0.9) * 0.5));
+                Carried worse = integrate(starvation, starvationCarry, Math.min(-store, hours * 0.9) * 0.5, 0, 100);
+                starvation = worse.value(); starvationCarry = worse.carry();
                 store = 0;
             } else if (store > 0 && digested > 0 && starvation > 0) {
                 // AND IT MENDS, slowly, only while genuinely fed, and SLOWER THE DEEPER IT IS (#960: "Severe
@@ -274,9 +277,13 @@ public class ChroniclePhysiologyService {
                 double depth = 1.0 - Math.min(0.75, starvation / 140.0);
                 double kept = (water < 18 ? 1.0 : 0.45) * (sleepDebt < 20 ? 1.0 : 0.6);
                 double mend = hours * 0.11 * depth * kept;
-                starvation = clamp((int) Math.round(starvation - Math.min(mend, 4)));
+                Carried better = integrate(starvation, starvationCarry, -Math.min(mend, 4), 0, 100);
+                starvation = better.value(); starvationCarry = better.carry();
             }
-            reserves = clamp((int) Math.round(Math.min(100, store)));
+            // The store carries its fraction too: a five-minute act costs 0.07 of a point, and rounding
+            // that away made a body's whole upkeep depend on how finely the player sliced their play.
+            Carried kept2 = integrate(0, reservesCarry, Math.min(100, store), 0, 100);
+            reserves = kept2.value(); reservesCarry = kept2.carry();
 
             // NUTRITION follows what has actually been going in, over weeks rather than hours. Fed, it
             // climbs; unfed, it slips; and it moves slowly enough that a single good meal does not make a
@@ -290,7 +297,8 @@ public class ChroniclePhysiologyService {
                              : density >= 0.35 ? hours * 0.02
                              :                  -hours * 0.03;
             if (reserves == 0) dietDrift -= hours * 0.05;
-            nutrition = clamp((int) Math.round(nutrition + dietDrift));
+            Carried fed = integrate(nutrition, nutritionCarry, dietDrift, 0, 100);
+            nutrition = fed.value(); nutritionCarry = fed.carry();
 
             // AND ENERGY CANNOT EXCEED WHAT THERE IS TO SPEND (#960: starvation "must influence Health,
             // Energy, Condition..."). Energy is what a body can do right now and reserves are what it has to
@@ -357,7 +365,7 @@ public class ChroniclePhysiologyService {
                 jdbc.update("INSERT INTO chronicle_event (chronicle_id, occurred_at, event_type, payload) VALUES (?, ?, 'CHRONICLE_DIED', jsonb_build_object('cause', ?))", id, ts, cause);
                 jdbc.update("INSERT INTO world_event (occurred_at, event_type, aggregate_id, payload) VALUES (?, 'CHRONICLE_DIED', ?, jsonb_build_object('cause', ?))", ts, id, cause);
             } else {
-                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=? WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, id);
+                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=? WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, id);
                 // ONE BODY, ONE READING (#957). These locals are the body as this tick leaves it, so the label and the
                 // death check above are now looking at the same fourteen numbers rather than three and seven.
                 Vitals ticked = new Vitals(injury, illness, bloodLoss, core, food, water, energy, sleepDebt, wetness, hygiene, bladder, bowel, pain, stress, fullness, reserves, nutrition, starvation);
@@ -760,7 +768,14 @@ public class ChroniclePhysiologyService {
      * settled onto the bare ground. The bed was in the recovery arithmetic the whole time and in none of
      * the words.
      */
-    public record Slept(boolean sheltered, boolean bedded) { }
+    /**
+     * @param heldBackByHunger the store, not the night, is what limited the rest (#999). A body with nothing
+     *        left to burn cannot wake rested however good the bed was, and the words must not say otherwise.
+     */
+    public record Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger) {
+        /** Older callers that only ever asked about the night itself. */
+        public Slept(boolean sheltered, boolean bedded) { this(sheltered, bedded, false); }
+    }
 
     public Slept sleep(UUID chronicleId, int minutes) {
         double hours = minutes / 60.0;
@@ -795,9 +810,33 @@ public class ChroniclePhysiologyService {
         // climbs out faster on a better bed. Bounded at two thirds of a degree a night, because a bed is a
         // bed and not a fire.
         double groundWarmth = Math.min(0.66, hours * 0.02 * comfort);
-        jdbc.update("UPDATE chronicle_physiology SET sleep_debt_hours=GREATEST(0,sleep_debt_hours-?),energy_level=LEAST(100,energy_level+?),pain_level=GREATEST(0,pain_level-?),stress_level=GREATEST(0,stress_level-?),wetness_level=GREATEST(0,wetness_level-?),core_temperature_c=LEAST(37.0,core_temperature_c+?) WHERE chronicle_id=?", hours * 1.1 * recovery, Math.max(1, (int)Math.round(hours * 12 * recovery)), Math.max(0, (int)Math.round(hours * 1.5 * recovery)), Math.max(0, (int)Math.round(hours * 3 * recovery)), drying, java.math.BigDecimal.valueOf(groundWarmth), chronicleId);
+        // SLEEP CANNOT GRANT WHAT THE TICK WILL TAKE BACK (#999). advanceTo holds energy to
+        // `20 + reserves * 0.8` (and to 35 once starvation passes 60), and this went straight to
+        // LEAST(100, ...) without it — so four hours on a good bed with an empty store added 89 energy and
+        // the very next update clamped it to 20. The player was told the deep tiredness had gone out of
+        // their limbs and then watched it come back for no reason they could see.
+        //
+        // The same ceiling is applied here, so what sleep gives is what the body keeps. It is a CEILING on
+        // the gain and never a cut: a body already above it is left where it is, because taking energy away
+        // is the tick's business and not the bed's.
+        int before = jdbc.queryForObject(
+            "SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicleId);
+        jdbc.update("UPDATE chronicle_physiology SET sleep_debt_hours=GREATEST(0,sleep_debt_hours-?)," +
+                    " energy_level=GREATEST(energy_level, LEAST(energy_level+?, LEAST(100," +
+                    "     20 + ROUND(energy_reserves*0.8)," +
+                    "     CASE WHEN starvation_severity >= 60 THEN 35 ELSE 100 END)))," +
+                    " pain_level=GREATEST(0,pain_level-?),stress_level=GREATEST(0,stress_level-?)," +
+                    " wetness_level=GREATEST(0,wetness_level-?)," +
+                    " core_temperature_c=LEAST(37.0,core_temperature_c+?) WHERE chronicle_id=?",
+            hours * 1.1 * recovery, Math.max(1, (int)Math.round(hours * 12 * recovery)),
+            Math.max(0, (int)Math.round(hours * 1.5 * recovery)), Math.max(0, (int)Math.round(hours * 3 * recovery)),
+            drying, java.math.BigDecimal.valueOf(groundWarmth), chronicleId);
+        int after = jdbc.queryForObject(
+            "SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicleId);
+        // Held back only if the bed had more to give than the body could hold.
+        boolean hungerHeldItBack = after - before < Math.max(1, (int) Math.round(hours * 12 * recovery));
         refreshBody(chronicleId);
-        return new Slept(safe, bed);
+        return new Slept(safe, bed, hungerHeldItBack);
     }
     /**
      * WHERE AN INJURY LANDED (#37). The ticket's complaint was that "how is my leg" and "how are my feet"
@@ -1135,6 +1174,33 @@ public class ChroniclePhysiologyService {
     private static String bladder(int value) { return value >= 90 ? "Critical" : value >= 70 ? "Urgent" : value >= 45 ? "Need to Urinate" : value <= 5 ? "Empty" : "Comfortable"; }
     private static String bowel(int value) { return value >= 90 ? "Critical" : value >= 70 ? "Urgent" : value >= 45 ? "Need Relief" : value <= 5 ? "Empty" : "Normal"; }
     private static String hygiene(int value) { return value >= 80 ? "Clean" : value >= 55 ? "Normal" : value >= 30 ? "Dirty" : value >= 10 ? "Filthy" : "Hazardous"; }
+    /**
+     * A VALUE THAT MOVES IN FRACTIONS, INTEGRATED WITHOUT LOSING THEM (#997/#998).
+     *
+     * <p>starvation, reserves and nutrition are integers that drift by hundredths of a point an hour, and
+     * the tick used to {@code Math.round} each of them at the end of every update with nothing carrying the
+     * remainder. That made the arithmetic depend on how the player cut their play into actions: four
+     * four-hour updates mended nothing where one sixteen-hour update mended two points, because each
+     * 0.39 was thrown away as it was earned.
+     *
+     * <p>So the whole part goes in the column and the fraction goes in the carry, and the next update picks
+     * it up. {@code floor} rather than {@code round}, because a carry is by definition what is left BELOW
+     * the whole number — rounding up would hand the body a fraction it had not earned and then take it
+     * away again on the next pass.
+     *
+     * <p>At a bound the carry is dropped: a body pinned at nought starvation is not quietly accruing
+     * credit toward minus one, and one pinned at a hundred is not accruing toward a hundred and one.
+     */
+    record Carried(int value, double carry) { }
+
+    static Carried integrate(int value, double carry, double delta, int floor, int ceiling) {
+        double exact = value + carry + delta;
+        if (exact <= floor)   return new Carried(floor, 0);
+        if (exact >= ceiling) return new Carried(ceiling, 0);
+        int whole = (int) Math.floor(exact);
+        return new Carried(whole, exact - whole);
+    }
+
     private static int clamp(int value) { return Math.max(0, Math.min(100, value)); }
     /**
      * The one-word state of the body (#913).

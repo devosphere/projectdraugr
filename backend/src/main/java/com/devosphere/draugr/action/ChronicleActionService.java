@@ -691,7 +691,7 @@ public class ChronicleActionService {
         // tiredness lifted" to a body the cold had already killed, and the coda then blamed the cold.
         else if (intent == Intent.SLEEP) {
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
-            perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes));
+            perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes), slept.heldBackByHunger());
             perception += bittenWhileStill(chronicle, resolvedAt, minutes);
             // Stock left loose overnight are what predators come for (#108). A sleep spans the dark hours, so this
             // is where an unpenned herd is thinned — and waking to a gap in the flock is how a keeper learns of it.
@@ -8850,6 +8850,31 @@ public class ChronicleActionService {
      * of them the night had.
      */
     static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span) {
+        return sleepNarration(survived, sheltered, bedded, span, false);
+    }
+
+    /**
+     * AND A NIGHT CANNOT PROMISE WHAT THE BODY HAD NOTHING TO PAY FOR (#999/#1019).
+     *
+     * <p>Every line below said the deep tiredness had gone out of the limbs, and said it to a Chronicle
+     * whose store was empty — who woke, by the very next tick, exactly as tired as they lay down. The bed
+     * and the roof were real and are still described; what is added is the reason the rest did not take.
+     * The hunger is named, not the number, because the Body HUD is where numbers belong.
+     */
+    static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
+                                 boolean heldBackByHunger) {
+        if (survived && heldBackByHunger) {
+            String night = sheltered && bedded ? "You lie down under cover, up off the cold ground, and sleep for " + span + "."
+                         : sheltered ? "You lie down under cover and sleep for " + span + "."
+                         : bedded ? "You stretch out on your bedding, up off the cold earth, and sleep through " + span + "."
+                         : "You settle onto the bare ground and drift through " + span + " of broken, shallow sleep.";
+            return night + " You wake, and the tiredness is still in you. There is nothing in the body to"
+                + " mend with: sleep cannot stand in for a meal, and no bed will make it.";
+        }
+        return sleepNarrationWithRest(survived, sheltered, bedded, span);
+    }
+
+    private static String sleepNarrationWithRest(boolean survived, boolean sheltered, boolean bedded, String span) {
         if (!survived) return "You lie down and let sleep close over you, and somewhere within " + span
             + " you slip beyond waking.";
         if (sheltered && bedded) return "You lie down under cover, up off the cold ground, and let sleep take you for "
