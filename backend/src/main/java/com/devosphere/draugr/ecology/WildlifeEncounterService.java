@@ -2325,15 +2325,29 @@ public class WildlifeEncounterService {
         }
         // The longer it has stood, the likelier it has caught — up to a point.
         int chance = (int) Math.min(70, 15 + hoursOut * 6);
-        if (Math.floorMod(action.hashCode(), 100) >= chance) {
+        // WHETHER IT HAS CAUGHT IS A FACT ABOUT THE TRAP, NOT ABOUT LOOKING AT IT (#1026).
+        //
+        // This drew on action.hashCode(), and every check is a NEW action — so each look was an independent
+        // roll at a chance that climbs to 70%. A Chronicle standing over an aged snare could check it ten
+        // times and have ten chances at it. The trap was not catching; the checking was.
+        //
+        // Keyed on the trap and the hour instead. Two looks in the same hour see the same trap in the same
+        // state, because that is what looking twice at a thing does; an hour later the draw is new and the
+        // chance is higher, because the trap has stood an hour longer. #1026 allows exactly this — "lazy
+        // resolution on access is acceptable if equivalent to elapsed-time simulation and cannot be exploited
+        // by repeatedly checking" — and the old key failed the second half of that sentence.
+        if (Math.floorMod((trapId + ":" + hoursOut).hashCode(), 100) >= chance) {
             jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trapId);
             return new EncounterResult("PARTIAL","The trap is exactly as you set it. Nothing has come to it yet.");
         }
         // Half of what a made trap takes is its quarry, when its quarry lives here; the rest is whatever else the
         // throat lets in — a crayfish trap does take the odd minnow or dace, and that is honest bycatch.
-        String caught = !quarry.isEmpty() && Math.floorMod(action.hashCode() >>> 12, 2) == 0
-            ? quarry.get(Math.floorMod(action.hashCode() >>> 14, quarry.size()))
-            : prey.get(Math.floorMod(action.hashCode() >>> 4, prey.size()));
+        // Keyed on the trap and the hour for the same reason as the chance above (#1026): WHAT walked into a
+        // trap is a fact about the trap, and must not be redrawn by the act of looking at it.
+        int seed = (trapId + ":" + hoursOut).hashCode();
+        String caught = !quarry.isEmpty() && Math.floorMod(seed >>> 12, 2) == 0
+            ? quarry.get(Math.floorMod(seed >>> 14, quarry.size()))
+            : prey.get(Math.floorMod(seed >>> 4, prey.size()));
         takeSpeciesDrops(chronicle, caught, at);
         if (aquatic) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); }
         else { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); }
