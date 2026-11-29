@@ -46,6 +46,18 @@ class AFatalSleepDoesNotWakeTest {
             for (boolean sheltered : new boolean[]{true, false})
                 for (boolean bedded : new boolean[]{true, false})
                     policy.validate(ChronicleActionService.sleepNarration(survived, sheltered, bedded, "an hour and 30 minutes"));
+
+        // AND EVERY NIGHT THE BODY CAN WAKE FROM (#999, #1019). This loop covered the four-argument overload
+        // only, so the sentences a player actually reads now — the hunger admission and the two cold ones —
+        // were outside the policy it exists to enforce. A guard that does not cover the live path is not a
+        // guard. Six temperatures times hunger times the four arrangements times survival.
+        for (String warmth : new String[]{"Hypothermic", "Cold", "Comfortable", "Warm", "Hot", "Hyperthermic"})
+            for (boolean hungry : new boolean[]{true, false})
+                for (boolean survived : new boolean[]{true, false})
+                    for (boolean sheltered : new boolean[]{true, false})
+                        for (boolean bedded : new boolean[]{true, false})
+                            policy.validate(ChronicleActionService.sleepNarration(
+                                survived, sheltered, bedded, "4 hours", hungry, warmth));
     }
     /**
      * FOUR KINDS OF NIGHT, NOT TWO (#893). A Chronicle who had gathered reeds, worked them into a pallet and
