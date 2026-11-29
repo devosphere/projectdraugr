@@ -4045,7 +4045,11 @@ public class ChronicleActionService {
            // it answered "the wrong ground for it" and the catalogued willow_branch was taken by no act at all.
            // Coppicing is the act that cuts withies from a named willow stand (#906), with the blade and rest it
            // already asks for. Bark stays with bark-stripping, and a sentence that is a process keeps its process.
+           // AND COPPICING IS CUTTING LIVE STEMS SO THEY GROW BACK (#1018). A sentence about DEAD willow
+           // branches is firewood gathering: nothing regrows from a dead limb, and the player who said
+           // "cut small dead willow branches with the stone knife" was asking for fuel, not for withies.
            ||(value.contains("willow")&&!value.contains("bark")&&!value.contains("bast")
+              &&!word(value,"dead")&&!value.contains("deadwood")&&!word(value,"dry")&&!word(value,"fallen")
               &&(value.contains("branch")||value.contains("bough")||value.contains("withy")||value.contains("withies")
                  ||word(value,"rod")||word(value,"rods")||word(value,"pole")||word(value,"poles")||value.contains("wand"))
               &&(value.contains("gather")||value.contains("collect")||value.contains("forage")||value.contains("harvest")
@@ -4488,6 +4492,15 @@ public class ChronicleActionService {
                         ||((value.startsWith("gather")||value.startsWith("collect")||value.startsWith("forage"))
                            &&(value.contains("plant fiber")||value.contains("plant fibre"))))) return Intent.GATHER_FIBER;
         if(gatherVerb&&gatheringGoverns(value,"branch","branches","stick","sticks","deadwood","firewood","kindling")) return Intent.GATHER_BRANCHES;
+        // AND TAKING DEAD WOOD IS TAKING FIREWOOD, whatever tree it is named after (#1018). "cut small dead
+        // willow branches with the stone knife" reached COPPICE — which is cutting LIVE stems so they grow
+        // back, and nothing regrows from a dead limb — and once that was corrected it reached nothing at
+        // all, because the tree's name sits between the verb and the noun. The wood being dead is the whole
+        // point of the sentence, so that is what it is read by rather than by a list of tree names.
+        if(gatherVerb&&(value.contains("deadwood")
+            ||((word(value,"dead")||word(value,"dry")||word(value,"fallen")||value.contains("wind-broken"))
+               &&(value.contains("branch")||value.contains("branches")||word(value,"wood")
+                  ||word(value,"limb")||word(value,"limbs")||word(value,"stick")||word(value,"sticks"))))) return Intent.GATHER_BRANCHES;
         if(gatherVerb&&gatheringGoverns(value,"berry","berries")) return Intent.GATHER_BERRIES;
         if(gatherVerb&&gatheringGoverns(value,"stone","stones","rock","rocks","pebble","pebbles")&&!value.contains("slab")&&!items.actionMatchesProcess(action)) return Intent.GATHER_STONE;
         // WASH is BODY washing (#32) — scoped to the self so "wash the sediment / rinse the fleece / pan the
