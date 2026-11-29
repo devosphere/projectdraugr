@@ -6045,11 +6045,59 @@ public class PhysicalItemService {
         }
     }
 
+    /**
+     * The colony the sentence names which THIS ground, or this season, does not hold (#1009) — or null when the
+     * sentence names nothing, or names something that is genuinely here.
+     *
+     * <p>Says WHICH of the two it is, because they ask different things of the player: wrong country means go
+     * somewhere else, wrong season means come back. A creature that is simply absent from the catalogue is not
+     * this method's business — the generic "nothing worth taking here" below still answers that.
+     */
+    private String theNamedColonyThisGroundLacks(String lower, String intent, String biome, String season) {
+        java.util.List<java.util.Map<String,Object>> all = jdbc.queryForList(
+            "SELECT colony_kind, biome_affinity, season_active FROM insect_colony_kind " +
+            " WHERE harvest_intent = ? ORDER BY colony_kind", intent);
+        for (java.util.Map<String,Object> k : all) {
+            if (!namedIn(lower, k)) continue;
+            boolean here = ((String) k.get("biome_affinity")).contains(biome);
+            boolean now = "ALL".equals(k.get("season_active"))
+                || ((String) k.get("season_active")).contains(season);
+            if (here && now) return null;   // named, and really here: the ordinary path answers it
+            String what = creatureOf((String) k.get("colony_kind"));
+            return here
+                ? "You go looking for " + pluralOf(what) + ", and this is the wrong time of year for them. "
+                  + "None are stirring on this ground until the season turns."
+                : "You go looking for " + pluralOf(what) + ", and there are none on this ground. Other things "
+                  + "live here, but they are not what you asked for.";
+        }
+        return null;
+    }
+
     /** Does the action name this colony — by its own word, with the kind of place it is left off? */
     private static boolean namedIn(String lower, java.util.Map<String,Object> kind) {
-        return lower.contains(((String) kind.get("colony_kind")).replace("_", " ")
+        return saysTheCreature(lower, creatureOf((String) kind.get("colony_kind")));
+    }
+
+    /** The creature in a colony kind's name, with the kind of place left off: ant_colony -> "ant". */
+    private static String creatureOf(String colonyKind) {
+        return colonyKind.replace("_", " ")
             .replace(" colony", "").replace(" swarm", "").replace(" patch", "").replace(" den", "")
-            .replace(" nest", "").replace(" bed", "").replace(" shallows", "").replace(" hive", ""));
+            .replace(" nest", "").replace(" bed", "").replace(" shallows", "").replace(" hive", "");
+    }
+
+    /**
+     * Whether the sentence names this creature, AS A WHOLE WORD and in either number (#1009).
+     *
+     * <p>This asked {@code lower.contains(creature)}, and the shortest creature in the catalogue is <b>ant</b> —
+     * which sits inside PLANT, WANT, ANTLER and DISTANT. While the answer only chose between colonies already
+     * present it was a quiet mis-preference: "collect grubs from the plant" would have worked the ant colony.
+     * Now that the same question can REFUSE a request, a substring match would refuse the wrong ones, so both
+     * readers go through here and cannot drift apart. The classifier has used a word boundary for "ant" all
+     * along; this is the catalogue side of the rule it already follows.
+     */
+    private static boolean saysTheCreature(String lower, String creature) {
+        String padded = " " + lower.replaceAll("[^a-z0-9]+", " ").trim() + " ";
+        return padded.contains(" " + creature + " ") || padded.contains(" " + pluralOf(creature) + " ");
     }
 
     /** Has this colony been worked recently enough that there is nothing yet to take? */
@@ -6130,6 +6178,25 @@ public class PhysicalItemService {
             "WHERE ck.harvest_intent=? AND ck.biome_affinity ILIKE ? " +
             "AND (ck.season_active='ALL' OR ck.season_active ILIKE ?) " +
             "ORDER BY ck.colony_kind", location, location, intent, "%" + biome + "%", "%" + season + "%");
+        // THE INSECT THE PLAYER NAMED, WHEN THIS GROUND HAS NONE OF IT (#1009).
+        //
+        // `collect grasshoppers` on a highland tile was answered "You take chitin fragment from the ant colony,
+        // and the colony makes you pay for it before you withdraw." The grasshopper was filtered out by the
+        // candidate query above, so the "prefer the colony the player named" step below never saw it, and the
+        // first workable kind on that ground is the ant colony — with its chitin and its sting, neither of
+        // which was asked for.
+        //
+        // V487 fixes the data that made this particular substitution possible. THIS fixes the substitution
+        // itself, which is what the ticket actually asks for: naming an insect the ground does not hold must be
+        // refused, and refused with the reason, rather than quietly answered about a different creature. The
+        // method already refuses to substitute for a NAMED colony that is worked out, and for one that needs a
+        // tool the Chronicle has not got — it simply could not see a named colony that was never a candidate.
+        //
+        // Asked only of colonies with the SAME harvest_intent, so each act speaks about its own creatures and
+        // `raid the hive` is never refused on account of a grasshopper.
+        String unavailable = theNamedColonyThisGroundLacks(lower, intent, biome, season);
+        if (unavailable != null) return new InsectHarvest("FAILED", unavailable, 0, null);
+
         if (kinds.isEmpty()) {
             return new InsectHarvest("FAILED", intent.equals("RAID_HIVE")
                 ? "You search for a hive or nest to raid, but find none here to work."
