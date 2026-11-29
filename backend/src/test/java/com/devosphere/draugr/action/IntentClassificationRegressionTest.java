@@ -4590,6 +4590,66 @@ class IntentClassificationRegressionTest {
     }
 
     /**
+     * #1012 — THE PLAINEST FISHING REQUEST IN THE LANGUAGE.
+     *
+     * <p>Chronicle 57 built a weir across the shallows, and then:
+     * <pre>
+     *   "Fish at the weir."  -&gt; UNKNOWN          "It does not come to anything."
+     *   "Fish."              -&gt; PROCESS_MATERIAL "You have not got enough bark strips ce830be15..."
+     * </pre>
+     *
+     * <p>Three separate faults, each sufficient on its own:
+     * <ol>
+     *   <li>the FULL STOP. {@code classify} lowercased and nothing else, and the bare-verb rule is the file's one
+     *       whole-string equality, so {@code fish.} was not {@code fish};</li>
+     *   <li>the PLACE. "fish with" and "fish the" were listed and "fish at" was not, so naming the trap the
+     *       Chronicle had just built reached nothing;</li>
+     *   <li>the DEFERRAL. An unqualified fishing verb yielded to the material matcher, and a runtime-authored
+     *       recipe scoped to that very Chronicle had a keyword that claimed it.</li>
+     * </ol>
+     *
+     * <p>{@code true} is passed for {@code processMatches} throughout, because that is the condition the player
+     * was actually in — a process DID match — and fault 3 is invisible with it false.
+     */
+    @Test void theFishingRequestsThatReachedARecipe() throws Exception {
+        // The two sentences from the report, under the conditions of the report.
+        assertEquals("FISH", classify("Fish at the weir.", true), "the sentence that answered with nothing");
+        assertEquals("FISH", classify("Fish.", true), "the sentence that answered with bark strips");
+
+        // The punctuation, on its own and in every form a person types.
+        assertEquals("FISH", classify("fish", true));
+        assertEquals("FISH", classify("fish.", true));
+        assertEquals("FISH", classify("Fish!", true));
+        assertEquals("FISH", classify("fish ", true));
+
+        // The places a person fishes from.
+        for (String said : new String[]{"fish at the weir", "fish from the bank", "fish in the shallows",
+                                        "fish off the rocks", "fish by the reeds", "fish along the bank",
+                                        "go fish at the weir", "then fish from the bank"})
+            assertEquals("FISH", classify(said, true), said);
+
+        // Already working, and must stay so.
+        assertEquals("FISH", classify("fish with the spear from the bank", true));
+        assertEquals("FISH", classify("go fishing", true));
+    }
+
+    /**
+     * AND THE FISH YOU ALREADY HAVE STAYS CAUGHT (#1012). The four prepositions that mean the water are the same
+     * four that mean a fish in hand, which is why the new rule requires the word to OPEN A CLAUSE. A plain
+     * {@code contains("fish in")} would have sent a cooked supper back into the river.
+     */
+    @Test void aFishInThePotIsNotAFishInTheRiver() throws Exception {
+        for (String said : new String[]{"put the fish in the pot", "take the fish from the basket",
+                                        "store the fish in the cellar", "set the fish in the smoke",
+                                        "move the dried fish from the rack"})
+            assertNotEquals("FISH", classify(said), said + " is handling a fish, not going after one");
+
+        // The guards above this rule are untouched: making tackle is still making, and asking is still asking.
+        assertEquals("UNKNOWN", classify("make a fish hook", true), "making tackle still reaches the matcher");
+        assertEquals("UNKNOWN", classify("carve a fish hook", true));
+    }
+
+    /**
      * THE PLAYTHROUGH OF 2026-11-28, where nine sentences reached the wrong action (#990-#1011).
      *
      * <p>Every one is the same shape: a word INSIDE the object's name, or inside a clause about something

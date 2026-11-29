@@ -30,6 +30,21 @@ import java.util.regex.Pattern;
 
 @Service
 public class ChronicleActionService {
+    /** Sentence-ending punctuation and the space before it — not part of what the player asked for (#1012). */
+    private static final Pattern TRAILING_PUNCTUATION = Pattern.compile("[\\s.!?;,]+$");
+    /**
+     * "fish" or "fishing" AS THE VERB — opening a clause, rather than naming a fish in the middle of a sentence
+     * (#1012). This is the whole distinction, and position draws it where no list of phrases could.
+     *
+     * <p>Every preposition that means the water also means a fish in hand: {@code fish at the weir} against
+     * {@code look at the fish}, {@code fish from the bank} against {@code take the fish from the basket},
+     * {@code fish in the shallows} against {@code put the fish in the pot}. Worse, the two forms the rule
+     * already carried as plain substrings have the same flaw — {@code salt the fish for winter} contains
+     * "fish for" — which stayed hidden only because the fishing rule then deferred to the material matcher.
+     * The standing suite caught it the moment that deferral stopped applying.
+     */
+    private static final Pattern FISH_AS_THE_ACT = Pattern.compile(
+        "(?:^|[;,]\\s*|\\b(?:go|goes|then|now|and|try|try to|let's|lets)\\s+)fish(?:ing)?\\b");
     // A DURATION WRITTEN IN WORDS IS STILL A DURATION (#1008). The amount was digits only, so `sleep for two hours`
     // matched nothing, fell to the SLEEP card's eight-hour default, and the Chronicle slept the night away past the
     // fuel they had laid in, while `sleep for 2 hours` took the two hours asked for. Number words are read as their
@@ -3212,7 +3227,13 @@ public class ChronicleActionService {
         return Math.max(1, Math.min(minutes, 24 * 60));
     }
     private Intent classify(String action) {
-        String value=action.toLowerCase(Locale.ROOT);
+        // A FULL STOP IS NOT PART OF THE REQUEST (#1012). This lowercased the sentence and did nothing else, so
+        // the terminating punctuation a player naturally types rode into every rule below. One rule is written
+        // as whole-string equality — the bare "fish", which is what a person says when they mean to go fishing —
+        // and `Fish.` therefore missed it, fell the length of the chain to the material matcher, and was
+        // answered by a recipe asking for bark strips. Stripped once, here, so no rule has to carry it and no
+        // rule written later can be caught by it. Nothing in the chain reads punctuation for meaning.
+        String value=TRAILING_PUNCTUATION.matcher(action.toLowerCase(Locale.ROOT)).replaceFirst("");
         // A BARE "CARRY ON" IS NEVER A MAKING (#876). resolvePlan takes it up when something is set aside, and
         // until now anything else fell straight through this chain to the catalogue — so written as a STEP of a
         // procedure, where the plan it belongs to has just replaced whatever was set aside, it reached the
@@ -3996,6 +4017,19 @@ public class ChronicleActionService {
         // what a person says when they mean to go — but "the fish" in the middle of a sentence does not.
         boolean fishingAct = value.trim().equals("fish") || value.contains("fishing")
             || value.contains("fish for") || value.contains("for fish") || value.contains("fish with") || value.contains("fish the ")
+            // WHERE YOU ARE FISHING IS STILL FISHING (#1012). "fish with" and "fish the" were here and the
+            // PLACES were not, so `Fish at the weir.` — said beside a weir the Chronicle had just finished
+            // building, which the resolver already knows how to work — reached nothing at all and answered
+            // "It does not come to anything." A player who builds a fixed trap and then asks to use it by
+            // name has been as clear as they can be.
+            //
+            // FISH_AS_THE_ACT requires the word to open a clause, because every preposition a person uses for
+            // the water is also one they use for a fish they have already caught: `take the fish from the
+            // basket` and `put the fish in the pot` both contain the bare pair, and a plain contains() would
+            // have sent a cooked supper back into the river. This is the same line the rule already draws
+            // just above for "the fish" in the middle of a sentence — only now it is drawn by position
+            // rather than by listing every phrase that could go wrong.
+            || FISH_AS_THE_ACT.matcher(value).find()
             || value.contains("cast a line") || value.contains("cast the line") || value.contains("a line in")
             || ((value.contains("catch")||value.contains("land ")||value.contains("hook")||value.contains("net ")
                  ||value.contains("spear")||value.contains("take")||value.contains("get"))
@@ -4029,7 +4063,19 @@ public class ChronicleActionService {
            // sentence whose verb belongs to someone else. Held here as well as in the people vocabulary, because
            // the people phrases only fire within reach of an isle and this must hold on empty country too.
            &&!askingAboutSomething(value)
-           &&(namesAFishByName(value) || !items.actionMatchesProcess(action))) return Intent.FISH;
+           // AN UNQUALIFIED FISHING VERB DOES NOT YIELD TO THE MATCHER (#1012). The deferral exists so a craft
+           // phrase can reach its recipe, and it is right for the AMBIGUOUS forms — "net", "hook", "spear",
+           // "catch X" all name tackle that the catalogue can make. It was never right for the plain verb.
+           //
+           // Live: `Fish.` was answered by a material process demanding "bark strips ce830be15" — a recipe the
+           // Architect had authored and scoped to that Chronicle, whose keyword matched the bare verb. The
+           // species test below could not save it, because the bare word "fish" names no species, so the whole
+           // condition failed and the plainest fishing request in the language fell through to a recipe.
+           //
+           // So the forms that can only be the ACT now win outright: the bare verb, "fishing", and fishing
+           // somewhere. Making is already excluded by MAKING_SOMETHING two lines up, and asking by
+           // askingAboutSomething one line up — this adds nothing those two gates let through.
+           &&(namesAFishByName(value) || plainlyTheActOfFishing(value) || !items.actionMatchesProcess(action))) return Intent.FISH;
         if(value.contains("snare")||value.contains("set a trap")||value.contains("set trap")||((value.contains("trap")||value.contains("noose"))&&(value.contains("rabbit")||value.contains("hare")||value.contains("bird")||value.contains("fowl")||value.contains("small")||value.contains("run")))) return Intent.SNARE;
         // A bird's nest and an insect's nest are the same word and not the same act (#122). The bird takes it when
         // the words name eggs or a bird and name nothing of a hive, so "rob the nest" beside a hive is still the hive.
@@ -6829,6 +6875,19 @@ public class ChronicleActionService {
      * rule above already used {@code word()} for "eel" in one of its two clauses and a raw {@code contains()} in
      * the other; only one of those was ever safe.
      */
+    /**
+     * The forms of the request that can ONLY be the act of fishing (#1012), and so need not defer to the
+     * material matcher: the bare verb, the gerund, and fishing at a named place.
+     *
+     * <p>Deliberately narrow in TWO ways. "net", "hook", "spear" and "catch a …" are left out, because each of
+     * those names tackle the catalogue can make, and yielding those to the matcher is what lets `carve a fish
+     * hook` reach its recipe. And the word must OPEN A CLAUSE, so `salt the fish for winter` and `weave a
+     * fishing net` are not swept in — both contain a form this would otherwise read as the act.
+     */
+    private static boolean plainlyTheActOfFishing(String value) {
+        return value.trim().equals("fish") || FISH_AS_THE_ACT.matcher(value).find();
+    }
+
     private static boolean namesAFishByName(String value) {
         for (String species : new String[]{"trout", "perch", "pike", "carp", "eel", "catfish", "crayfish",
                                            "chub", "dace", "cod", "salmon", "bream", "roach"})
