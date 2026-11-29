@@ -2146,10 +2146,25 @@ public class PhysicalItemService {
             "WHERE w.current_location_id=? AND cp.project_kind IN ('RAINWATER_CATCHMENT','WATERING_STATION','WELL') " +
             "AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE')", Boolean.class, location));
     }
-    /** Vessels that can sit on the flame without charring or melting — fired clay or soapstone (#125). Only these
-     *  boil water directly; a wooden or hide vessel needs a boiling_stone_set instead. */
-    private static final String[] FIREPROOF_VESSELS = {"clay_pot","clay_jar","fired_bowl","fired_cup","clay_water_filter","soapstone_bowl"};
-    public boolean hasFireproofVessel(UUID chronicle) { for (String v : FIREPROOF_VESSELS) if (hasAtLeast(chronicle, v, 1)) return true; return false; }
+    /** Vessels that can sit on the flame without charring or melting — fired clay or stone (#125/#986). Only
+     *  these boil water directly; a wooden or hide vessel needs a boiling_stone_set instead. The list itself
+     *  lives in {@code fireproof_vessel} (V484); see {@link #hasFireproofVessel} for why it had to move. */
+    /**
+     * Does this Chronicle carry something that can sit in the flame (#986)?
+     *
+     * <p>⚠ THIS WAS A LITERAL ARRAY OF SIX KEYS, and V482 added a pecked field stone bowl the array could
+     * not grow to hold — so a player who spent 120 minutes and three field stones making the vessel the
+     * Materials guide lists was told they had "nothing that can take a boil" while holding it. The
+     * catalogue says which vessels are fireproof now ({@code fireproof_vessel}, V484), so adding a vessel
+     * is adding a row rather than remembering to edit this line.
+     */
+    public boolean hasFireproofVessel(UUID chronicle) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM fireproof_vessel f " +
+            "   JOIN item_instance i ON i.item_key = f.item_key " +
+            "   JOIN world_object w ON w.id = i.object_id " +
+            "  WHERE w.current_owner_id = ? AND w.lifecycle_state = 'ACTIVE')", Boolean.class, chronicle));
+    }
     /** Create up to {@code count} units of a water kind, capped by carry room. Returns how many were made. */
     @Transactional
     public int makeWater(UUID chronicle, String key, String name, int count, Instant at) {
@@ -2166,7 +2181,16 @@ public class PhysicalItemService {
      */
     @Transactional(readOnly = true)
     public String plainNameOfBestVessel(UUID chronicle) {
-        for (String key : FIREPROOF_VESSELS) if (hasAtLeast(chronicle, key, 1)) return namedInTheCatalogue(key);
+        // The same catalogue the boil gate reads (V484), so the vessel the player is TOLD about is always
+        // the vessel the rule actually accepted — two readers of one question, kept to one answer.
+        String fireproof = jdbc.query(
+            "SELECT d.display_name FROM fireproof_vessel f " +
+            "   JOIN item_instance i ON i.item_key = f.item_key " +
+            "   JOIN world_object w ON w.id = i.object_id " +
+            "   JOIN item_definition d ON d.item_key = f.item_key " +
+            "  WHERE w.current_owner_id = ? AND w.lifecycle_state = 'ACTIVE' ORDER BY d.display_name LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, chronicle);
+        if (fireproof != null) return fireproof.toLowerCase(java.util.Locale.ROOT);
         for (String key : WATER_VESSELS) if (hasAtLeast(chronicle, key, 1)) return namedInTheCatalogue(key);
         return "vessel";
     }

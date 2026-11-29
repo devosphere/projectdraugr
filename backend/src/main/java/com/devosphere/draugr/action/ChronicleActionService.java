@@ -1062,7 +1062,17 @@ public class ChronicleActionService {
             boolean caught = SuccessModel.roll(Math.min(0.95, prob), actionId);
             FireService.LightResult r = fire.light(chronicle.id(), chronicle.location(), resolvedAt, caught, method);
             if(r==FireService.LightResult.LIT){perception="An ember catches in the tinder. You feed it into the fuel and a flame steadies within the ring of stone.";} else {outcome="FAILED"; perception=switch(r){ case NO_PIT -> "You crouch over the bare ground, but there is no ring of stone here to hold a fire."; case NO_KIT -> missingKitRead(mp); case NO_TINDER -> "You spin the spindle until a wisp of smoke curls up, but the ember finds nothing fine enough to catch, and dies against the board."; case NO_FUEL -> "A small ember glows in the tinder and then fades, with nothing dry set ready to build it into a fire."; case NO_CATCH -> "You work the spindle and coax a thread of smoke, but the ember never quite takes, and the tinder blackens to nothing in your hands."; default -> "The attempt leaves the air unchanged."; };} }
-        else if (intent == Intent.FEED_FIRE) { if(fire.feed(chronicle.id(),chronicle.location(),resolvedAt)) perception="You settle another dry branch into the coals and watch the fire deepen."; else {outcome="FAILED"; perception="You handle the branch near the cold stones, then take it back.";} }
+        else if (intent == Intent.FEED_FIRE) {
+            int wanted = howManyAsked(text, 8);
+            int fed = fire.feed(chronicle.id(), chronicle.location(), resolvedAt, wanted);
+            if (fed == 0) { outcome="FAILED"; perception="You handle the branch near the cold stones, then take it back."; }
+            else if (fed == 1 && wanted == 1) perception="You settle another dry branch into the coals and watch the fire deepen.";
+            else if (fed == wanted) perception="You settle " + fed + " dry branches into the coals one after another, and the fire deepens and takes them.";
+            // SAY WHEN FEWER WENT ON THAN WERE ASKED FOR (#992). Silence here is how a player comes to think
+            // the fire has fuel it has not got, and finds out in the dark.
+            else perception="You settle " + fed + (fed == 1 ? " dry branch" : " dry branches") + " into the coals — "
+                + "all the dry wood you have to hand, short of the " + wanted + " you meant to put on.";
+        }
         else if (intent == Intent.EXTINGUISH_FIRE) { if(fire.extinguish(chronicle.location(),resolvedAt)) perception="You smother the fire with earth and beat down the last of it until only cooling, dead ash remains."; else {outcome="FAILED"; perception="You move to put out a fire, but none is burning here.";} }
         else if (intent == Intent.BANK_FIRE) { if(fire.bank(chronicle.id(),chronicle.location(),resolvedAt)) perception=items.hasAtLeast(chronicle.id(),"fire_poker",1)?"You work the poker through the fire, rake the coals into a tight heap and cover them with ash. Banked like this the embers will hold low and long, and can be woken again later.":"You rake the coals into a tight heap and cover them with ash, so the embers will hold low and long and can be woken again later."; else {outcome="FAILED"; perception="There is no fire here to bank down.";} }
         else if (intent == Intent.START_LEAN_TO) { if (construction.startLeanTo(chronicle.id(), chronicle.location(), actionId, resolvedAt)) perception="You mark out a low shelter frame against the weather."; else { outcome="FAILED"; perception="The ground holds the same unfinished frame you found there."; } }
@@ -8802,6 +8812,35 @@ public class ChronicleActionService {
      * thorough, take-it-all wording (Layer 2) plus the LOAD mastery (Layer 3) win a little more; a bare command
      * from an unpractised hand gets the biome baseline. Capacity and source depletion still cap the actual take.
      */
+    /** Numbers a player writes as words, which an Action Composer sentence does as often as digits. */
+    private static final java.util.Map<String, Integer> SPELLED_OUT = java.util.Map.of(
+        "one", 1, "two", 2, "three", 3, "four", 4, "five", 5, "six", 6, "seven", 7, "eight", 8, "nine", 9, "ten", 10);
+
+    /**
+     * HOW MANY THE SENTENCE ASKED FOR, or 1 when it does not say (#989/#992).
+     *
+     * <p>Nothing read this before. "Add 2 lengths of wood to the fire" put one branch on and reported it in
+     * the singular, and a player who states a number and is silently given one has been overruled without
+     * being told. Bounded, because a request is not a licence: asking for a hundred branches is still
+     * limited by what is there, what will be carried, and what the act costs.
+     *
+     * <p>Deliberately ignores a number that is part of a measurement the sentence is QUALIFYING rather than
+     * counting — "2 hours", "3 metres" — since those say how long or how far, not how many.
+     */
+    static int howManyAsked(String text, int cap) {
+        if (text == null) return 1;
+        String v = text.toLowerCase(Locale.ROOT);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+"
+                   + "(?!hour|hours|minute|minutes|day|days|metre|metres|meter|meters|pace|paces|step|steps|time|times)"
+                   + "([a-z]+)")
+            .matcher(v);
+        if (!m.find()) return 1;
+        String n = m.group(1);
+        int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
+        return Math.max(1, Math.min(cap, asked));
+    }
+
     private int gatherBonus(String text, UUID chronicle) {
         double spec = SuccessModel.specificity(text, GATHER_SIGNALS);
         double fam = capability.familiarity(chronicle, "LOAD");
