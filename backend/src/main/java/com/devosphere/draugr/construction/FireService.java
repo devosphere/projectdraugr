@@ -290,6 +290,26 @@ public class FireService {
      *                      lives in one place so this answer can never disagree with the sky reading
      */
     @Transactional(readOnly = true)
+    /**
+     * Fuel-minutes left in the fire burning on this ground, or 0 where none burns (#1000).
+     *
+     * <p>{@code fireReading} has asked this for its own sentence all along, inside a map it builds for prose.
+     * The sleep narration needs the bare number — a Chronicle who banks to seven hours and asks for eight is
+     * told nothing about the gap, and learns of it by waking cold — so it is a method rather than a fourth
+     * copy of the query. Banked or alight both count: covered coals are fuel still, and they are what a
+     * Chronicle sleeping through the night is relying on.
+     */
+    public int fuelMinutesHere(UUID location) {
+        Integer fuel = jdbc.query(
+            "SELECT fs.fuel_minutes FROM fire_state fs " +
+            "JOIN construction_project cp ON cp.object_id = fs.construction_id " +
+            "JOIN world_object w ON w.id = cp.object_id " +
+            "WHERE w.current_location_id = ? AND w.lifecycle_state = 'ACTIVE' AND cp.state = 'COMPLETED' " +
+            "  AND fs.active = true ORDER BY fs.fuel_minutes DESC LIMIT 1",
+            rs -> rs.next() ? rs.getInt(1) : null, location);
+        return fuel == null ? 0 : fuel;
+    }
+
     public String fireReading(UUID chronicle, UUID location, Instant now, int darkHoursLeft) {
         java.util.Map<String,Object> fire = jdbc.query(
             "SELECT fs.active, fs.fuel_minutes, w.display_name, fs.banked FROM fire_state fs " +

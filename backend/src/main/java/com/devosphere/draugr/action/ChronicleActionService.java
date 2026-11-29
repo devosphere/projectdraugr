@@ -696,8 +696,19 @@ public class ChronicleActionService {
         // this chain (#884), which generalised it: this branch used to say "you wake to a changed sky, the deep
         // tiredness lifted" to a body the cold had already killed, and the coda then blamed the cold.
         else if (intent == Intent.SLEEP) {
+            // WHAT THE HEARTH HAD AGAINST WHAT WAS ASKED OF IT (#1000). #1023 raised the banking caps to 420
+            // minutes bare-handed and 540 with a poker, so an eight-hour night is now reachable — but only with
+            // a poker, and nothing told a Chronicle without one that their seven hours would not cover it. They
+            // learned by waking cold, which is the same bookkeeping tedium from the other end.
+            //
+            // Read BEFORE the sleep, because the fire burns down during it: by the time the narration is written
+            // the fuel is gone and the shortfall is unrecoverable. And reported as what HAPPENED rather than as
+            // a prediction — the fire genuinely goes out partway, so this is the world being described, not a
+            // warning bolted onto it.
+            int fuelAtBedtime = fire.fuelMinutesHere(chronicle.location());
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
             perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes), slept.heldBackByHunger());
+            perception += theHearthThroughTheNight(fuelAtBedtime, minutes);
             perception += bittenWhileStill(chronicle, resolvedAt, minutes);
             // Stock left loose overnight are what predators come for (#108). A sleep spans the dark hours, so this
             // is where an unpenned herd is thinned — and waking to a gap in the flock is how a keeper learns of it.
@@ -2067,6 +2078,25 @@ public class ChronicleActionService {
      * the record of elapsed time disagreed with the time that elapsed, and that is the time a player plans the
      * fire's remaining fuel against. Whole hours still read as hours; only minutes that are really there are added.
      */
+    /**
+     * Whether the fire lasted the night, said after the fact (#1000).
+     *
+     * <p>Three cases and three sentences. A hearth with the fuel for it is said to have held, because knowing
+     * the fire was there all night is worth as much as knowing it was not. A hearth that ran short names the
+     * gap, so the next evening's banking has a number to aim at. A cold hearth says nothing at all — a
+     * Chronicle sleeping rough has not failed to keep a fire they never lit, and the sleep narration already
+     * reports shelter and bedding.
+     */
+    static String theHearthThroughTheNight(int fuelAtBedtime, int minutesSlept) {
+        if (fuelAtBedtime <= 0) return "";
+        if (fuelAtBedtime >= minutesSlept)
+            return " The hearth was still holding when you woke, with fuel in it yet.";
+        int shortBy = minutesSlept - fuelAtBedtime;
+        return " The hearth had " + exactSpan(fuelAtBedtime) + " of fuel in it against " + exactSpan(minutesSlept)
+             + " of sleep, and it burned out " + exactSpan(shortBy) + " short: you slept the last of the night cold."
+             + (shortBy >= 60 ? " Bank it with a poker, or put more on before you lie down." : "");
+    }
+
     static String exactSpan(int minutes) {
         if (minutes <= 1) return "a minute";
         if (minutes < 60) return minutes + " minutes";
