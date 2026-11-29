@@ -1658,6 +1658,13 @@ public class ChronicleActionService {
      * <p>An empty-handed attempt still reads as it always did; there is no kit to be short of.
      */
     private String missingKitRead(FireService.MethodProfile method) {
+        // A FLAME IS NOT A KIT (#1007). The player offered fire they believed they were holding. The honest
+        // answer is that nothing they carry is still alight, and how fire is carried. "Set out what you have"
+        // describes laying out tools, which is not what was offered.
+        if ("brand_transfer".equals(method.key()) && !method.missing().isEmpty())
+            return "You reach to set a flame into the wood, but nothing you carry is still alight. Fire is carried "
+                + "as a firebrand, lit at a fire that is burning and set into the new one, and you have no firebrand. "
+                + "Light one at a burning fire, or raise this fire another way.";
         java.util.List<String> short0 = items.plainNamesOf(method.missing());
         if (short0.isEmpty())
             return "You press your palms together and search for something to work, but your hands raise no heat from bare wood alone.";

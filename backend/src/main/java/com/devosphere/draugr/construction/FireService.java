@@ -36,6 +36,7 @@ public class FireService {
         // A brand walked from one fire to the next (#75). Checked before the ember, because someone who names a
         // brand means the brand — the ember is the other way of doing the same thing, not a synonym for it.
         if (v.contains("brand") && (v.contains("carry")||v.contains("bring")||v.contains("transfer")||v.contains("walk")||v.contains("light")||v.contains("start"))) return "brand_transfer";
+        if (offersACarriedFlame(v)) return "brand_transfer";
         if (v.contains("ember") && (v.contains("carry")||v.contains("bring")||v.contains("transfer")||v.contains("bundle"))) return "ember_transfer";
         if (v.contains("bow drill")||v.contains("bow-drill")||(v.contains("bow")&&v.contains("drill"))) return "bow_drill";
         if (v.contains("hand drill")||v.contains("hand-drill")||(v.contains("palms")&&v.contains("spindle"))) return "hand_drill";
@@ -57,6 +58,27 @@ public class FireService {
             " ORDER BY m.difficulty LIMIT 1",
             rs -> rs.next() ? rs.getString(1) : null, chronicle);
         return best != null ? best : "hand_drill";
+    }
+
+    /**
+     * A FLAME OFFERED IN PLAIN WORDS IS THE CARRIED BRAND (#1007).
+     *
+     * <p>{@code use the burning branch to light the wood in the stone fire pit} names a flame-transfer as
+     * plainly as English can, and no rule above heard it: there is no "brand" in "branch", so the sentence
+     * named no method, the kit fallback found nothing complete, and the hand drill was chosen. The player
+     * was then told they lacked a spindle and a hearth board, for a method they never mentioned.
+     *
+     * <p>The adjective must sit right against the wood, so "light the dry branches" and "keep the branch
+     * burning" stay what they were. A torch is not on the list on purpose. The carried-brand method turns on
+     * a firebrand alone, so sending a resin torch here would tell someone holding one that they lack a
+     * firebrand, which is a new wrong answer.
+     */
+    static final java.util.regex.Pattern CARRIED_FLAME = java.util.regex.Pattern.compile(
+        "\\b(?:burning|lit|flaming|blazing|smouldering|smoldering)\\s+(?:branch|stick|brand|firebrand|log|twig|length of wood|piece of wood)\\b"
+        + "|\\b(?:branch|stick|brand|firebrand|log|twig)\\s+(?:still\\s+)?(?:alight|aflame|ablaze)\\b");
+
+    public static boolean offersACarriedFlame(String lowerText) {
+        return lowerText != null && CARRIED_FLAME.matcher(lowerText).find();
     }
 
     /** What a method needs, how hard it is, and whether the sky permits it. */
