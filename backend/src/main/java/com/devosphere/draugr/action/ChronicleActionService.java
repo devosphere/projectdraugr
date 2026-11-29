@@ -33,7 +33,12 @@ public class ChronicleActionService {
     // A DURATION WRITTEN IN WORDS IS STILL A DURATION (#1008). The amount was digits only, so `sleep for two hours`
     // matched nothing, fell to the SLEEP card's eight-hour default, and the Chronicle slept the night away past the
     // fuel they had laid in, while `sleep for 2 hours` took the two hours asked for. Number words are read as their
-    // digits; "a"/"an" deliberately are NOT, so `wait a minute` keeps its card exactly as it always did.
+    // digits; bare "a" deliberately is NOT, so `wait a minute` keeps its card exactly as it always did.
+    //
+    // "HALF AN HOUR" AND "AN HOUR" are the two the map cannot hold, because neither is a number word: the first
+    // is a fraction and the second is an article doing a number's job. Both are ordinary English for a span a
+    // player states — `rest for half an hour` fell to the REST card and `sleep for an hour` to the SLEEP card's
+    // eight — so they are read here, in requestedMinutes, rather than left to a default that contradicts them.
     private static final java.util.Map<String, Integer> NUMBER_WORD_VALUES = java.util.Map.ofEntries(
         java.util.Map.entry("one", 1), java.util.Map.entry("two", 2), java.util.Map.entry("three", 3), java.util.Map.entry("four", 4),
         java.util.Map.entry("five", 5), java.util.Map.entry("six", 6), java.util.Map.entry("seven", 7), java.util.Map.entry("eight", 8),
@@ -43,10 +48,11 @@ public class ChronicleActionService {
         java.util.Map.entry("twenty-one", 21), java.util.Map.entry("twenty-two", 22), java.util.Map.entry("twenty-three", 23), java.util.Map.entry("twenty-four", 24),
         java.util.Map.entry("thirty", 30), java.util.Map.entry("forty", 40), java.util.Map.entry("forty-five", 45), java.util.Map.entry("fifty", 50),
         java.util.Map.entry("sixty", 60), java.util.Map.entry("ninety", 90));
-    // Longest words first, so `twenty-four` is never read as `twenty` followed by noise.
-    private static final Pattern DURATION = Pattern.compile("\\b(?:for\\s+)?(\\d{1,3}|"
+    // Longest words first, so `twenty-four` is never read as `twenty` followed by noise, and `half an` is never
+    // read as the bare `an` that follows it in the alternation.
+    private static final Pattern DURATION = Pattern.compile("\\b(?:for\\s+)?(\\d{1,3}|half an|"
         + NUMBER_WORD_VALUES.keySet().stream().sorted(java.util.Comparator.comparingInt(String::length).reversed()).collect(java.util.stream.Collectors.joining("|"))
-        + ")\\s*(minute|min|minutes|mins|hour|hours|hr|hrs)\\b", Pattern.CASE_INSENSITIVE);
+        + "|an)\\s*(minute|min|minutes|mins|hour|hours|hr|hrs)\\b", Pattern.CASE_INSENSITIVE);
     /**
      * Setting a thing down with its name between the verb and the particle (#37): "put the basket down", "set
      * the pot down", "lay the bundle down". The drop rule held the verb and particle adjacent, so the commonest
@@ -3185,8 +3191,13 @@ public class ChronicleActionService {
         Matcher match = DURATION.matcher(action);
         if (!match.find()) return null;
         String said = match.group(1).toLowerCase(Locale.ROOT);
-        int amount = Character.isDigit(said.charAt(0)) ? Integer.parseInt(said) : NUMBER_WORD_VALUES.get(said);
-        int minutes = match.group(2).toLowerCase(Locale.ROOT).startsWith("h") ? amount * 60 : amount;
+        boolean inHours = match.group(2).toLowerCase(Locale.ROOT).startsWith("h");
+        // "half an hour" is thirty minutes and "an hour" is sixty, which is how people say them. Said of
+        // minutes instead, both mean the one minute that "half a minute" and "a minute" colloquially are.
+        int minutes = "half an".equals(said) ? (inHours ? 30 : 1)
+                    : "an".equals(said)      ? (inHours ? 60 : 1)
+                    : (Character.isDigit(said.charAt(0)) ? Integer.parseInt(said) : NUMBER_WORD_VALUES.get(said))
+                      * (inHours ? 60 : 1);
         return Math.max(1, Math.min(minutes, 24 * 60));
     }
     private Intent classify(String action) {
@@ -7504,7 +7515,17 @@ public class ChronicleActionService {
             // `put on my shirt` while wearing it fell through to "you have nothing by that name" — a true
             // refusal that says something false about the pack.
             var already = rowsNamedIn(jdbc.queryForList("SELECT w.id,w.display_name,i.item_key FROM equipment_attachment e JOIN world_object w ON w.id=e.item_id JOIN item_instance i ON i.object_id=w.id WHERE e.chronicle_id=? AND w.lifecycle_state='ACTIVE'", chronicle.id()), lower);
-            if (!already.isEmpty()) return new String[]{"FAILED","You are already wearing the "+already.get(0).get("display_name")+"."};
+            // AND BEING ALREADY DRESSED IS NOT A FAILURE (#1017). This answered FAILED, and a failed step
+            // STOPS THE PLAN — so "Equip the fibre blanket" on a Chronicle already wearing it threw away
+            // every later step of the same submission: the fuel gathering, the feeding, the banking and the
+            // checking, all of them independent of the blanket and all of them lost. The player was left
+            // without a fire because they were already warm enough.
+            //
+            // Asking for a thing to be worn is satisfied when it is worn. Nothing is put on twice, nothing
+            // is consumed, and the sentence says plainly that there was nothing to do — which is a true
+            // account of a step that needed doing and did not.
+            if (!already.isEmpty()) return new String[]{"SUCCEEDED",
+                "The "+already.get(0).get("display_name")+" is already on you, and stays where it is."};
             return new String[]{"FAILED","You have nothing by that name to put on or take up."};
         }
         var pool = named.isEmpty() ? candidates : named;
