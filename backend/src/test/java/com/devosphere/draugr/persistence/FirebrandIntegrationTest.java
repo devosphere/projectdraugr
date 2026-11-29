@@ -110,6 +110,10 @@ class FirebrandIntegrationTest {
             "someone who names a brand means the brand");
         assertEquals("ember_transfer", fire.detectMethod(chronicle, "carry an ember in a bundle"),
             "and someone who names an ember still means the ember — these are alternatives, not synonyms");
+        // #1007: a burning branch is a brand offered in plain words. With no complete kit carried, the fallback
+        // answered this with the hand drill and asked for a spindle and a hearth board.
+        assertEquals("brand_transfer", fire.detectMethod(chronicle, "use the burning branch to light the wood in the stone fire pit"),
+            "a burning branch offered to light a fire is the carried brand, never a hand drill");
 
         // Without a brand the method is short of its one requirement; with one it is complete.
         setDown(chronicle, chunkOf(chronicle), "'firebrand'");
