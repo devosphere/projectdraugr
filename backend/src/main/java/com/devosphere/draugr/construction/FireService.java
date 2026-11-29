@@ -124,12 +124,25 @@ public class FireService {
         return LightResult.LIT;
     }
     @Transactional
-    public boolean feed(UUID chronicle, UUID location, Instant now) {
-        UUID pit=jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id JOIN fire_state fs ON fs.construction_id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind IN (SELECT project_kind FROM construction_kind WHERE holds_fire) AND cp.state='COMPLETED' AND w.lifecycle_state='ACTIVE' AND fs.active=true LIMIT 1 FOR UPDATE",rs->rs.next()?rs.getObject(1,UUID.class):null,location);
-        if(pit==null || !items.consumeOne(chronicle,"dry_branch",now)) return false;
+    public boolean feed(UUID chronicle, UUID location, Instant now) { return feed(chronicle, location, now, 1) > 0; }
+
+    /** How many lengths went on, which may be fewer than were asked for (#992). */
+    public int feed(UUID chronicle, UUID location, Instant now, int wanted) {
+        UUID pit=activeFirePit(location);
+        if(pit==null) return 0;
+        // AS MANY LENGTHS AS WERE ASKED FOR (#992). This took no count at all: "Add 2 lengths of wood to the
+        // fire" put ONE branch on and said so in the singular, and the fire check afterwards reported the
+        // fuel of one. A player who says two and is given one has been quietly overruled.
+        int fed = 0;
+        for (int i = 0; i < Math.max(1, wanted); i++) {
+            if (!items.consumeOne(chronicle, "dry_branch", now)) break;
+            fed++;
+        }
+        if (fed == 0) return 0;
         // A fire you have just put a branch on is not banked any more, whatever it was a minute ago (#890).
-        jdbc.update("UPDATE fire_state SET fuel_minutes=fuel_minutes+45,last_updated_at=?,banked=false WHERE construction_id=?",Timestamp.from(now),pit);
-        return true;
+        jdbc.update("UPDATE fire_state SET fuel_minutes=fuel_minutes+?,last_updated_at=?,banked=false WHERE construction_id=?",
+            45 * fed, Timestamp.from(now), pit);
+        return fed;
     }
     /** The active fire burning here, or null (#71). */
     private UUID activeFirePit(UUID location) {
@@ -160,8 +173,18 @@ public class FireService {
         // that is what banking is for — and the ember hazard read that same number as ferocity, so doing the
         // careful thing on a low fire was answered by a warning that the hearth would char the hut by the hour.
         // Covered coals throw less than an open flame, not more; the flag is what says so.
-        jdbc.update("UPDATE fire_state SET fuel_minutes=LEAST(fuel_minutes+?,?), banked=true, last_updated_at=? WHERE construction_id=?",
-            poker?130:90, poker?320:240, Timestamp.from(now),pit);
+        // LONG ENOUGH TO SLEEP THROUGH (#1000). The caps were 240 minutes bare-handed and 320 with a poker —
+        // five hours and twenty minutes at best, so a Chronicle could never bank a fire and sleep eight hours
+        // without getting up in the dark to tend it. The player reports that interrupting rest to feed the
+        // fire is what makes a long playthrough tedious, and they are right: it is bookkeeping, not survival.
+        //
+        // 420 bare-handed and 540 with a poker, so a poker-banked fire covers an eight-hour night with an
+        // hour's margin for lying down and getting up. The cap is still a CAP on what banking can reach and
+        // not free fuel: LEAST means a fire without the fuel for it simply does not get there, and banking a
+        // fire that already burns longer than the cap must not shorten it — which is why fuel_minutes is
+        // never lowered here.
+        jdbc.update("UPDATE fire_state SET fuel_minutes=GREATEST(fuel_minutes, LEAST(fuel_minutes+?,?)), banked=true, last_updated_at=? WHERE construction_id=?",
+            poker?130:90, poker?540:420, Timestamp.from(now),pit);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'FIRE_BANKED','{}'::jsonb)",pit,Timestamp.from(now));
         return true;
     }
