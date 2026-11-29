@@ -772,9 +772,19 @@ public class ChroniclePhysiologyService {
      * @param heldBackByHunger the store, not the night, is what limited the rest (#999). A body with nothing
      *        left to burn cannot wake rested however good the bed was, and the words must not say otherwise.
      */
-    public record Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger) {
+    /**
+     * @param coreTemperatureC what the body is at ON WAKING (#1019) — the number the Body HUD bands into
+     *        "Hypothermic" / "Cold" / "Comfortable". The prose must agree with the HUD, so it reads the same
+     *        value through the same {@link #temperature(double)} it does.
+     */
+    public record Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger, double coreTemperatureC) {
         /** Older callers that only ever asked about the night itself. */
-        public Slept(boolean sheltered, boolean bedded) { this(sheltered, bedded, false); }
+        public Slept(boolean sheltered, boolean bedded) { this(sheltered, bedded, false, 37.0); }
+        public Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger) {
+            this(sheltered, bedded, heldBackByHunger, 37.0);
+        }
+        /** The HUD's own word for the temperature this body woke at. */
+        public String warmth() { return temperature(coreTemperatureC); }
     }
 
     public Slept sleep(UUID chronicleId, int minutes) {
@@ -836,7 +846,13 @@ public class ChroniclePhysiologyService {
         // Held back only if the bed had more to give than the body could hold.
         boolean hungerHeldItBack = after - before < Math.max(1, (int) Math.round(hours * 12 * recovery));
         refreshBody(chronicleId);
-        return new Slept(safe, bed, hungerHeldItBack);
+        // WHAT THE BODY IS ACTUALLY AT, read AFTER the sleep has resolved (#1019). The narration had only the
+        // shelter and bedding flags, so a roof overhead bought the words "warm through" whatever the body's
+        // temperature had done — and twice told a Chronicle it woke warm while the HUD beside it read
+        // Hypothermic. A roof is a cause of warmth, not a measurement of it.
+        double core = jdbc.queryForObject(
+            "SELECT core_temperature_c FROM chronicle_physiology WHERE chronicle_id=?", Double.class, chronicleId);
+        return new Slept(safe, bed, hungerHeldItBack, core);
     }
     /**
      * WHERE AN INJURY LANDED (#37). The ticket's complaint was that "how is my leg" and "how are my feet"
@@ -1169,7 +1185,8 @@ public class ChroniclePhysiologyService {
     }
     private static String thirst(double hours) { return hours >= 72 ? "Critical Dehydration" : hours >= 48 ? "Dehydrated" : hours >= 24 ? "Thirsty" : "Hydrated"; }
     private static String energy(int value) { return value >= 90 ? "Energetic" : value >= 70 ? "Rested" : value >= 50 ? "Tired" : value >= 30 ? "Fatigued" : value >= 10 ? "Exhausted" : "Collapsing"; }
-    private static String temperature(double value) { return value < 35 ? "Hypothermic" : value < 36.5 ? "Cold" : value <= 37.5 ? "Comfortable" : value <= 38.5 ? "Warm" : value <= 40 ? "Hot" : "Hyperthermic"; }
+    /** The Body HUD's word for a core temperature — and the one the sleep narration reads too (#1019). */
+    static String temperature(double value) { return value < 35 ? "Hypothermic" : value < 36.5 ? "Cold" : value <= 37.5 ? "Comfortable" : value <= 38.5 ? "Warm" : value <= 40 ? "Hot" : "Hyperthermic"; }
     private static String wetness(int value) { return value >= 75 ? "Soaked" : value >= 50 ? "Wet" : value >= 20 ? "Damp" : "Dry"; }
     private static String bladder(int value) { return value >= 90 ? "Critical" : value >= 70 ? "Urgent" : value >= 45 ? "Need to Urinate" : value <= 5 ? "Empty" : "Comfortable"; }
     private static String bowel(int value) { return value >= 90 ? "Critical" : value >= 70 ? "Urgent" : value >= 45 ? "Need Relief" : value <= 5 ? "Empty" : "Normal"; }

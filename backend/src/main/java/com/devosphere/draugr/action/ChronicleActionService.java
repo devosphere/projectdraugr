@@ -697,7 +697,8 @@ public class ChronicleActionService {
         // tiredness lifted" to a body the cold had already killed, and the coda then blamed the cold.
         else if (intent == Intent.SLEEP) {
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
-            perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes), slept.heldBackByHunger());
+            perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes),
+                slept.heldBackByHunger(), slept.warmth());
             perception += bittenWhileStill(chronicle, resolvedAt, minutes);
             // Stock left loose overnight are what predators come for (#108). A sleep spans the dark hours, so this
             // is where an unpenned herd is thinned — and waking to a gap in the flock is how a keeper learns of it.
@@ -9121,6 +9122,40 @@ public class ChronicleActionService {
      * and the roof were real and are still described; what is added is the reason the rest did not take.
      * The hunger is named, not the number, because the Body HUD is where numbers belong.
      */
+    /**
+     * AND WHAT THE BODY WOKE AT (#1019). Twice, a Chronicle sleeping under cover on bedding was told it woke
+     * "warm through" while the Body HUD beside it read <b>Hypothermic</b> — because this read the SHELTER and
+     * BEDDING flags and nothing else. A roof is a cause of warmth, not a measurement of it: it turns the
+     * weather, and on a winter night in a debris hut that can still leave a body below 35°C.
+     *
+     * <p>{@code warmth} is the HUD's own band for the core temperature on waking, from the same
+     * {@code temperature(double)} the HUD uses, so the prose and the panel cannot disagree. The older
+     * overloads pass "Comfortable", which is what they always implied.
+     */
+    static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
+                                 boolean heldBackByHunger, String warmth) {
+        if (survived && heldBackByHunger)
+            return sleepNarration(survived, sheltered, bedded, span, true) + stillColdOnWaking(warmth);
+        if (!survived) return sleepNarration(false, sheltered, bedded, span, false);
+        return sleepNarrationWithRest(true, sheltered, bedded, span, warmth) + stillColdOnWaking(warmth);
+    }
+
+    /**
+     * The cold a body woke carrying, when it is dangerous enough to say (#1019).
+     *
+     * <p>Only the two bands that matter. "Comfortable" and above say nothing — a warm body needs no remark,
+     * and the rest of the narration has already reported the night. Hypothermia is stated as the emergency it
+     * is, because the player's next decision depends on knowing it.
+     */
+    static String stillColdOnWaking(String warmth) {
+        if ("Hypothermic".equals(warmth))
+            return " But the cold has not gone out of you. It sits in the middle of you still, past shivering,"
+                 + " and sleep has not shifted it: get to heat, or this is what ends you.";
+        if ("Cold".equals(warmth))
+            return " The chill has not quite left you, though — it is still in your hands and feet.";
+        return "";
+    }
+
     static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
                                  boolean heldBackByHunger) {
         if (survived && heldBackByHunger) {
@@ -9135,10 +9170,23 @@ public class ChronicleActionService {
     }
 
     private static String sleepNarrationWithRest(boolean survived, boolean sheltered, boolean bedded, String span) {
+        return sleepNarrationWithRest(survived, sheltered, bedded, span, "Comfortable");
+    }
+
+    /**
+     * @param warmth the HUD's band for the body on waking (#1019). Only the sheltered-and-bedded line ever
+     *        claimed warmth outright — "warm through" — and that is the claim a cold body must not be given.
+     *        The rest it earned is reported either way: a good bed under a roof DID rest the Chronicle, and
+     *        saying so is true even when the night was bitter. Only the temperature is corrected.
+     */
+    private static String sleepNarrationWithRest(boolean survived, boolean sheltered, boolean bedded, String span,
+                                                 String warmth) {
+        boolean cold = "Hypothermic".equals(warmth) || "Cold".equals(warmth);
         if (!survived) return "You lie down and let sleep close over you, and somewhere within " + span
             + " you slip beyond waking.";
         if (sheltered && bedded) return "You lie down under cover, up off the cold ground, and let sleep take you for "
-            + span + ". You wake to a changed sky, warm through, the deep tiredness gone out of your limbs.";
+            + span + ". You wake to a changed sky" + (cold ? "" : ", warm through")
+            + ", the deep tiredness gone out of your limbs.";
         if (sheltered) return "You lie down under cover and let sleep take you for " + span
             + ". You wake to a changed sky, the deep tiredness lifted from your limbs.";
         if (bedded) return "You stretch out on your bedding, up off the cold earth though there is nothing over you, "
