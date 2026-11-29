@@ -749,7 +749,7 @@ public class ChronicleActionService {
         else if (intent == Intent.TILL_GROUND) { String[] r=items.tillGround(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.SOW) { String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.HARVEST_CROP) { String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location());
+        else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location(), chronicle.id());
         else if (intent == Intent.READ_THE_SKY) perception = skyReading(chronicle.location(), resolvedAt);
         else if (intent == Intent.WHICH_WAY) perception = whichWay(chronicle.location(), text, resolvedAt);
         else if (intent == Intent.CHECK_FIRE) perception = fire.fireReading(chronicle.id(), chronicle.location(), resolvedAt, darkHoursLeft(resolvedAt));
@@ -1492,15 +1492,25 @@ public class ChronicleActionService {
         Integer sites = jdbc.queryForObject("SELECT COUNT(*) FROM ecology_site WHERE chunk_id=? AND site_category='WILDLIFE'", Integer.class, loc);
         // NOT counted here any more: see standingHere below. Kept for the marker/site sentences that follow.
         Integer builds = jdbc.queryForObject("SELECT COUNT(*) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.state='COMPLETED' AND w.lifecycle_state='ACTIVE'", Integer.class, loc);
-        Integer markers = jdbc.queryForObject("SELECT COUNT(*) FROM location_marker WHERE chunk_id=?", Integer.class, loc);
+        // WHO CUT THE MARKER (#1013). Counted by chunk alone, so a post left by a dead predecessor was reported
+        // as "a marker you left" — the same unasked question as the structures below. Split, because the two
+        // facts are different: a marker standing here is worth seeing whoever cut it, but only one of them
+        // confirms you have been here before. Every OTHER reader of location_marker is asking the findability
+        // question — can I get back to this place — and is right to ignore who cut it: a predecessor's post in
+        // the ground guides you home exactly as well as your own. Those are deliberately left alone.
+        Integer markers = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM location_marker WHERE chunk_id=? AND created_by_chronicle_id=?", Integer.class, loc, chronicle.id());
+        Integer otherMarkers = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM location_marker WHERE chunk_id=? AND created_by_chronicle_id <> ?", Integer.class, loc, chronicle.id());
         Integer carcasses = jdbc.queryForObject("SELECT COUNT(*) FROM world_object WHERE current_location_id=? AND object_type='CARCASS' AND lifecycle_state='ACTIVE'", Integer.class, loc);
         // What stands here, BY NAME (#37). This said "Structures you raised stand here." — one sentence for a
         // windbreak and for a byre, a well, a latrine and a drying rack together, while construction_kind has
         // carried every one of their names all along. It also counted a ruin as standing, because it asked for
         // state='COMPLETED' and never for integrity: a collapsed hut read exactly like a sound one.
-        String standing = standingHere(loc);
+        String standing = standingHere(loc, chronicle.id());
         if (!standing.isEmpty()) s.append(standing).append(" ");
         if (markers != null && markers > 0) s.append("A marker you left catches your eye, quietly confirming this is a place you have been. ");
+        else if (otherMarkers != null && otherMarkers > 0) s.append("A marker stands here that you did not cut, left by someone who knew this ground. ");
         if (sites != null && sites > 0) s.append("The ground shows signs of living things that pass through or feed here. ");
         // Name what this ground plainly shows (#37). A spring, a clay bed, a flint field, a standing ruin are all
         // visible to anyone standing on them, but perception only ever said "signs of living things" — the Chronicle
@@ -1876,7 +1886,7 @@ public class ChronicleActionService {
         jdbc.update("UPDATE chronicle SET current_zone=? WHERE id=?", name, chronicle.id());
         boolean markerHere = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM location_marker WHERE chunk_id=?)", Boolean.class, chronicle.location()));
         String tail = memorize
-            ? (markerHere ? " You fix it firmly in memory, and with your marker already standing here, you will find your way back to it without fail." : " You fix it firmly in memory — though without a marker or a map, memory alone may dim if you stay away too long.")
+            ? (markerHere ? " You fix it firmly in memory, and with a marker already standing here, you will find your way back to it without fail." : " You fix it firmly in memory — though without a marker or a map, memory alone may dim if you stay away too long.")
             : " But you leave no marker and do not commit the way to memory; unless you return often, this name may fade from you.";
         return new String[]{"SUCCEEDED", "You fix a name to this place: " + name + "." + tail};
     }
@@ -8067,22 +8077,46 @@ public class ChronicleActionService {
      * whether a shelter still shelters, a pen still holds and a latrine still takes anything was invisible from
      * inside the game. A ruin (integrity 0) does not stand at all and is not listed; {@code campStocktake} names
      * those, since going round the camp deliberately is when you would find them.
+     *
+     * <p>AND IT ASKS WHOSE WORK IT IS (#1013). This said "Your own work stands here" of everything standing,
+     * having never asked who built any of it — so a Chronicle who walked into a dead predecessor's camp on its
+     * first day was congratulated on a debris hut and a stone-walled fire pit it had never touched. The world
+     * persisting past a death is the design; being told you built it is not.
+     *
+     * <p>The builder is recoverable and always was: {@code created_from_action_id} leads to the action, and the
+     * action to the Chronicle who took it. Where that trail is missing the work is NOT claimed — an unprovable
+     * builder is not you, which is the safe way round for a sentence whose whole job is attribution.
      */
-    private String standingHere(UUID location) {
-        java.util.List<String> named = jdbc.query(
-            "SELECT lower(ck.display_name), cp.integrity_percent FROM construction_project cp " +
+    private String standingHere(UUID location, UUID chronicleId) {
+        java.util.List<String> mine = new java.util.ArrayList<>(), inherited = new java.util.ArrayList<>();
+        jdbc.query(
+            "SELECT lower(ck.display_name), cp.integrity_percent, " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
+            "FROM construction_project cp " +
             "JOIN world_object w ON w.id=cp.object_id JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
             "ORDER BY cp.integrity_percent, ck.display_name LIMIT 6",
-            (rs, row) -> {
+            rs -> {
                 int integrity = rs.getInt(2);
                 String name = rs.getString(1);
-                return integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
-                     : integrity < 70 ? "a weathered " + name
-                     : "a " + name;
+                String said = integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
+                            : integrity < 70 ? "a weathered " + name
+                            : "a " + name;
+                UUID builder = rs.getObject("builder", UUID.class);
+                (chronicleId.equals(builder) ? mine : inherited).add(said);
             }, location);
-        if (named.isEmpty()) return "";
-        return "Your own work stands here: " + joinAnd(named) + ".";
+        if (mine.isEmpty() && inherited.isEmpty()) return "";
+        StringBuilder s = new StringBuilder();
+        if (!mine.isEmpty()) s.append("Your own work stands here: ").append(joinAnd(mine)).append(".");
+        if (!inherited.isEmpty()) {
+            // Named plainly, and the attribution left where it honestly sits. What a predecessor built is not
+            // named as a predecessor's — the Chronicle knows only that it did not raise this itself.
+            if (s.length() > 0) s.append(" Standing with it, and none of your doing: ").append(joinAnd(inherited)).append(".");
+            else s.append(com.devosphere.draugr.ecology.FreshWater.capitalised(joinAnd(inherited)))
+                  .append(inherited.size() == 1 ? " stands here" : " stand here")
+                  .append(", and none of it is your doing.");
+        }
+        return s.toString();
     }
 
     /**
@@ -8238,30 +8272,51 @@ public class ChronicleActionService {
         return com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, location);
     }
 
-    private String campStocktake(UUID location) {
-        java.util.List<String> sound = jdbc.query(
+    /**
+     * Going round the camp and accounting for it (#37), and saying truthfully which of it is yours (#1013).
+     *
+     * <p>This asked the same question {@code standingHere} asked — what stands on this ground — and made the same
+     * unexamined claim about the answer: "what you have raised here", of a camp the Chronicle may have walked
+     * into on its first morning. Worse than the look-around, the empty case asserted "Whatever you make of this
+     * place, none of it is made yet" while a sound hut, a latrine and a fire pit stood in plain sight — a
+     * stocktake that counts nothing is the one sentence a stocktake must never get wrong.
+     */
+    private String campStocktake(UUID location, UUID chronicleId) {
+        java.util.List<String> sound = new java.util.ArrayList<>(), inheritedSound = new java.util.ArrayList<>();
+        jdbc.query(
             // Parenthesised, not comma'd: in a joined list "drying rack, coming apart, well, weathered, and the
             // latrine" reads as five things rather than three.
             "SELECT lower(ck.display_name) || CASE WHEN cp.integrity_percent < "
             + com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW + " THEN ' (coming apart)' " +
-            "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END " +
+            "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END, " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.integrity_percent, ck.display_name", (rs, row) -> rs.getString(1), location);
-        java.util.List<String> started = jdbc.query(
-            "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)' " +
+            "ORDER BY cp.integrity_percent, ck.display_name",
+            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? sound : inheritedSound).add(rs.getString(1)); },
+            location);
+        java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>();
+        jdbc.query(
+            "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)', " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state <> 'COMPLETED' AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.progress_percent DESC, ck.display_name", (rs, row) -> rs.getString(1), location);
+            "ORDER BY cp.progress_percent DESC, ck.display_name",
+            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? started : inheritedStarted).add(rs.getString(1)); },
+            location);
 
-        if (sound.isEmpty() && started.isEmpty())
+        if (sound.isEmpty() && started.isEmpty() && inheritedSound.isEmpty() && inheritedStarted.isEmpty())
             return "You walk the ground over and there is nothing of yours on it — no shelter, no pit, no pen, "
                  + "nothing begun. Whatever you make of this place, none of it is made yet.";
         StringBuilder s = new StringBuilder();
         if (!sound.isEmpty()) s.append("You go round what you have raised here: ").append(joinAnd(sound)).append(". ");
+        else if (!inheritedSound.isEmpty() || !inheritedStarted.isEmpty())
+            s.append("You go round the ground and none of what stands on it is yours. ");
         if (!started.isEmpty()) s.append("Still unfinished: ").append(joinAnd(started)).append(". ");
+        if (!inheritedSound.isEmpty()) s.append("Standing here before ever you came: ").append(joinAnd(inheritedSound)).append(". ");
+        if (!inheritedStarted.isEmpty()) s.append("And left part-built by a hand that is not yours: ").append(joinAnd(inheritedStarted)).append(". ");
         return s.toString().trim();
     }
 
