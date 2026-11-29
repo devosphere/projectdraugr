@@ -48,7 +48,12 @@ public class ChronicleActionService {
     // A DURATION WRITTEN IN WORDS IS STILL A DURATION (#1008). The amount was digits only, so `sleep for two hours`
     // matched nothing, fell to the SLEEP card's eight-hour default, and the Chronicle slept the night away past the
     // fuel they had laid in, while `sleep for 2 hours` took the two hours asked for. Number words are read as their
-    // digits; "a"/"an" deliberately are NOT, so `wait a minute` keeps its card exactly as it always did.
+    // digits; bare "a" deliberately is NOT, so `wait a minute` keeps its card exactly as it always did.
+    //
+    // "HALF AN HOUR" AND "AN HOUR" are the two the map cannot hold, because neither is a number word: the first
+    // is a fraction and the second is an article doing a number's job. Both are ordinary English for a span a
+    // player states — `rest for half an hour` fell to the REST card and `sleep for an hour` to the SLEEP card's
+    // eight — so they are read here, in requestedMinutes, rather than left to a default that contradicts them.
     private static final java.util.Map<String, Integer> NUMBER_WORD_VALUES = java.util.Map.ofEntries(
         java.util.Map.entry("one", 1), java.util.Map.entry("two", 2), java.util.Map.entry("three", 3), java.util.Map.entry("four", 4),
         java.util.Map.entry("five", 5), java.util.Map.entry("six", 6), java.util.Map.entry("seven", 7), java.util.Map.entry("eight", 8),
@@ -58,10 +63,11 @@ public class ChronicleActionService {
         java.util.Map.entry("twenty-one", 21), java.util.Map.entry("twenty-two", 22), java.util.Map.entry("twenty-three", 23), java.util.Map.entry("twenty-four", 24),
         java.util.Map.entry("thirty", 30), java.util.Map.entry("forty", 40), java.util.Map.entry("forty-five", 45), java.util.Map.entry("fifty", 50),
         java.util.Map.entry("sixty", 60), java.util.Map.entry("ninety", 90));
-    // Longest words first, so `twenty-four` is never read as `twenty` followed by noise.
-    private static final Pattern DURATION = Pattern.compile("\\b(?:for\\s+)?(\\d{1,3}|"
+    // Longest words first, so `twenty-four` is never read as `twenty` followed by noise, and `half an` is never
+    // read as the bare `an` that follows it in the alternation.
+    private static final Pattern DURATION = Pattern.compile("\\b(?:for\\s+)?(\\d{1,3}|half an|"
         + NUMBER_WORD_VALUES.keySet().stream().sorted(java.util.Comparator.comparingInt(String::length).reversed()).collect(java.util.stream.Collectors.joining("|"))
-        + ")\\s*(minute|min|minutes|mins|hour|hours|hr|hrs)\\b", Pattern.CASE_INSENSITIVE);
+        + "|an)\\s*(minute|min|minutes|mins|hour|hours|hr|hrs)\\b", Pattern.CASE_INSENSITIVE);
     /**
      * Setting a thing down with its name between the verb and the particle (#37): "put the basket down", "set
      * the pot down", "lay the bundle down". The drop rule held the verb and particle adjacent, so the commonest
@@ -717,7 +723,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles"):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -725,9 +731,9 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones"):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+            int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches"):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -764,7 +770,7 @@ public class ChronicleActionService {
         else if (intent == Intent.TILL_GROUND) { String[] r=items.tillGround(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.SOW) { String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.HARVEST_CROP) { String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location());
+        else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location(), chronicle.id());
         else if (intent == Intent.READ_THE_SKY) perception = skyReading(chronicle.location(), resolvedAt);
         else if (intent == Intent.WHICH_WAY) perception = whichWay(chronicle.location(), text, resolvedAt);
         else if (intent == Intent.CHECK_FIRE) perception = fire.fireReading(chronicle.id(), chronicle.location(), resolvedAt, darkHoursLeft(resolvedAt));
@@ -1077,7 +1083,17 @@ public class ChronicleActionService {
             boolean caught = SuccessModel.roll(Math.min(0.95, prob), actionId);
             FireService.LightResult r = fire.light(chronicle.id(), chronicle.location(), resolvedAt, caught, method);
             if(r==FireService.LightResult.LIT){perception="An ember catches in the tinder. You feed it into the fuel and a flame steadies within the ring of stone.";} else {outcome="FAILED"; perception=switch(r){ case NO_PIT -> "You crouch over the bare ground, but there is no ring of stone here to hold a fire."; case NO_KIT -> missingKitRead(mp); case NO_TINDER -> "You spin the spindle until a wisp of smoke curls up, but the ember finds nothing fine enough to catch, and dies against the board."; case NO_FUEL -> "A small ember glows in the tinder and then fades, with nothing dry set ready to build it into a fire."; case NO_CATCH -> "You work the spindle and coax a thread of smoke, but the ember never quite takes, and the tinder blackens to nothing in your hands."; default -> "The attempt leaves the air unchanged."; };} }
-        else if (intent == Intent.FEED_FIRE) { if(fire.feed(chronicle.id(),chronicle.location(),resolvedAt)) perception="You settle another dry branch into the coals and watch the fire deepen."; else {outcome="FAILED"; perception="You handle the branch near the cold stones, then take it back.";} }
+        else if (intent == Intent.FEED_FIRE) {
+            int wanted = howManyAsked(text, 8);
+            int fed = fire.feed(chronicle.id(), chronicle.location(), resolvedAt, wanted);
+            if (fed == 0) { outcome="FAILED"; perception="You handle the branch near the cold stones, then take it back."; }
+            else if (fed == 1 && wanted == 1) perception="You settle another dry branch into the coals and watch the fire deepen.";
+            else if (fed == wanted) perception="You settle " + fed + " dry branches into the coals one after another, and the fire deepens and takes them.";
+            // SAY WHEN FEWER WENT ON THAN WERE ASKED FOR (#992). Silence here is how a player comes to think
+            // the fire has fuel it has not got, and finds out in the dark.
+            else perception="You settle " + fed + (fed == 1 ? " dry branch" : " dry branches") + " into the coals — "
+                + "all the dry wood you have to hand, short of the " + wanted + " you meant to put on.";
+        }
         else if (intent == Intent.EXTINGUISH_FIRE) { if(fire.extinguish(chronicle.location(),resolvedAt)) perception="You smother the fire with earth and beat down the last of it until only cooling, dead ash remains."; else {outcome="FAILED"; perception="You move to put out a fire, but none is burning here.";} }
         else if (intent == Intent.BANK_FIRE) { if(fire.bank(chronicle.id(),chronicle.location(),resolvedAt)) perception=items.hasAtLeast(chronicle.id(),"fire_poker",1)?"You work the poker through the fire, rake the coals into a tight heap and cover them with ash. Banked like this the embers will hold low and long, and can be woken again later.":"You rake the coals into a tight heap and cover them with ash, so the embers will hold low and long and can be woken again later."; else {outcome="FAILED"; perception="There is no fire here to bank down.";} }
         else if (intent == Intent.START_LEAN_TO) { if (construction.startLeanTo(chronicle.id(), chronicle.location(), actionId, resolvedAt)) perception="You mark out a low shelter frame against the weather."; else { outcome="FAILED"; perception="The ground holds the same unfinished frame you found there."; } }
@@ -1507,15 +1523,25 @@ public class ChronicleActionService {
         Integer sites = jdbc.queryForObject("SELECT COUNT(*) FROM ecology_site WHERE chunk_id=? AND site_category='WILDLIFE'", Integer.class, loc);
         // NOT counted here any more: see standingHere below. Kept for the marker/site sentences that follow.
         Integer builds = jdbc.queryForObject("SELECT COUNT(*) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.state='COMPLETED' AND w.lifecycle_state='ACTIVE'", Integer.class, loc);
-        Integer markers = jdbc.queryForObject("SELECT COUNT(*) FROM location_marker WHERE chunk_id=?", Integer.class, loc);
+        // WHO CUT THE MARKER (#1013). Counted by chunk alone, so a post left by a dead predecessor was reported
+        // as "a marker you left" — the same unasked question as the structures below. Split, because the two
+        // facts are different: a marker standing here is worth seeing whoever cut it, but only one of them
+        // confirms you have been here before. Every OTHER reader of location_marker is asking the findability
+        // question — can I get back to this place — and is right to ignore who cut it: a predecessor's post in
+        // the ground guides you home exactly as well as your own. Those are deliberately left alone.
+        Integer markers = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM location_marker WHERE chunk_id=? AND created_by_chronicle_id=?", Integer.class, loc, chronicle.id());
+        Integer otherMarkers = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM location_marker WHERE chunk_id=? AND created_by_chronicle_id <> ?", Integer.class, loc, chronicle.id());
         Integer carcasses = jdbc.queryForObject("SELECT COUNT(*) FROM world_object WHERE current_location_id=? AND object_type='CARCASS' AND lifecycle_state='ACTIVE'", Integer.class, loc);
         // What stands here, BY NAME (#37). This said "Structures you raised stand here." — one sentence for a
         // windbreak and for a byre, a well, a latrine and a drying rack together, while construction_kind has
         // carried every one of their names all along. It also counted a ruin as standing, because it asked for
         // state='COMPLETED' and never for integrity: a collapsed hut read exactly like a sound one.
-        String standing = standingHere(loc);
+        String standing = standingHere(loc, chronicle.id());
         if (!standing.isEmpty()) s.append(standing).append(" ");
         if (markers != null && markers > 0) s.append("A marker you left catches your eye, quietly confirming this is a place you have been. ");
+        else if (otherMarkers != null && otherMarkers > 0) s.append("A marker stands here that you did not cut, left by someone who knew this ground. ");
         if (sites != null && sites > 0) s.append("The ground shows signs of living things that pass through or feed here. ");
         // Name what this ground plainly shows (#37). A spring, a clay bed, a flint field, a standing ruin are all
         // visible to anyone standing on them, but perception only ever said "signs of living things" — the Chronicle
@@ -1891,7 +1917,7 @@ public class ChronicleActionService {
         jdbc.update("UPDATE chronicle SET current_zone=? WHERE id=?", name, chronicle.id());
         boolean markerHere = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM location_marker WHERE chunk_id=?)", Boolean.class, chronicle.location()));
         String tail = memorize
-            ? (markerHere ? " You fix it firmly in memory, and with your marker already standing here, you will find your way back to it without fail." : " You fix it firmly in memory — though without a marker or a map, memory alone may dim if you stay away too long.")
+            ? (markerHere ? " You fix it firmly in memory, and with a marker already standing here, you will find your way back to it without fail." : " You fix it firmly in memory — though without a marker or a map, memory alone may dim if you stay away too long.")
             : " But you leave no marker and do not commit the way to memory; unless you return often, this name may fade from you.";
         return new String[]{"SUCCEEDED", "You fix a name to this place: " + name + "." + tail};
     }
@@ -3190,8 +3216,13 @@ public class ChronicleActionService {
         Matcher match = DURATION.matcher(action);
         if (!match.find()) return null;
         String said = match.group(1).toLowerCase(Locale.ROOT);
-        int amount = Character.isDigit(said.charAt(0)) ? Integer.parseInt(said) : NUMBER_WORD_VALUES.get(said);
-        int minutes = match.group(2).toLowerCase(Locale.ROOT).startsWith("h") ? amount * 60 : amount;
+        boolean inHours = match.group(2).toLowerCase(Locale.ROOT).startsWith("h");
+        // "half an hour" is thirty minutes and "an hour" is sixty, which is how people say them. Said of
+        // minutes instead, both mean the one minute that "half a minute" and "a minute" colloquially are.
+        int minutes = "half an".equals(said) ? (inHours ? 30 : 1)
+                    : "an".equals(said)      ? (inHours ? 60 : 1)
+                    : (Character.isDigit(said.charAt(0)) ? Integer.parseInt(said) : NUMBER_WORD_VALUES.get(said))
+                      * (inHours ? 60 : 1);
         return Math.max(1, Math.min(minutes, 24 * 60));
     }
     private Intent classify(String action) {
@@ -3424,6 +3455,14 @@ public class ChronicleActionService {
         // STORE (#67 store/pack): put/stow/cache/stockpile something into a container, or the container-less
         // storage verbs that imply the settlement's store ("put it away", "cache the meat", "stockpile the wood").
         if((value.contains(" in ")||value.contains(" into ")||value.contains(" inside "))&&(value.contains("put")||value.contains("place")||value.contains("store")||value.contains("stow")||value.contains("stash")||value.contains("load")||value.contains("pack")||value.contains("drop"))&&containerNoun) return Intent.STORE;
+        // AND IF IT IS NOT GOING INTO SOMETHING, IT IS BEING PUT DOWN (#1002/#1011). This sits here, right
+        // after STORE, because an inventory operation is governed by its verb and not by what the object is
+        // called — and three later rules claimed these sentences by the NAME of the thing: a woven fishing
+        // net was fished with because "fish" is in it, and a fire bow was struck for a light because "fire"
+        // is in it. Asked before them, the verb wins, which is what the player said.
+        // TWO IDIOMS ARE NOT DISPOSALS AND THE SUITE CAUGHT BOTH: "put the ox down" is a slaughter, and
+        // "put down a bed of bracken" is making one. Neither is about setting a carried thing on the ground.
+        if(isPuttingSomethingDown(value)&&!slaughteringStock(value)&&!value.contains("bed")) return Intent.DROP;
         // "put it by" is the oldest English for storing a thing (#106), and the only phrasing of the fodder chain
         // that still reached nothing — `store the hay` worked and `put the hay by` did not. Matched on the
         // sentence ENDING in "by", which is what distinguishes it from placing something beside something else:
@@ -3782,7 +3821,7 @@ public class ChronicleActionService {
         // says it about a second, wild goat means it.
         if(value.contains("tame")||value.contains("befriend")||value.contains("domesticate")||value.contains("gain its trust")||value.contains("earn its trust")
            ||(((value.contains("approach")||value.contains("offer")||value.contains("feed")||value.contains("hold out"))&&(value.contains("calm")||value.contains("slow")||value.contains("gentl")||value.contains("quiet")||value.contains("trust")||value.contains("goat")||value.contains("rabbit")||value.contains("fowl")||value.contains("turtle")||value.contains("hedgehog")||value.contains("pigeon")||value.contains("deer")||value.contains("reindeer")||value.contains("duck")))
-              &&!items.keepsSuchABeast(value))) return Intent.TAME;
+              &&!items.keepsSuchABeast(value)&&!refused(value,"approach")&&!refused(value,"feed")&&!refused(value,"tam"))) return Intent.TAME;
         // Marking a trail is not following one (#75). TRACK's trail branch fires on "trail" beside find/read/follow,
         // so "mark the trail so I can find my way back" — the most natural way to say it — was read as tracking on
         // the strength of the word "find". A marking verb beside a trail is marking; TRACK is left untouched.
@@ -4062,7 +4101,11 @@ public class ChronicleActionService {
            // it answered "the wrong ground for it" and the catalogued willow_branch was taken by no act at all.
            // Coppicing is the act that cuts withies from a named willow stand (#906), with the blade and rest it
            // already asks for. Bark stays with bark-stripping, and a sentence that is a process keeps its process.
+           // AND COPPICING IS CUTTING LIVE STEMS SO THEY GROW BACK (#1018). A sentence about DEAD willow
+           // branches is firewood gathering: nothing regrows from a dead limb, and the player who said
+           // "cut small dead willow branches with the stone knife" was asking for fuel, not for withies.
            ||(value.contains("willow")&&!value.contains("bark")&&!value.contains("bast")
+              &&!word(value,"dead")&&!value.contains("deadwood")&&!word(value,"dry")&&!word(value,"fallen")
               &&(value.contains("branch")||value.contains("bough")||value.contains("withy")||value.contains("withies")
                  ||word(value,"rod")||word(value,"rods")||word(value,"pole")||word(value,"poles")||value.contains("wand"))
               &&(value.contains("gather")||value.contains("collect")||value.contains("forage")||value.contains("harvest")
@@ -4420,7 +4463,9 @@ public class ChronicleActionService {
         // what lies here; "grab", which reaches PICK_UP and should; and "crop", which is the noun for a sown
         // stand and would turn "crop the watercress" into watering a field. Felling and coppicing claim "cut
         // down" and "cut rods" above, so those stay theirs.
-        boolean gatherVerb = value.contains("gather")||value.contains("collect")||value.contains("forage")
+        // AND NOT WHEN THE SENTENCE IS ABOUT EATING WHAT WAS ALREADY GATHERED (#1003). One guard here rather
+        // than on each of the gather rules, because they all read this boolean.
+        boolean gatherVerb = !consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")||value.contains("forage")
             ||value.contains("harvest")||value.contains("take all")||value.contains("gather up")
             ||value.contains("dig up")
             // "get dry grass" reached nothing while "gather dry grass" worked — and "get" is the commonest verb
@@ -4432,7 +4477,7 @@ public class ChronicleActionService {
             // FIELD rules above do not. Held to the transitive form so "the crop is dry" and "harvest the crop"
             // are untouched: those are the field, and they are answered before this.
             ||value.contains("crop the ")||value.contains("crop some ")
-            ||cutsPicksOrPulls(value);
+            ||cutsPicksOrPulls(value));
         // A tree named in the singular (#37). The nouns had "a tree" and "trees" but nothing for "an apple
         // tree", which contains neither. plantTree grows oak from an acorn and pine from a pine nut and nothing
         // else, and its refusal says so -- which is a far better answer to a Chronicle asking for an apple tree
@@ -4474,8 +4519,12 @@ public class ChronicleActionService {
            &&!value.contains("oak")&&!value.contains("birch")&&!value.contains("willow")
            &&items.carriesFieldSeed()) return Intent.SOW;
         if((value.contains("plant")||value.contains("sow")||value.contains("replant"))&&(value.contains("acorn")||value.contains("pine nut")||value.contains("pine_nut")||value.contains("seed")||value.contains("sapling")||value.contains("seedling")||value.contains("a tree")||word(value,"tree")||value.contains("an oak")||value.contains("a pine")||value.contains("some trees")||value.contains("trees"))) return Intent.PLANT_TREE;
-        if((gatherVerb||value.contains("reap"))&&(value.contains("mushroom")||value.contains("fungi")||value.contains("herb")||value.contains("plant")||value.contains("berries")||value.contains("flower")||value.contains("leaf")||value.contains("root")||value.contains("nettle")||value.contains("yarrow")||value.contains("comfrey")||value.contains("mint")||value.contains("dandelion")||value.contains("garlic")||value.contains("burdock")||value.contains("watercress")||value.contains("cattail")||value.contains("reed")||value.contains("bulrush")||items.namesSomethingThatGrows(value)||value.contains("chanterelle")||value.contains("porcini")||value.contains("oyster")||value.contains("polypore")||value.contains("lion")||value.contains("hazel rod")||value.contains("hazel")&&value.contains("rod")||value.contains("pine resin")||value.contains("maple sap")||value.contains("rose hip")||value.contains("elderberry")||value.contains("hawthorn")||value.contains("juniper berry")||value.contains("vine")||value.contains("sapling")||value.contains("straw")||value.contains("young tree")||value.contains("meadow grass")||value.contains("milkweed")||value.contains("flax")||value.contains("hemp")||value.contains("acorn")||value.contains("hazelnut")||value.contains("walnut")||value.contains("chestnut")||value.contains("pine nut")||value.contains("wild onion")||value.contains("wild grain")||value.contains("grain head")||value.contains("rhizome")||value.contains("chamomile")||value.contains("pine needle")||value.contains("wild rice")||value.contains("morel")||value.contains("crab apple")||value.contains("sloe")||value.contains("bilberry")||value.contains("bramble")||value.contains("fatwood")||value.contains("big leaf")||value.contains("broad leaf")||value.contains("dry grass")||value.contains("flexible root")||value.contains("bast"))&&!value.contains("fiber")&&!value.contains("bark")) return Intent.GATHER_PLANT;
-        if(value.contains("clay")&&(gatherVerb||value.contains("dig")||value.contains("find")||value.contains("get")||value.contains("scoop"))) return Intent.GATHER_CLAY;
+        if((gatherVerb||value.contains("reap"))&&(value.contains("mushroom")||value.contains("fungi")||value.contains("herb")||value.contains("plant")||value.contains("berries")||value.contains("flower")||value.contains("leaf")||value.contains("root")||value.contains("nettle")||value.contains("yarrow")||value.contains("comfrey")||value.contains("mint")||value.contains("dandelion")||value.contains("garlic")||value.contains("burdock")||value.contains("watercress")||value.contains("cattail")||value.contains("reed")||value.contains("bulrush")||items.namesSomethingThatGrows(value)||value.contains("chanterelle")||value.contains("porcini")||value.contains("oyster")||value.contains("polypore")||value.contains("lion")||value.contains("hazel rod")||value.contains("hazel")&&value.contains("rod")||value.contains("pine resin")||value.contains("maple sap")||value.contains("rose hip")||value.contains("elderberry")||value.contains("hawthorn")||value.contains("juniper berry")||value.contains("vine")||value.contains("sapling")||value.contains("straw")||value.contains("young tree")||value.contains("meadow grass")||value.contains("milkweed")||value.contains("flax")||value.contains("hemp")||value.contains("acorn")||value.contains("hazelnut")||value.contains("walnut")||value.contains("chestnut")||value.contains("pine nut")||value.contains("wild onion")||value.contains("wild grain")||value.contains("grain head")||value.contains("rhizome")||value.contains("chamomile")||value.contains("pine needle")||value.contains("wild rice")||value.contains("morel")||value.contains("crab apple")||value.contains("sloe")||value.contains("bilberry")||value.contains("bramble")||value.contains("fatwood")||value.contains("big leaf")||value.contains("broad leaf")||value.contains("dry grass")||value.contains("flexible root")||value.contains("bast"))&&!value.contains("fiber")&&!value.contains("plant fibre")&&!value.contains("bark")) return Intent.GATHER_PLANT;
+        // A CLAY POT IS A VESSEL AND NOT A CLAY BANK (#1010). "collect water in the clay pot" named its
+        // container and was answered by digging: "collect" is a gathering verb and "clay" was enough. The
+        // water is what is being collected, and a sentence that says so is about the water.
+        if(value.contains("clay")&&!(value.contains("water")&&(value.contains("collect")||value.contains("fill")||value.contains("fetch")||value.contains("draw")||value.contains("scoop up")))
+           &&(gatherVerb||value.contains("dig")||value.contains("find")||value.contains("get")||value.contains("scoop"))) return Intent.GATHER_CLAY;
         if(value.contains("slab")&&(gatherVerb||value.contains("split")||value.contains("pry")||value.contains("make")||value.contains("get")||value.contains("quarry")||value.contains("shape")||value.contains("break"))) return Intent.GATHER_STONE_SLAB;
         // Everyday hand-gathered stock (#68 gather aliases): the specific gathers used to accept only gather/
         // collect; forage/harvest/take-all/gather-up now reach them too. A named material takes precedence over
@@ -4492,8 +4541,22 @@ public class ChronicleActionService {
         // So the verb has to stand before the material with nothing between them but the words that decorate
         // a noun. "gather plant fiber", "cut long dry grass" and "pick a few more berries" all pass; a verb
         // that belongs to some other noun nine words away does not.
-        if(gatherVerb&&gatheringGoverns(value,"fiber","fibre")) return Intent.GATHER_FIBER;
+        // AND THE PLAIN REQUEST, EITHER SPELLING (#1005). gatheringGoverns wants the noun close behind the
+        // verb, so "gather plant fibres FOR TYING A SHELTER TOGETHER" fell past it — and past the plant rule,
+        // which now excludes both spellings — and reached nothing at all. Naming plant fibre is enough.
+        if(gatherVerb&&(gatheringGoverns(value,"fiber","fibre")
+                        ||((value.startsWith("gather")||value.startsWith("collect")||value.startsWith("forage"))
+                           &&(value.contains("plant fiber")||value.contains("plant fibre"))))) return Intent.GATHER_FIBER;
         if(gatherVerb&&gatheringGoverns(value,"branch","branches","stick","sticks","deadwood","firewood","kindling")) return Intent.GATHER_BRANCHES;
+        // AND TAKING DEAD WOOD IS TAKING FIREWOOD, whatever tree it is named after (#1018). "cut small dead
+        // willow branches with the stone knife" reached COPPICE — which is cutting LIVE stems so they grow
+        // back, and nothing regrows from a dead limb — and once that was corrected it reached nothing at
+        // all, because the tree's name sits between the verb and the noun. The wood being dead is the whole
+        // point of the sentence, so that is what it is read by rather than by a list of tree names.
+        if(gatherVerb&&(value.contains("deadwood")
+            ||((word(value,"dead")||word(value,"dry")||word(value,"fallen")||value.contains("wind-broken"))
+               &&(value.contains("branch")||value.contains("branches")||word(value,"wood")
+                  ||word(value,"limb")||word(value,"limbs")||word(value,"stick")||word(value,"sticks"))))) return Intent.GATHER_BRANCHES;
         if(gatherVerb&&gatheringGoverns(value,"berry","berries")) return Intent.GATHER_BERRIES;
         if(gatherVerb&&gatheringGoverns(value,"stone","stones","rock","rocks","pebble","pebbles")&&!value.contains("slab")&&!items.actionMatchesProcess(action)) return Intent.GATHER_STONE;
         // WASH is BODY washing (#32) — scoped to the self so "wash the sediment / rinse the fleece / pan the
@@ -5567,6 +5630,14 @@ public class ChronicleActionService {
         // by the naming question below, which answers with the name the Chronicle gave this chunk — but
         // this identify rule sits above it and "what is this" is a substring of it, so the sentence was
         // answered as though a held object had been held up: EXAMINE. The clause below was dead.
+        // A BODY IS NOT A SURROUNDING (#994). "Inspect my body" was answered "you take a slow look at the
+        // ground and what stands on it", and listed vegetation and wildlife. The examine rules read " my "
+        // and took it as a thing on the ground; the Chronicle's own body is the one thing they stand in.
+        // Felt conditions need no light, which is why this is SENSE_BODY and not a sighted examination.
+        if((value.contains("inspect")||value.contains("examine")||value.contains("look at")||value.contains("check")
+            ||value.contains("assess")||value.contains("take stock of"))
+           && (value.contains("my body")||value.contains("myself")||value.contains("my own body")
+               ||value.contains("my condition")||value.contains("my state"))) return Intent.SENSE_BODY;
         if(value.contains("identify")||(value.contains("what is this")&&!value.contains("place called"))||value.contains("what kind of")||value.contains("what sort of")||value.contains("tell apart")||value.contains("distinguish")) return Intent.EXAMINE;
         if((value.contains("inspect")||value.contains("examine"))&&(value.contains(" this ")||value.contains(" that ")||value.contains(" my ")||value.contains(" these ")||value.contains(" those "))) return Intent.EXAMINE;
         if((value.contains("inspect")||value.contains("examine"))&&!examineScenery&&(value.contains(" the ")||value.contains(" a ")||value.contains(" an ")||value.contains(" its ")||value.contains(" his ")||value.contains(" her ")||value.contains(" their "))) return Intent.EXAMINE;
@@ -5832,7 +5903,11 @@ public class ChronicleActionService {
         // boundary for something else, which is how most of these turn up.
         if(SETS_A_THING_DOWN.matcher(value).find()) return Intent.DROP;
                 if(value.contains("drop")||value.contains("leave behind")||value.contains("set down")||value.contains("put down")||value.contains("discard")||value.contains("lay down")||value.contains("lay it down")||value.contains("lay them down")||((value.contains("place")||value.contains("set")||value.contains("put")||value.contains("lay")||value.contains("leave"))&&(value.contains("on the ground")||value.contains("down here")||value.contains(" aside")))) return Intent.DROP;
-        if(value.contains("unequip")||value.contains("take off")||value.contains("remove my")||value.contains("remove the")||value.contains("doff")) return Intent.UNEQUIP;
+        // AND "REMOVE THE" IS NOT ALWAYS GEAR (#993). "Remove the shell fragments and eat the sound kernels"
+        // was answered "you are not wearing or holding anything by that name", and the eating never ran.
+        // Shell fragments are food-processing waste; a sentence that goes on to eat is about the food.
+        if((value.contains("unequip")||value.contains("take off")||value.contains("remove my")||value.contains("remove the")||value.contains("doff"))
+           && !(value.contains("remove the") && (word(value,"eat")||word(value,"drink")||value.contains("shell")||value.contains("husk")||value.contains("rind")||value.contains("peel")))) return Intent.UNEQUIP;
         // Treating a hurt where the sentence names the PART rather than the hurt (#37, act fourteen). The
         // treatment rule knew bind, bandage, dress, clean, tend, treat, see to and wash — against wound, injury,
         // bleeding, cut and gash. So "splint my leg" and "cauterise it" reached nothing over a mechanism that
@@ -5918,6 +5993,73 @@ public class ChronicleActionService {
         if(items.anAttackWithAWeaponInHand(value)) return Intent.CONFRONT_WILDLIFE;
         return classifyLegacy(action);
     }
+    /**
+     * IS THE SENTENCE PUTTING A THING DOWN (#1002/#1011)?
+     *
+     * <p>An inventory operation is governed by its VERB, not by what the object happens to be called, and
+     * three rules had it the other way round. Measured against the shipped classifier:
+     *
+     * <pre>
+     *   drop woven fishing net          -> FISH         (the word "fish" is in the net's name)
+     *   set the woven fishing net down  -> FISH
+     *   set the fire bow down           -> LIGHT_FIRE   (the word "fire" is in the tool's name)
+     * </pre>
+     *
+     * <p>A player who says "drop" has said what they want done with the thing. Putting something INTO
+     * something is deliberately excluded: that is STORE's business and it is asked first.
+     */
+    static boolean isPuttingSomethingDown(String value) {
+        if (value.contains(" in ") || value.contains(" into ") || value.contains(" inside ")) return false;
+        return word(value, "drop") || word(value, "discard") || value.contains("leave behind")
+            || SETS_A_THING_DOWN.matcher(value).find()
+            || ((value.contains("place") || value.contains("set") || value.contains("put")
+                 || value.contains("lay") || value.contains("leave"))
+                && (value.contains("on the ground") || value.contains("down here") || value.contains(" aside")));
+    }
+
+    /**
+     * IS THIS WORD BEING REFUSED RATHER THAN ASKED FOR (#990)?
+     *
+     * <p>"Quietly withdraw from the brown bear WITHOUT APPROACHING it" was resolved as TAME and the bear let
+     * the Chronicle come nearer — a request to back away turned into a request to walk up to a brown bear.
+     * The taming rule matched "approach" and "quiet" and had no notion of a negative.
+     */
+    /** Where the first of these words begins, or -1. */
+    private static int earliestOf(String value, String... words) {
+        int best = -1;
+        for (String w : words) {
+            int at = value.indexOf(w);
+            if (at >= 0 && (best < 0 || at < best)) best = at;
+        }
+        return best;
+    }
+
+    /**
+     * IS THIS SENTENCE ABOUT EATING, WITH THE GATHERING ONLY MENTIONED (#1003)?
+     *
+     * <p>"Eat the blackberries I just gathered" was resolved as GATHER_PLANT and picked ten more berries.
+     * The relative clause refers to an action already taken; it is not a second request. Position settles
+     * it, as it does for milk: whichever operative verb the player put FIRST is the one they are asking for.
+     */
+    static boolean consumptionGovernsOverGathering(String value) {
+        int eating = earliestOf(value, "eat ", "eating", "drink", "consume", "taste", "swallow");
+        if (eating < 0) return false;
+        int gathering = earliestOf(value, "gather", "collect", "forage", "harvest", "pick");
+        return gathering < 0 || eating < gathering;
+    }
+
+    static boolean refused(String value, String verb) {
+        for (String no : new String[]{"without ", "avoid ", "not ", "never ", "rather than ", "instead of "}) {
+            int at = value.indexOf(no);
+            while (at >= 0) {
+                String after = value.substring(at + no.length());
+                if (after.startsWith(verb)) return true;
+                at = value.indexOf(no, at + 1);
+            }
+        }
+        return false;
+    }
+
     /** Whole-word containment, delegating to the one definition of it — see {@link com.devosphere.draugr.narration.Words}. */
     private static boolean word(String haystack, String w) { return com.devosphere.draugr.narration.Words.word(haystack, w); }
 
@@ -6016,6 +6158,11 @@ public class ChronicleActionService {
         // which is what would let a verb govern across a noun it was not talking about.
         "plant", "green", "wild", "soft", "long", "short", "thin", "flat", "flexible", "inner", "outer",
         "raw", "spare", "few", "several", "plenty", "enough", "any", "all", "that", "this", "those", "these",
+        // AND THE WORDS A PLAYER REACHES FOR WHEN BEING PRECISE (#989/#1018). "Gather 4 FALLEN DRY branches
+        // from the immediate surroundings" missed the branch gatherer and was answered by combing the
+        // ground for two, while the blunter "gather dry branches" worked — so describing what you wanted
+        // more carefully got you less of it. Each of these can only qualify the thing named after it.
+        "fallen", "dead", "deadwood", "broken", "thick", "stout", "straight", "ripe", "standing",
         // "for" is how a taking verb reaches its object — forage FOR plant fibre, dig FOR clay, search FOR
         // flint. It was the single phrase of the 147 already held that this rule moved, which is as precise
         // a signpost as a missing word ever gets. "with" and "from" are deliberately NOT here: they are what
@@ -6125,6 +6272,11 @@ public class ChronicleActionService {
         return body.isEmpty() ? null : body;
     }
 
+    /** Is this word a number the player wrote as a count — "4 branches", "four branches"? */
+    static boolean isACount(String word) {
+        return word.matches("\\d{1,3}") || SPELLED_OUT.containsKey(word);
+    }
+
     static boolean makingGoverns(String value, String noun, String... verbs) {
         if (value == null) return false;
         String[] said = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().split(" ");
@@ -6133,7 +6285,16 @@ public class ChronicleActionService {
             if (!said[at].equals(noun)) continue;
             for (int back = at - 1; back >= 0 && at - back <= 4; back--) {
                 if (governing.contains(said[back])) return true;
-                if (!DECORATES_A_NOUN.contains(said[back])) break;
+                // A COUNT DECORATES A NOUN EXACTLY AS AN ADJECTIVE DOES (#989/#1018). This walk-back broke
+                // on any word not in DECORATES_A_NOUN, and a bare numeral is not in it — so STATING A
+                // QUANTITY CHANGED WHICH ACTION RAN. Measured live:
+                //
+                //   gather dry branches     -> GATHER_BRANCHES, "gather what dry wood it has to give"
+                //   gather 4 dry branches   -> FORAGE_GROUND,   "you comb the ground", 2 to hand
+                //
+                // The player who was precise got the worse answer, which is the opposite of what precision
+                // should buy. "four" breaks it the same way, so both forms are let through.
+                if (!DECORATES_A_NOUN.contains(said[back]) && !isACount(said[back])) break;
             }
         }
         return false;
@@ -7109,9 +7270,9 @@ public class ChronicleActionService {
             // Act eleven: "take the hide" reached nothing standing over a deer this same rule would have skinned,
             // because every phrasing it knew named the animal. Naming the yield is naming the act; when nothing
             // here is dead, the harvest says so, which is a better answer than no answer.
-            || namesTheYieldItself(value)) return Intent.HARVEST_CARCASS; if ((value.contains("bind") || value.contains("bandage") || value.contains("dress") || value.contains("clean") || value.contains("tend") || value.contains("treat") || value.contains("see to") || value.contains("wash")) && !value.contains("woundwort") && (value.contains("wound") || value.contains("injury") || value.contains("bleeding") || value.contains("the cut") || value.contains("my cut") || value.contains("gash"))) return Intent.TREAT_WOUND; if ((value.contains("feed") || value.contains("stoke") || value.contains("add wood")) && value.contains("fire")) return Intent.FEED_FIRE; if ((value.contains("light")||value.contains("ignite")) && value.contains("fire")) return Intent.LIGHT_FIRE; if (value.contains("fire pit") || value.contains("firepit")) return Intent.BUILD_FIRE_PIT; if ((value.contains("fight")||value.contains("attack")||value.contains("strike")||value.contains("spear ")||value.contains("shoot")||value.contains("hurl")||value.contains("throw the")||value.contains("throw my")||word(value,"kill")||word(value,"hunt")||word(value,"stalk")) && (value.contains("animal")||value.contains("wildlife")||value.contains("creature")||value.contains("beast")||word(value,"deer")||word(value,"boar")||word(value,"wolf")||word(value,"hare")||word(value,"rabbit")||word(value,"fox")||word(value,"elk")||word(value,"aurochs")||word(value,"bear")||word(value,"goat")||word(value,"bird")/* AND EVERY OTHER ANIMAL THE WORLD HOLDS (#99). The eleven literals above are kept because a literal cannot regress and two of them name no species at all; what they could not do is grow. The catalogue holds ~190 species and this gate knew eleven, so `hunt the hedgehog`, `stalk the lynx` and `spear the beaver` reached NOTHING while confront() stood ready to read any of them by name. "something"/"anything" are the generic words, and confrontWhateverIsHere has always existed to answer them. See WildlifeEncounterService.namesWildQuarry for why MONSTRUM is excluded. */||word(value,"something")||word(value,"anything")||wildlife.namesWildQuarry(value))) return Intent.CONFRONT_WILDLIFE; if ((value.contains("weave") || value.contains("craft") || value.contains("make")) && value.contains("basket") && !value.contains("burden") && !value.contains("pack") && !value.contains("large") && !value.contains("big") && !value.contains("pannier") && !value.contains("carrying") && !value.contains("back basket") && !value.contains("shoulder") && !value.contains("lidded") && !value.contains("covered") && !value.contains("with a lid")) return Intent.CRAFT_BASKET; if ((value.contains("gather")||value.contains("collect")) && value.contains("fiber")) return Intent.GATHER_FIBER; if (((value.contains("gather")||value.contains("collect")) && (value.contains("branch")||value.contains("stick")))
+            || namesTheYieldItself(value)) return Intent.HARVEST_CARCASS; if ((value.contains("bind") || value.contains("bandage") || value.contains("dress") || value.contains("clean") || value.contains("tend") || value.contains("treat") || value.contains("see to") || value.contains("wash")) && !value.contains("woundwort") && (value.contains("wound") || value.contains("injury") || value.contains("bleeding") || value.contains("the cut") || value.contains("my cut") || value.contains("gash"))) return Intent.TREAT_WOUND; if ((value.contains("feed") || value.contains("stoke") || value.contains("add wood")) && value.contains("fire")) return Intent.FEED_FIRE; if ((value.contains("light")||value.contains("ignite")) && value.contains("fire")) return Intent.LIGHT_FIRE; if (value.contains("fire pit") || value.contains("firepit")) return Intent.BUILD_FIRE_PIT; if ((value.contains("fight")||value.contains("attack")||value.contains("strike")||value.contains("spear ")||value.contains("shoot")||value.contains("hurl")||value.contains("throw the")||value.contains("throw my")||word(value,"kill")||word(value,"hunt")||word(value,"stalk")) && (value.contains("animal")||value.contains("wildlife")||value.contains("creature")||value.contains("beast")||word(value,"deer")||word(value,"boar")||word(value,"wolf")||word(value,"hare")||word(value,"rabbit")||word(value,"fox")||word(value,"elk")||word(value,"aurochs")||word(value,"bear")||word(value,"goat")||word(value,"bird")/* AND EVERY OTHER ANIMAL THE WORLD HOLDS (#99). The eleven literals above are kept because a literal cannot regress and two of them name no species at all; what they could not do is grow. The catalogue holds ~190 species and this gate knew eleven, so `hunt the hedgehog`, `stalk the lynx` and `spear the beaver` reached NOTHING while confront() stood ready to read any of them by name. "something"/"anything" are the generic words, and confrontWhateverIsHere has always existed to answer them. See WildlifeEncounterService.namesWildQuarry for why MONSTRUM is excluded. */||word(value,"something")||word(value,"anything")||wildlife.namesWildQuarry(value))) return Intent.CONFRONT_WILDLIFE; if ((value.contains("weave") || value.contains("craft") || value.contains("make")) && value.contains("basket") && !value.contains("burden") && !value.contains("pack") && !value.contains("large") && !value.contains("big") && !value.contains("pannier") && !value.contains("carrying") && !value.contains("back basket") && !value.contains("shoulder") && !value.contains("lidded") && !value.contains("covered") && !value.contains("with a lid")) return Intent.CRAFT_BASKET; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("fiber")||value.contains("plant fibre"))) return Intent.GATHER_FIBER; if (((value.contains("gather")||value.contains("collect")) && (value.contains("branch")||value.contains("stick")))
             // Act twelve, before a storm: "lay in more wood" is the same act as gathering it, and reached nothing.
-            || ((value.contains("lay in")||value.contains("stock up")||value.contains("bring in")) && (value.contains("wood")||value.contains("fuel")||value.contains("firewood")))) return Intent.GATHER_BRANCHES; if ((value.contains("gather")||value.contains("collect")) && (value.contains("berry")||value.contains("berries"))) return Intent.GATHER_BERRIES; if ((value.contains("gather")||value.contains("collect")) && (value.contains("stone")||value.contains("rock"))) return Intent.GATHER_STONE; if (word(value,"eat")||value.contains("consume")) return Intent.EAT; if (value.contains("drink") && !MAKING_SOMETHING.matcher(value).find()) return Intent.DRINK; if (Direction.from(value) != null && (value.contains("walk") || value.contains("travel") || value.contains("go ") || value.contains("move"))) return Intent.MOVE; if (value.contains("observe") || value.contains("look") || value.contains("inspect") || value.contains("survey") || value.contains("scout") || value.contains("scan") || value.contains("explore") || value.contains("examine") || value.contains("study the") || value.contains("take in")) return Intent.OBSERVE; if ((value.contains("sleep") && !value.contains("platform") && !value.contains("sleeping bench") && !value.contains("sleeping mat") && !value.contains("sleeping pad")) || word(value,"nap") || value.contains("lie down to sleep") || value.contains("lie down") || value.contains("lay down to") || value.contains("bed down") || value.contains("go to sleep") || value.contains("go to bed")) return Intent.SLEEP; if (restingHere(value) || value.contains("wait") || value.contains("sit down") || value.contains("sit for a") || value.contains("take the weight off")) return Intent.REST; if (value.contains("where am i") || value.contains("what is this place") || value.contains("what place is this") || value.contains("where do i stand")) return Intent.OBSERVE; if ((value.contains("write") || value.contains("inscribe") || value.contains("jot")
+            || ((value.contains("lay in")||value.contains("stock up")||value.contains("bring in")) && (value.contains("wood")||value.contains("fuel")||value.contains("firewood")))) return Intent.GATHER_BRANCHES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("berry")||value.contains("berries"))) return Intent.GATHER_BERRIES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("stone")||value.contains("rock"))) return Intent.GATHER_STONE; if (word(value,"eat")||value.contains("consume")) return Intent.EAT; if (value.contains("drink") && !MAKING_SOMETHING.matcher(value).find()) return Intent.DRINK; if (Direction.from(value) != null && (value.contains("walk") || value.contains("travel") || value.contains("go ") || value.contains("move"))) return Intent.MOVE; if (value.contains("observe") || value.contains("look") || value.contains("inspect") || value.contains("survey") || value.contains("scout") || value.contains("scan") || value.contains("explore") || value.contains("examine") || value.contains("study the") || value.contains("take in")) return Intent.OBSERVE; if ((value.contains("sleep") && (!(value.contains("platform") || value.contains("sleeping bench") || value.contains("sleeping mat") || value.contains("sleeping pad")) || value.contains("sleep on") || value.contains("sleep in") || value.contains("sleep upon") || value.contains("sleep atop"))) || word(value,"nap") || value.contains("lie down to sleep") || value.contains("lie down") || value.contains("lay down to") || value.contains("bed down") || value.contains("go to sleep") || value.contains("go to bed")) return Intent.SLEEP; if (restingHere(value) || value.contains("wait") || value.contains("sit down") || value.contains("sit for a") || value.contains("take the weight off")) return Intent.REST; if (value.contains("where am i") || value.contains("what is this place") || value.contains("what place is this") || value.contains("where do i stand")) return Intent.OBSERVE; if ((value.contains("write") || value.contains("inscribe") || value.contains("jot")
             // A NOTE IS A WRITING (#37). Measured: `make a note of this place` and `note down what I found`
             // reached nothing at all, while `write this down` worked — the rule knew three verbs for it and not
             // the plainest one a person uses. Held to the noting PHRASES rather than the bare word "note",
@@ -7455,7 +7616,17 @@ public class ChronicleActionService {
             // `put on my shirt` while wearing it fell through to "you have nothing by that name" — a true
             // refusal that says something false about the pack.
             var already = rowsNamedIn(jdbc.queryForList("SELECT w.id,w.display_name,i.item_key FROM equipment_attachment e JOIN world_object w ON w.id=e.item_id JOIN item_instance i ON i.object_id=w.id WHERE e.chronicle_id=? AND w.lifecycle_state='ACTIVE'", chronicle.id()), lower);
-            if (!already.isEmpty()) return new String[]{"FAILED","You are already wearing the "+already.get(0).get("display_name")+"."};
+            // AND BEING ALREADY DRESSED IS NOT A FAILURE (#1017). This answered FAILED, and a failed step
+            // STOPS THE PLAN — so "Equip the fibre blanket" on a Chronicle already wearing it threw away
+            // every later step of the same submission: the fuel gathering, the feeding, the banking and the
+            // checking, all of them independent of the blanket and all of them lost. The player was left
+            // without a fire because they were already warm enough.
+            //
+            // Asking for a thing to be worn is satisfied when it is worn. Nothing is put on twice, nothing
+            // is consumed, and the sentence says plainly that there was nothing to do — which is a true
+            // account of a step that needed doing and did not.
+            if (!already.isEmpty()) return new String[]{"SUCCEEDED",
+                "The "+already.get(0).get("display_name")+" is already on you, and stays where it is."};
             return new String[]{"FAILED","You have nothing by that name to put on or take up."};
         }
         var pool = named.isEmpty() ? candidates : named;
@@ -8126,22 +8297,46 @@ public class ChronicleActionService {
      * whether a shelter still shelters, a pen still holds and a latrine still takes anything was invisible from
      * inside the game. A ruin (integrity 0) does not stand at all and is not listed; {@code campStocktake} names
      * those, since going round the camp deliberately is when you would find them.
+     *
+     * <p>AND IT ASKS WHOSE WORK IT IS (#1013). This said "Your own work stands here" of everything standing,
+     * having never asked who built any of it — so a Chronicle who walked into a dead predecessor's camp on its
+     * first day was congratulated on a debris hut and a stone-walled fire pit it had never touched. The world
+     * persisting past a death is the design; being told you built it is not.
+     *
+     * <p>The builder is recoverable and always was: {@code created_from_action_id} leads to the action, and the
+     * action to the Chronicle who took it. Where that trail is missing the work is NOT claimed — an unprovable
+     * builder is not you, which is the safe way round for a sentence whose whole job is attribution.
      */
-    private String standingHere(UUID location) {
-        java.util.List<String> named = jdbc.query(
-            "SELECT lower(ck.display_name), cp.integrity_percent FROM construction_project cp " +
+    private String standingHere(UUID location, UUID chronicleId) {
+        java.util.List<String> mine = new java.util.ArrayList<>(), inherited = new java.util.ArrayList<>();
+        jdbc.query(
+            "SELECT lower(ck.display_name), cp.integrity_percent, " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
+            "FROM construction_project cp " +
             "JOIN world_object w ON w.id=cp.object_id JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
             "ORDER BY cp.integrity_percent, ck.display_name LIMIT 6",
-            (rs, row) -> {
+            rs -> {
                 int integrity = rs.getInt(2);
                 String name = rs.getString(1);
-                return integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
-                     : integrity < 70 ? "a weathered " + name
-                     : "a " + name;
+                String said = integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
+                            : integrity < 70 ? "a weathered " + name
+                            : "a " + name;
+                UUID builder = rs.getObject("builder", UUID.class);
+                (chronicleId.equals(builder) ? mine : inherited).add(said);
             }, location);
-        if (named.isEmpty()) return "";
-        return "Your own work stands here: " + joinAnd(named) + ".";
+        if (mine.isEmpty() && inherited.isEmpty()) return "";
+        StringBuilder s = new StringBuilder();
+        if (!mine.isEmpty()) s.append("Your own work stands here: ").append(joinAnd(mine)).append(".");
+        if (!inherited.isEmpty()) {
+            // Named plainly, and the attribution left where it honestly sits. What a predecessor built is not
+            // named as a predecessor's — the Chronicle knows only that it did not raise this itself.
+            if (s.length() > 0) s.append(" Standing with it, and none of your doing: ").append(joinAnd(inherited)).append(".");
+            else s.append(com.devosphere.draugr.ecology.FreshWater.capitalised(joinAnd(inherited)))
+                  .append(inherited.size() == 1 ? " stands here" : " stand here")
+                  .append(", and none of it is your doing.");
+        }
+        return s.toString();
     }
 
     /**
@@ -8297,30 +8492,51 @@ public class ChronicleActionService {
         return com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, location);
     }
 
-    private String campStocktake(UUID location) {
-        java.util.List<String> sound = jdbc.query(
+    /**
+     * Going round the camp and accounting for it (#37), and saying truthfully which of it is yours (#1013).
+     *
+     * <p>This asked the same question {@code standingHere} asked — what stands on this ground — and made the same
+     * unexamined claim about the answer: "what you have raised here", of a camp the Chronicle may have walked
+     * into on its first morning. Worse than the look-around, the empty case asserted "Whatever you make of this
+     * place, none of it is made yet" while a sound hut, a latrine and a fire pit stood in plain sight — a
+     * stocktake that counts nothing is the one sentence a stocktake must never get wrong.
+     */
+    private String campStocktake(UUID location, UUID chronicleId) {
+        java.util.List<String> sound = new java.util.ArrayList<>(), inheritedSound = new java.util.ArrayList<>();
+        jdbc.query(
             // Parenthesised, not comma'd: in a joined list "drying rack, coming apart, well, weathered, and the
             // latrine" reads as five things rather than three.
             "SELECT lower(ck.display_name) || CASE WHEN cp.integrity_percent < "
             + com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW + " THEN ' (coming apart)' " +
-            "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END " +
+            "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END, " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.integrity_percent, ck.display_name", (rs, row) -> rs.getString(1), location);
-        java.util.List<String> started = jdbc.query(
-            "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)' " +
+            "ORDER BY cp.integrity_percent, ck.display_name",
+            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? sound : inheritedSound).add(rs.getString(1)); },
+            location);
+        java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>();
+        jdbc.query(
+            "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)', " +
+            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state <> 'COMPLETED' AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.progress_percent DESC, ck.display_name", (rs, row) -> rs.getString(1), location);
+            "ORDER BY cp.progress_percent DESC, ck.display_name",
+            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? started : inheritedStarted).add(rs.getString(1)); },
+            location);
 
-        if (sound.isEmpty() && started.isEmpty())
+        if (sound.isEmpty() && started.isEmpty() && inheritedSound.isEmpty() && inheritedStarted.isEmpty())
             return "You walk the ground over and there is nothing of yours on it — no shelter, no pit, no pen, "
                  + "nothing begun. Whatever you make of this place, none of it is made yet.";
         StringBuilder s = new StringBuilder();
         if (!sound.isEmpty()) s.append("You go round what you have raised here: ").append(joinAnd(sound)).append(". ");
+        else if (!inheritedSound.isEmpty() || !inheritedStarted.isEmpty())
+            s.append("You go round the ground and none of what stands on it is yours. ");
         if (!started.isEmpty()) s.append("Still unfinished: ").append(joinAnd(started)).append(". ");
+        if (!inheritedSound.isEmpty()) s.append("Standing here before ever you came: ").append(joinAnd(inheritedSound)).append(". ");
+        if (!inheritedStarted.isEmpty()) s.append("And left part-built by a hand that is not yours: ").append(joinAnd(inheritedStarted)).append(". ");
         return s.toString().trim();
     }
 
@@ -8763,6 +8979,50 @@ public class ChronicleActionService {
      * thorough, take-it-all wording (Layer 2) plus the LOAD mastery (Layer 3) win a little more; a bare command
      * from an unpractised hand gets the biome baseline. Capacity and source depletion still cap the actual take.
      */
+    /** Numbers a player writes as words, which an Action Composer sentence does as often as digits. */
+    private static final java.util.Map<String, Integer> SPELLED_OUT = java.util.Map.of(
+        "one", 1, "two", 2, "three", 3, "four", 4, "five", 5, "six", 6, "seven", 7, "eight", 8, "nine", 9, "ten", 10);
+
+    /**
+     * HOW MANY THE SENTENCE ASKED FOR, or 1 when it does not say (#989/#992).
+     *
+     * <p>Nothing read this before. "Add 2 lengths of wood to the fire" put one branch on and reported it in
+     * the singular, and a player who states a number and is silently given one has been overruled without
+     * being told. Bounded, because a request is not a licence: asking for a hundred branches is still
+     * limited by what is there, what will be carried, and what the act costs.
+     *
+     * <p>Deliberately ignores a number that is part of a measurement the sentence is QUALIFYING rather than
+     * counting — "2 hours", "3 metres" — since those say how long or how far, not how many.
+     */
+    static int howManyAsked(String text, int cap) {
+        if (text == null) return 1;
+        String v = text.toLowerCase(Locale.ROOT);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+"
+                   + "(?!hour|hours|minute|minutes|day|days|metre|metres|meter|meters|pace|paces|step|steps|time|times)"
+                   + "([a-z]+)")
+            .matcher(v);
+        if (!m.find()) return 1;
+        String n = m.group(1);
+        int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
+        return Math.max(1, Math.min(cap, asked));
+    }
+
+    /**
+     * WHY FEWER CAME BACK THAN WERE ASKED FOR (#989).
+     *
+     * <p>"Gather 4 fallen dry branches" returned three and said nothing about the fourth; "gather 3 loose
+     * field stones" returned two. The yields alone do not tell a player whether the ground was bare, their
+     * pack was full, or the request was simply ignored — and it WAS simply ignored, because nothing read
+     * the number at all. Now that the target is honoured, a shortfall has a reason and the reason is said.
+     */
+    private String shortOfWhatWasAsked(UUID chronicle, String itemKey, int asked, int got) {
+        if (asked <= 1 || got >= asked) return "";
+        return items.packIsFullOf(chronicle, itemKey)
+            ? " You meant to take " + asked + ", but there is no room left in the pack for more."
+            : " You meant to take " + asked + "; that is all this ground had loose within reach.";
+    }
+
     private int gatherBonus(String text, UUID chronicle) {
         double spec = SuccessModel.specificity(text, GATHER_SIGNALS);
         double fam = capability.familiarity(chronicle, "LOAD");

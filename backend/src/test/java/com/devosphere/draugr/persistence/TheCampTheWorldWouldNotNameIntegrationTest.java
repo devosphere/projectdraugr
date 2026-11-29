@@ -133,14 +133,29 @@ class TheCampTheWorldWouldNotNameIntegrationTest {
     private void raise(UUID chronicle, String kind, String name, String state, int progress, int integrity) {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION',?,?)", id, name, where(chronicle));
+        // AND IT RECORDS WHO RAISED IT (#1013). This left created_from_action_id null, which was invisible while
+        // perception credited the Chronicle with everything standing. Now that the sentence asks who built a
+        // thing, a fixture with no builder reads — correctly — as somebody else's work, and the assertions below
+        // about "what you have raised here" would be asserting the inherited sentence instead. A test must own
+        // the thing it measures: this one means the Chronicle built these, so it says so.
+        UUID action = buildingAction(chronicle, "raise a " + kind.toLowerCase(java.util.Locale.ROOT));
         if ("COMPLETED".equals(state))
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update) " +
-                "SELECT ?,?,?,?,?,simulated_at,simulated_at FROM simulation_clock WHERE id=1",
-                id, kind, state, progress, integrity);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update,created_from_action_id) " +
+                "SELECT ?,?,?,?,?,simulated_at,simulated_at,? FROM simulation_clock WHERE id=1",
+                id, kind, state, progress, integrity, action);
         else
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update) " +
-                "SELECT ?,?,?,?,?,simulated_at FROM simulation_clock WHERE id=1",
-                id, kind, state, progress, integrity);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update,created_from_action_id) " +
+                "SELECT ?,?,?,?,?,simulated_at,? FROM simulation_clock WHERE id=1",
+                id, kind, state, progress, integrity, action);
+    }
+
+    /** An action by this Chronicle for a structure to have come from, which is how provenance is recorded (#1013). */
+    private UUID buildingAction(UUID chronicle, String text) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO chronicle_action (id,chronicle_id,submitted_at,resolved_at,action_text,intent_type,outcome,duration_minutes) " +
+            "SELECT ?,?,simulated_at,simulated_at,?,'BUILD_SHELTER','SUCCEEDED',60 FROM simulation_clock WHERE id=1",
+            id, chronicle, text);
+        return id;
     }
 
     @Test

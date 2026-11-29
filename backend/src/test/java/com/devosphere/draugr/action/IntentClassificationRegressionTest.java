@@ -3084,7 +3084,14 @@ class IntentClassificationRegressionTest {
         assertEquals("GATHER_PLANT", classify("pick the plantain"));
         assertEquals("GATHER_PLANT", classify("gather berries"), "the plant gather owns the berries");
         assertEquals("FORAGE_GROUND", classify("forage around here"));
-        assertEquals("GATHER_PLANT", classify("gather plant fibre"), "and the fibre, when it is said that way");
+        // #1005 CHANGED THIS ANSWER, and the player found out the hard way. This asserted GATHER_PLANT,
+        // and in a real playthrough "Gather plant fibre" FAILED with "you look for fibre here, but none grows
+        // within reach" on ground where "Gather plant fiber" succeeded four times. One request, two spellings,
+        // two different actions — and the British one was the one that did not work. The generic phrase now
+        // reaches the fibre gatherer whichever way it is spelled; a QUALIFIED fibre ("root fibre", "bark
+        // fibre") is still the plant, which the case above this one holds.
+        assertEquals("GATHER_FIBER", classify("gather plant fibre"), "either spelling, the same action (#1005)");
+        assertEquals("GATHER_FIBER", classify("gather plant fiber"), "and the American spelling it always was");
     }
 
     /**
@@ -4640,5 +4647,63 @@ class IntentClassificationRegressionTest {
         // The guards above this rule are untouched: making tackle is still making, and asking is still asking.
         assertEquals("UNKNOWN", classify("make a fish hook", true), "making tackle still reaches the matcher");
         assertEquals("UNKNOWN", classify("carve a fish hook", true));
+    }
+
+    /**
+     * THE PLAYTHROUGH OF 2026-11-28, where nine sentences reached the wrong action (#990-#1011).
+     *
+     * <p>Every one is the same shape: a word INSIDE the object's name, or inside a clause about something
+     * already done, claimed the sentence before the verb the player actually used was read. Measured against
+     * the shipped classifier before the fix, all nine answered as the right-hand column:
+     *
+     * <pre>
+     *   Quietly withdraw ... without approaching it   -> TAME          a request to back away from a BEAR
+     *   Remove the shell fragments and eat the kernels-> UNEQUIP       "you are not wearing anything by that name"
+     *   Inspect my body                               -> EXAMINE       described the vegetation and the wildlife
+     *   Sleep on the raised bed platform for 2 hours  -> UNKNOWN       the platform they had just built
+     *   drop woven fishing net                        -> FISH          the net stayed in the pack
+     *   set the woven fishing net down                -> FISH
+     *   Set the fire bow down                         -> LIGHT_FIRE
+     *   Eat the blackberries I just gathered          -> GATHER_PLANT  picked ten more instead of eating
+     *   Collect water in the clay pot                 -> GATHER_CLAY   dug clay because the POT is clay
+     * </pre>
+     */
+    @Test
+    void theSentencesThatReachedTheWrongActionInPlay() throws Exception {
+        // #990 — the dangerous one: a refusal to approach became an approach.
+        assertEquals("DISENGAGE", classify("Quietly withdraw from the brown bear without approaching it or "
+            + "making sudden movements, keeping a safe distance and avoiding its path."));
+        assertEquals("DISENGAGE", classify("back away quietly without approaching the bear"));
+        assertEquals("TAME", classify("approach the deer quietly"), "an affirmative approach is still taming");
+
+        // #993 — "remove the" is not always gear.
+        assertNotEquals("UNEQUIP", classify("Remove the shell fragments and eat the sound kernels"));
+        assertEquals("UNEQUIP", classify("remove my boots"), "and real gear still comes off");
+
+        // #994 — a body is not a surrounding.
+        assertEquals("SENSE_BODY", classify("Inspect my body"));
+        assertEquals("SENSE_BODY", classify("Examine myself"));
+        assertEquals("SENSE_BODY", classify("check my condition"));
+
+        // #995 — using bedding is not building it.
+        assertEquals("SLEEP", classify("Sleep on the raised bed platform for 2 hours."));
+        assertEquals("SLEEP", classify("sleep on the sleeping bench"));
+        assertEquals("UNKNOWN", classify("raise a sleeping bench"), "and building one is still the assembly");
+
+        // #1002 / #1011 — an inventory verb governs, whatever the object is called.
+        assertEquals("DROP", classify("drop woven fishing net"));
+        assertEquals("DROP", classify("set the woven fishing net down"));
+        assertEquals("DROP", classify("Set the fire bow down"));
+        assertEquals("SLAUGHTER_STOCK", classify("put the ox down"), "but putting a beast down is not a drop");
+
+        // #1003 — a clause about an earlier gathering is not a request to gather again.
+        assertEquals("EAT", classify("Eat the blackberries I just gathered"));
+        // Blackberries are a named plant, so the plant gatherer owns them — which is what the playthrough
+        // shows working ("You gather 10 blackberry from the blackberry growing here").
+        assertEquals("GATHER_PLANT", classify("gather blackberries"), "and gathering is still gathering");
+
+        // #1010 — a clay pot is a vessel, not a clay bank.
+        assertEquals("COLLECT_WATER", classify("Collect water in the clay pot"));
+        assertEquals("GATHER_CLAY", classify("gather clay"), "and clay is still dug");
     }
 }

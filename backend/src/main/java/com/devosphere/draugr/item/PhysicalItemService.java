@@ -38,10 +38,16 @@ public class PhysicalItemService {
     public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt) { return gatherPlantFiber(chronicle, location, occurredAt, 0); }
     /** {@code extra} is the effort/skill yield bonus (#68): a careful, practised gather wins more where the source holds it. */
     @Transactional
-    public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra) {
+    public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherPlantFiber(chronicle, location, occurredAt, extra, 0); }
+    /**
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
+     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     */
+    @Transactional
+    public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome) || "MOUNTAIN".equals(biome)) return 0; // No suitable fiber here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(("WETLAND".equals(biome)?3:2)+extra, capacityHeadroomUnits(chronicle,"plant_fiber"));
+        int desired=Math.min(Math.max(("WETLAND".equals(biome)?3:2)+extra, asked), capacityHeadroomUnits(chronicle,"plant_fiber"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"plant_fiber",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Plant fiber bundle',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'plant_fiber','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
@@ -51,10 +57,16 @@ public class PhysicalItemService {
     @Transactional
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt) { return gatherFieldStones(chronicle, location, occurredAt, 0); }
     @Transactional
-    public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra) {
+    public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherFieldStones(chronicle, location, occurredAt, extra, 0); }
+    /**
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
+     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     */
+    @Transactional
+    public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No loose stone here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, capacityHeadroomUnits(chronicle,"field_stone"));
+        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"field_stone",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Field stone',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'field_stone','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
@@ -73,12 +85,26 @@ public class PhysicalItemService {
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Wild berries',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'wild_berries','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);} assertCarryCapacity(chronicle); return count;
     }
     @Transactional
+    /**
+     * Was a full pack the thing that stopped them (#989)? Asked after a short gather, so the sentence can
+     * name the real limit instead of reporting a number and leaving the player to guess at the reason.
+     */
+    public boolean packIsFullOf(UUID chronicle, String itemKey) {
+        return capacityHeadroomUnits(chronicle, itemKey) <= 0;
+    }
+
     public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt) { return gatherDryBranches(chronicle, location, occurredAt, 0); }
     @Transactional
-    public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra) {
+    public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherDryBranches(chronicle, location, occurredAt, extra, 0); }
+    /**
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
+     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     */
+    @Transactional
+    public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No branches here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(("MOUNTAIN".equals(biome)?1:2)+extra, capacityHeadroomUnits(chronicle,"dry_branch"));
+        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome)?1:2)+extra, asked), capacityHeadroomUnits(chronicle,"dry_branch"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"dry_branch",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Dry branch',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'dry_branch','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED','{}'::jsonb)",id);} assertCarryCapacity(chronicle); return count;
@@ -250,9 +276,26 @@ public class PhysicalItemService {
         }
         return false;
     }
-    /** Words in a thing's name that say how it was treated, not what it is. */
+    /**
+     * Words in a thing's name that say how it was treated, not what it is — and the joining words that say
+     * nothing at all.
+     *
+     * <p>⚠ "and" IS WHY THIS LIST HAD TO GROW (#993). {@link #namesIt} splits a display name on spaces AND
+     * HYPHENS, so "Bark-and-charcoal water filter" yielded the word {@code and} — three letters, so it
+     * cleared the length guard — and every sentence in the game containing the word "and" therefore named
+     * that filter. Measured live:
+     *
+     * <pre>
+     *   eat the bread and the cheese                    -> "You go looking for bark-and-charcoal water filter"
+     *   Remove the shell fragments and eat the kernels  -> the same
+     * </pre>
+     *
+     * <p>Which is to say every compound request in the game was answered by one obscure item. A joining word
+     * is not part of WHAT a thing is, and the hyphen is what made it look like one.
+     */
     private static final java.util.Set<String> HOW_IT_WAS_PREPARED = java.util.Set.of(
-        "dried", "salted", "smoked", "cooked", "raw", "fresh", "boiled", "roasted", "wild", "whole", "the");
+        "dried", "salted", "smoked", "cooked", "raw", "fresh", "boiled", "roasted", "wild", "whole", "the",
+        "and", "with", "for", "from", "its", "his", "her", "their", "that", "this");
 
     /**
      * The thing in reach that answers to a word the sentence says, by its display name, or null (#37).
@@ -2129,10 +2172,25 @@ public class PhysicalItemService {
             "WHERE w.current_location_id=? AND cp.project_kind IN ('RAINWATER_CATCHMENT','WATERING_STATION','WELL') " +
             "AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE')", Boolean.class, location));
     }
-    /** Vessels that can sit on the flame without charring or melting — fired clay or soapstone (#125). Only these
-     *  boil water directly; a wooden or hide vessel needs a boiling_stone_set instead. */
-    private static final String[] FIREPROOF_VESSELS = {"clay_pot","clay_jar","fired_bowl","fired_cup","clay_water_filter","soapstone_bowl"};
-    public boolean hasFireproofVessel(UUID chronicle) { for (String v : FIREPROOF_VESSELS) if (hasAtLeast(chronicle, v, 1)) return true; return false; }
+    /** Vessels that can sit on the flame without charring or melting — fired clay or stone (#125/#986). Only
+     *  these boil water directly; a wooden or hide vessel needs a boiling_stone_set instead. The list itself
+     *  lives in {@code fireproof_vessel} (V484); see {@link #hasFireproofVessel} for why it had to move. */
+    /**
+     * Does this Chronicle carry something that can sit in the flame (#986)?
+     *
+     * <p>⚠ THIS WAS A LITERAL ARRAY OF SIX KEYS, and V482 added a pecked field stone bowl the array could
+     * not grow to hold — so a player who spent 120 minutes and three field stones making the vessel the
+     * Materials guide lists was told they had "nothing that can take a boil" while holding it. The
+     * catalogue says which vessels are fireproof now ({@code fireproof_vessel}, V484), so adding a vessel
+     * is adding a row rather than remembering to edit this line.
+     */
+    public boolean hasFireproofVessel(UUID chronicle) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM fireproof_vessel f " +
+            "   JOIN item_instance i ON i.item_key = f.item_key " +
+            "   JOIN world_object w ON w.id = i.object_id " +
+            "  WHERE w.current_owner_id = ? AND w.lifecycle_state = 'ACTIVE')", Boolean.class, chronicle));
+    }
     /** Create up to {@code count} units of a water kind, capped by carry room. Returns how many were made. */
     @Transactional
     public int makeWater(UUID chronicle, String key, String name, int count, Instant at) {
@@ -2149,7 +2207,16 @@ public class PhysicalItemService {
      */
     @Transactional(readOnly = true)
     public String plainNameOfBestVessel(UUID chronicle) {
-        for (String key : FIREPROOF_VESSELS) if (hasAtLeast(chronicle, key, 1)) return namedInTheCatalogue(key);
+        // The same catalogue the boil gate reads (V484), so the vessel the player is TOLD about is always
+        // the vessel the rule actually accepted — two readers of one question, kept to one answer.
+        String fireproof = jdbc.query(
+            "SELECT d.display_name FROM fireproof_vessel f " +
+            "   JOIN item_instance i ON i.item_key = f.item_key " +
+            "   JOIN world_object w ON w.id = i.object_id " +
+            "   JOIN item_definition d ON d.item_key = f.item_key " +
+            "  WHERE w.current_owner_id = ? AND w.lifecycle_state = 'ACTIVE' ORDER BY d.display_name LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, chronicle);
+        if (fireproof != null) return fireproof.toLowerCase(java.util.Locale.ROOT);
         for (String key : WATER_VESSELS) if (hasAtLeast(chronicle, key, 1)) return namedInTheCatalogue(key);
         return "vessel";
     }
