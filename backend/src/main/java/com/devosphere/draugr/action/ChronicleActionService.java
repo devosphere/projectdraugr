@@ -8369,35 +8369,47 @@ public class ChronicleActionService {
      * builder is not you, which is the safe way round for a sentence whose whole job is attribution.
      */
     private String standingHere(UUID location, UUID chronicleId) {
-        java.util.List<String> mine = new java.util.ArrayList<>(), inherited = new java.util.ArrayList<>();
+        // THREE GROUPS, NOT TWO (#1013, reopened). My first pass sorted everything into "yours" and "not
+        // yours", and "not yours" was wrong for most of it: the maker was read through
+        // created_from_action_id, which the assembly route never set and thirteen of fifteen construction
+        // paths never set either. Sixty-two of the ninety-five structures standing in the live world had no
+        // provenance at all, and all sixty-two were being asserted to be somebody else's work.
+        //
+        // The ticket is exact about this: "an unknown maker should be described as unknown or simply as
+        // something standing here, never asserted to be someone else's work." So UNKNOWN is its own group and
+        // claims nothing. V491 records built_by directly and backfills the 33 that had a trail; the rest stay
+        // honestly blank rather than being guessed at.
+        //
+        // And no Chronicle is NAMED. Accurate provenance in the database is not knowledge in the character's
+        // head — the ticket asks for that line to be kept, so a predecessor's work is "left by an earlier
+        // Chronicle" and never "Chronicle 55's".
+        java.util.List<String> mine = new java.util.ArrayList<>(),
+                               predecessor = new java.util.ArrayList<>(),
+                               unknown = new java.util.ArrayList<>();
         jdbc.query(
-            "SELECT lower(ck.display_name), cp.integrity_percent, " +
-            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
+            "SELECT lower(ck.display_name), cp.integrity_percent, cp.built_by " +
             "FROM construction_project cp " +
             "JOIN world_object w ON w.id=cp.object_id JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.integrity_percent, ck.display_name LIMIT 6",
+            "ORDER BY cp.integrity_percent, ck.display_name LIMIT 8",
             rs -> {
                 int integrity = rs.getInt(2);
                 String name = rs.getString(1);
                 String said = integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
                             : integrity < 70 ? "a weathered " + name
                             : "a " + name;
-                UUID builder = rs.getObject("builder", UUID.class);
-                (chronicleId.equals(builder) ? mine : inherited).add(said);
+                UUID builder = rs.getObject("built_by", UUID.class);
+                (builder == null ? unknown : chronicleId.equals(builder) ? mine : predecessor).add(said);
             }, location);
-        if (mine.isEmpty() && inherited.isEmpty()) return "";
-        StringBuilder s = new StringBuilder();
-        if (!mine.isEmpty()) s.append("Your own work stands here: ").append(joinAnd(mine)).append(".");
-        if (!inherited.isEmpty()) {
-            // Named plainly, and the attribution left where it honestly sits. What a predecessor built is not
-            // named as a predecessor's — the Chronicle knows only that it did not raise this itself.
-            if (s.length() > 0) s.append(" Standing with it, and none of your doing: ").append(joinAnd(inherited)).append(".");
-            else s.append(com.devosphere.draugr.ecology.FreshWater.capitalised(joinAnd(inherited)))
-                  .append(inherited.size() == 1 ? " stands here" : " stand here")
-                  .append(", and none of it is your doing.");
-        }
-        return s.toString();
+        if (mine.isEmpty() && predecessor.isEmpty() && unknown.isEmpty()) return "";
+        java.util.List<String> said = new java.util.ArrayList<>();
+        if (!mine.isEmpty()) said.add("Your own work stands here: " + joinAnd(mine) + ".");
+        if (!predecessor.isEmpty()) said.add(com.devosphere.draugr.ecology.FreshWater.capitalised(joinAnd(predecessor))
+            + (predecessor.size() == 1 ? " was" : " were") + " left by an earlier Chronicle.");
+        if (!unknown.isEmpty()) said.add(com.devosphere.draugr.ecology.FreshWater.capitalised(joinAnd(unknown))
+            + (unknown.size() == 1 ? " stands" : " stand") + " here, with nothing to say who raised "
+            + (unknown.size() == 1 ? "it" : "them") + ".");
+        return String.join(" ", said);
     }
 
     /**
@@ -8570,7 +8582,7 @@ public class ChronicleActionService {
             "SELECT lower(ck.display_name) || CASE WHEN cp.integrity_percent < "
             + com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW + " THEN ' (coming apart)' " +
             "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END, " +
-            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
+            "       cp.built_by AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
@@ -8580,7 +8592,7 @@ public class ChronicleActionService {
         java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>();
         jdbc.query(
             "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)', " +
-            "       (SELECT a.chronicle_id FROM chronicle_action a WHERE a.id = cp.created_from_action_id) AS builder " +
+            "       cp.built_by AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state <> 'COMPLETED' AND w.lifecycle_state='ACTIVE' " +
@@ -8596,8 +8608,12 @@ public class ChronicleActionService {
         else if (!inheritedSound.isEmpty() || !inheritedStarted.isEmpty())
             s.append("You go round the ground and none of what stands on it is yours. ");
         if (!started.isEmpty()) s.append("Still unfinished: ").append(joinAnd(started)).append(". ");
-        if (!inheritedSound.isEmpty()) s.append("Standing here before ever you came: ").append(joinAnd(inheritedSound)).append(". ");
-        if (!inheritedStarted.isEmpty()) s.append("And left part-built by a hand that is not yours: ").append(joinAnd(inheritedStarted)).append(". ");
+        // "BEFORE EVER YOU CAME" IS A CLAIM, and for most of this world there is nothing behind it (#1013,
+        // reopened): sixty-two of ninety-five structures record no maker, so grouping unknown provenance with
+        // a predecessor's work asserts something the records do not support. Said as what is actually known —
+        // that it is not this Chronicle's doing — and no further.
+        if (!inheritedSound.isEmpty()) s.append("Standing here, and none of it your doing: ").append(joinAnd(inheritedSound)).append(". ");
+        if (!inheritedStarted.isEmpty()) s.append("And left part-built by someone else: ").append(joinAnd(inheritedStarted)).append(". ");
         return s.toString().trim();
     }
 

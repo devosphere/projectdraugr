@@ -482,8 +482,14 @@ public class AssemblyService {
                 UUID obj = UUID.randomUUID();
                 jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION',?,?)",
                     obj, def.get("display_name"), location);
-                jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,?,'COMPLETED',100,?)",
-                    obj, def.get("construction_kind"), ts);
+                // WHO RAISED IT (#1013, reopened). This route recorded no maker at all, which is why 62 of the
+                // 95 structures standing in the live world had no provenance — every bedding pallet, debris
+                // hut, fishing weir, latrine, fuel rack, rain screen, groundsheet, smoke-vent and raised bed
+                // among them — and why my first pass at #1013 labelled all of them somebody else's work.
+                // advance() has no action id to point at, so the Chronicle is recorded directly, which is the
+                // fact the narration actually wants.
+                jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,?,'COMPLETED',100,?,?)",
+                    obj, def.get("construction_kind"), ts, chronicle);
                 jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind',?::text,'viaAssembly',?::text))",
                     obj, ts, def.get("construction_kind"), key);
                 jdbc.update("UPDATE assembly_instance SET object_id=? WHERE id=?", obj, instanceId);
