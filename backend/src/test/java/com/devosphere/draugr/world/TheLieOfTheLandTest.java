@@ -87,7 +87,17 @@ class TheLieOfTheLandTest {
                 "Direction." + d + " moves (" + dx + "," + dy + ") and calls it \"" + says + "\"");
             checked++;
         }
-        assertEquals(4, checked, "the four cardinals are what a Chronicle can walk");
+        // EIGHT, SINCE #1055. This read four, and the mismatch it was guarding against had been live the
+        // whole time in the other direction: Compass.of has always composed the eight-point names — it
+        // concatenates the north/south and east/west parts, so (1,-1) has always been "northeast" — while
+        // Direction knew only the four cardinals. So the world could NAME a diagonal and the move parser
+        // could not take one. `travel northwest` matched no direction at all and resolved UNKNOWN, and
+        // Direction.of(dx,dy), which is how the world hands a bearing back to a move, returned null for
+        // every diagonal offset a neighbour query produced.
+        //
+        // The agreement asserted above is the real guard and it now covers all eight. The count is here so
+        // that adding a ninth bearing has to come past this test deliberately.
+        assertEquals(8, checked, "eight ways off a tile, and both readers name them the same (#1055)");
     }
 
     @Test
