@@ -4787,10 +4787,29 @@ public class ChronicleActionService {
         // way is north" below — a bearing on the sun is not a bearing on the country. It also takes "how far is
         // the river" from MEASURE, which answered "you pace it out and reckon by eye" and then gave no figure at
         // all: a reckoning announced and not delivered.
-        if((value.contains("which way")||value.contains("what direction")||value.contains("which direction")
+        // "NEARBY" IS NOT A QUESTION (#988). Every other trigger in this rule is an interrogative — "which
+        // way", "what direction", "where is the", "how far is" — and two were plain adjectives sitting in the
+        // same list. So an eight-paragraph plan whose FIRST line was
+        //
+        //   "Remain still briefly and listen carefully to the surrounding environment for animal movement,
+        //    running water, unusual sounds, or signs of nearby threats."
+        //
+        // was answered with a bearing on the country, because "nearby" met "water" and that was enough. Every
+        // shorter form of the same request reached LISTEN correctly; it was the describing tail that stole it.
+        //
+        // The same shape as the nine sentences in #990-#1011: a word in a descriptive clause claimed the
+        // sentence before the verb the player actually used was read. The verb here was LISTEN, and listening
+        // wants no light, which is also why the step was then refused for darkness.
+        //
+        // So the weak locators must be ASKED. Both forms the suite already holds carry an asking word — "is
+        // there open ground near here", "any marsh nearby" — so this narrows the rule to what it meant.
+        boolean askedTheWay = value.contains("which way")||value.contains("what direction")||value.contains("which direction")
             ||value.contains("where is the")||value.contains("where are the")||value.contains("how far is")
-            ||value.contains("how far to")||value.contains("near here")||value.contains("nearby"))
-           &&namesGroundAsked(value)) return Intent.WHICH_WAY;
+            ||value.contains("how far to");
+        boolean askedWhatIsNear = (value.contains("near here")||value.contains("nearby"))
+            &&(value.contains("is there")||value.contains("are there")||word(value,"any")
+               ||word(value,"what")||word(value,"where")||word(value,"which")||word(value,"how"));
+        if((askedTheWay||askedWhatIsNear)&&namesGroundAsked(value)) return Intent.WHICH_WAY;
         // What the sky is doing (#37, act fifteen). The hour, the month, the felt wind, the frost and whether
         // rain is in it are all simulated, and 22 of 35 phrasings about them reached nothing while "what is the
         // weather doing" answered well. world_weather.wind_speed_kph is the sharpest: a column the simulation

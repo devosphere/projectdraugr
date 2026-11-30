@@ -4590,6 +4590,59 @@ class IntentClassificationRegressionTest {
     }
 
     /**
+     * #988 — "NEARBY" IS NOT A QUESTION.
+     *
+     * <p>Chronicle 53 submitted an eight-paragraph plan with AI enabled. The first paragraph was:
+     *
+     * <blockquote>Remain still briefly and listen carefully to the surrounding environment for animal
+     * movement, running water, unusual sounds, or signs of nearby threats.</blockquote>
+     *
+     * <p>It became WHICH_WAY and came back with a bearing on the country. Every shorter form of the same
+     * request reached LISTEN correctly — it was the describing tail that stole it, because "nearby" sat in
+     * WHICH_WAY's trigger list beside "which way" and "what direction", and met "water".
+     *
+     * <p>Bisected to the word: adding "of nearby" to a sentence that classified as LISTEN flipped it. The same
+     * shape as the nine sentences in #990-#1011 — a word in a descriptive clause claiming the sentence before
+     * the verb the player actually used was read. And it is why the step was then refused for darkness:
+     * LISTEN is not sight work, EXAMINE is.
+     */
+    @Test void theParagraphThatAskedToListenAndWasGivenABearing() throws Exception {
+        assertEquals("LISTEN", classify("Remain still briefly and listen carefully to the surrounding "
+            + "environment for animal movement, running water, unusual sounds, or signs of nearby threats."),
+            "the first paragraph of the plan, verbatim");
+
+        // The bisection, kept so the boundary is visible: these differ by the two words that stole it.
+        assertEquals("LISTEN", classify("listen carefully to the surrounding environment for animal movement, running water, unusual sounds, or signs"));
+        assertEquals("LISTEN", classify("listen carefully to the surrounding environment for animal movement, running water, unusual sounds, or signs of nearby threats"));
+
+        // Describing something near you is not asking the way to it.
+        assertEquals("LISTEN", classify("listen for signs of nearby water"));
+        assertNotEquals("WHICH_WAY", classify("set a snare on the nearby game trail"), "that is a snare, not a bearing");
+
+        // AND THE QUESTION ITSELF STILL ASKS. Both forms the suite already held carry an asking word, which
+        // is what this rule now requires of the weak locators.
+        assertEquals("WHICH_WAY", classify("is there open ground near here"));
+        assertEquals("WHICH_WAY", classify("any marsh nearby"));
+        assertEquals("WHICH_WAY", classify("what water is nearby"));
+        assertEquals("WHICH_WAY", classify("which way is the water"), "and the strong interrogatives are untouched");
+        assertEquals("WHICH_WAY", classify("how far is the river"));
+    }
+
+    /**
+     * #988 — AND THE THIRD PARAGRAPH IS ALREADY RIGHT, which is worth asserting so it stays that way.
+     *
+     * <p>"Inspect my body, clothing, and any belongings currently in my possession" became EXAMINE and was
+     * refused for darkness. #1011 moved self-inspection to SENSE_BODY, and SENSE_BODY is not sight work — so
+     * feeling over your own body in the dark is no longer forbidden, which is the darkness half of this ticket.
+     */
+    @Test void inspectingYourOwnBodyIsNotSightWork() throws Exception {
+        assertEquals("SENSE_BODY", classify("Inspect my body, clothing, and any belongings currently in my possession."),
+            "the third paragraph of the plan, verbatim");
+        assertEquals("SENSE_BODY", classify("inspect my body"));
+        assertEquals("SENSE_BODY", classify("inspect my body and clothing"));
+    }
+
+    /**
      * #1012 — THE PLAINEST FISHING REQUEST IN THE LANGUAGE.
      *
      * <p>Chronicle 57 built a weir across the shallows, and then:

@@ -2325,15 +2325,29 @@ public class WildlifeEncounterService {
         }
         // The longer it has stood, the likelier it has caught — up to a point.
         int chance = (int) Math.min(70, 15 + hoursOut * 6);
-        if (Math.floorMod(action.hashCode(), 100) >= chance) {
+        // WHETHER IT HAS CAUGHT IS A FACT ABOUT THE TRAP, NOT ABOUT LOOKING AT IT (#1026).
+        //
+        // This drew on action.hashCode(), and every check is a NEW action — so each look was an independent
+        // roll at a chance that climbs to 70%. A Chronicle standing over an aged snare could check it ten
+        // times and have ten chances at it. The trap was not catching; the checking was.
+        //
+        // Keyed on the trap and the hour instead. Two looks in the same hour see the same trap in the same
+        // state, because that is what looking twice at a thing does; an hour later the draw is new and the
+        // chance is higher, because the trap has stood an hour longer. #1026 allows exactly this — "lazy
+        // resolution on access is acceptable if equivalent to elapsed-time simulation and cannot be exploited
+        // by repeatedly checking" — and the old key failed the second half of that sentence.
+        if (Math.floorMod((trapId + ":" + hoursOut).hashCode(), 100) >= chance) {
             jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trapId);
             return new EncounterResult("PARTIAL","The trap is exactly as you set it. Nothing has come to it yet.");
         }
         // Half of what a made trap takes is its quarry, when its quarry lives here; the rest is whatever else the
         // throat lets in — a crayfish trap does take the odd minnow or dace, and that is honest bycatch.
-        String caught = !quarry.isEmpty() && Math.floorMod(action.hashCode() >>> 12, 2) == 0
-            ? quarry.get(Math.floorMod(action.hashCode() >>> 14, quarry.size()))
-            : prey.get(Math.floorMod(action.hashCode() >>> 4, prey.size()));
+        // Keyed on the trap and the hour for the same reason as the chance above (#1026): WHAT walked into a
+        // trap is a fact about the trap, and must not be redrawn by the act of looking at it.
+        int seed = (trapId + ":" + hoursOut).hashCode();
+        String caught = !quarry.isEmpty() && Math.floorMod(seed >>> 12, 2) == 0
+            ? quarry.get(Math.floorMod(seed >>> 14, quarry.size()))
+            : prey.get(Math.floorMod(seed >>> 4, prey.size()));
         takeSpeciesDrops(chronicle, caught, at);
         if (aquatic) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); }
         else { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); }
@@ -2416,11 +2430,18 @@ public class WildlifeEncounterService {
         if (!named.isEmpty() && !species.isEmpty()) {
             java.util.List<String> here = new java.util.ArrayList<>(named);
             here.retainAll(species);
-            if (here.isEmpty())
+            if (here.isEmpty()) {
+                // Refused before the gear is even read, so there is no resolved method to record — see V489's
+                // only_an_absent_target_has_no_method. Naming one here would be inventing it.
+                recordAttempt(chronicle, chunk, action, at, requestedMethodIn(v), null, null, false, 0,
+                    "TARGET_ABSENT", named.get(0), null, 0);
                 return new EncounterResult("FAILED", "You watch the water a while for " + display(named.get(0))
                     + ", but this water holds none to take.");
+            }
             species = here;
         }
+        String requested = requestedMethodIn(v);
+        String targeted = named.isEmpty() ? null : named.get(0);
         String method; int chance;
         // Explicit trap/spear/line intent is honoured first; otherwise the Chronicle reaches for the best
         // fishing gear it carries, most effective first. A woven fish trap or cast/gill net (#36/#43) is a real
@@ -2455,10 +2476,14 @@ public class WildlifeEncounterService {
         // A completed fishing weir (#77) does the work: a fixed fence set across the shallows funnels and holds the
         // run of fish, so the water fishes well even bare-handed. It raises the chance to a high floor — never lowers
         // it, so better gear or bait still counts — and marks the method as the weir's own.
-        boolean weir = Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+        // BY ID, not merely whether one stands here (#1014). Whether the weir was recognised at all was the
+        // question the records could not answer, and an id answers it beyond doubt.
+        UUID weirId = jdbc.query(
+            "SELECT w.id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
             "WHERE w.current_location_id=? AND cp.project_kind='FISHING_WEIR' AND cp.state='COMPLETED' " +
-            "AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE')", Boolean.class, chunk));
+            "AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' LIMIT 1",
+            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chunk);
+        boolean weir = weirId != null;
         if (weir) { chance = Math.max(chance, 85); method = "TRAP"; } // a weir is a fixed trap (aquatic_catch method set)
         // The water's own character (#156). A fast stream and a slow river are the two named sites the ticket asks
         // for, and it asks for them as connected topology rather than interchangeable labels — so what must differ
@@ -2482,15 +2507,27 @@ public class WildlifeEncounterService {
             };
             chance = Math.max(5, Math.min(90, chance + shift));
         }
-        if (species.isEmpty()) return new EncounterResult("FAILED","You watch the ground a while. There is no water here that holds anything worth taking.");
+        if (species.isEmpty()) {
+            recordAttempt(chronicle, chunk, action, at, requested, method, weirId, baited, chance,
+                "NO_WATER", targeted, null, 0);
+            return new EncounterResult("FAILED","You watch the ground a while. There is no water here that holds anything worth taking.");
+        }
         // #181/#36 finite water: a stretch fished relentlessly thins until it is fished out here, and needs rest to
         // come back. A stretch not yet worked is lazily full, so ordinary angling never meets the ceiling.
-        if (fishRemaining(chunk, at) <= 0)
+        if (fishRemaining(chunk, at) <= 0) {
+            recordAttempt(chronicle, chunk, action, at, requested, method, weirId, baited, chance,
+                "DEPLETED", targeted, null, 0);
             return new EncounterResult("FAILED","The water here is fished out — it needs time to come back before it will give up anything more. Try fresh water.");
-        if (Math.floorMod(action.hashCode(),100) >= chance)
-            return new EncounterResult("FAILED", method.equals("BARE_HAND")
-                ? "You stand in the cold water with your hands open, and whatever moves past is gone before you close them."
-                : "You work the water patiently, and it gives up nothing this time.");
+        }
+        if (Math.floorMod(action.hashCode(),100) >= chance) {
+            // SAY WHAT WAS WORKED (#1014). This gave one sentence to a trap, a net, a line and a weir alike —
+            // "You work the water patiently, and it gives up nothing this time" — which is the narration from
+            // the report, written beside a completed weir the resolver HAD applied. A player cannot tell a
+            // quiet hour from unrecognised gear if the prose never names what was used.
+            recordAttempt(chronicle, chunk, action, at, requested, method, weirId, baited, chance,
+                "NO_TAKE", targeted, null, 0);
+            return new EncounterResult("FAILED", nothingTookIt(method, weir) + askedForSomethingElse(requested, method));
+        }
         String caught = species.get(Math.floorMod(action.hashCode(), species.size()));
         int got = 0;
         for (java.util.Map<String,Object> d : jdbc.queryForList("SELECT item_key,yield_min,yield_max,rarity FROM wildlife_drop WHERE species_key=? AND in_season(available_months)", caught)) { // seasonal yields keep their season (#161, V323)
@@ -2499,10 +2536,19 @@ public class WildlifeEncounterService {
             int lo=((Number)d.get("yield_min")).intValue(), hi=((Number)d.get("yield_max")).intValue();
             int want = lo + (hi>lo ? (int)(Math.random()*(hi-lo+1)) : 0);
             String name = jdbc.queryForObject("SELECT display_name FROM item_definition WHERE item_key=?", String.class, itemKey);
-            for (int i=0;i<want;i++) { UUID id=items.createCarriedItem(chronicle,itemKey,name,at,"CAUGHT_FROM_WATER"); food.registerTaking(id, itemKey, at); if("raw_fish".equals(itemKey)){ jdbc.update("INSERT INTO aquatic_catch (object_id,species_key,method_used,caught_at) VALUES (?,?,?,?)",id,caught,method,Timestamp.from(at)); } got++; }
+            for (int i=0;i<want;i++) { UUID id=items.createCarriedItem(chronicle,itemKey,name,at,"CAUGHT_FROM_WATER"); food.registerTaking(id, itemKey, at); if("raw_fish".equals(itemKey)){ jdbc.update("INSERT INTO aquatic_catch (object_id,species_key,method_used,caught_at,action_id) VALUES (?,?,?,?,?)",id,caught,method,Timestamp.from(at),action); } got++; }
         }
-        if (got==0) return new EncounterResult("FAILED","Something takes and slips free again, and the water closes over it.");
+        if (got==0) {
+            // Something DID take — the roll succeeded — and the drop gave nothing, which is the one case where
+            // "slips free" is a fair reading rather than an invented escape. Recorded as its own stage so it is
+            // never confused with nothing having come at all.
+            recordAttempt(chronicle, chunk, action, at, requested, method, weirId, baited, chance,
+                "NO_YIELD", targeted, null, 0);
+            return new EncounterResult("FAILED","Something takes and slips free again, and the water closes over it.");
+        }
         drawFishStock(chunk, got, at); // the catch draws the stretch down (#181/#36)
+        recordAttempt(chronicle, chunk, action, at, requested, method, weirId, baited, chance,
+            "LANDED", targeted, caught, got);
         return new EncounterResult("SUCCEEDED","The "+display(caught)+" comes up out of the water, cold and heavy and still fighting.");
     }
 
@@ -2771,6 +2817,104 @@ public class WildlifeEncounterService {
     private record Combatant(int energy,int injury,int pain,int handWeapon,int stones,int poison,int blunt,int sling,int javelin,int bow,int arrows,int hardened,int bronze,int iron,int steel,int protection,int atlatl,int parry,int reach){}
     private record Carcass(UUID id,String species,int meat,boolean hide){}
     public record EncounterResult(String outcome,String narration){}
+
+    /**
+     * WHAT THE ATTEMPT ACTUALLY WAS (#1014), written down whether or not a fish came up.
+     *
+     * <p>{@code aquatic_catch} records only a fish that was LANDED, so a failed attempt left no evidence of
+     * which method resolved or whether an installed weir was recognised — and an honest empty-handed hour
+     * could not be told from an equipment-recognition bug. Which is precisely the question #1012 had to be
+     * answered by reading source rather than records.
+     *
+     * <p>The stage is one the simulation already distinguishes at its own six exits, never a cause inferred
+     * after the fact. {@code action_id} is UNIQUE, so a replayed request cannot write a second row — the
+     * ticket's idempotency requirement enforced by the schema rather than by remembering to check.
+     *
+     * <p>A record is evidence, not an outcome: it must never be the reason an attempt fails. If the insert
+     * cannot be made the attempt still stands, and the swallow is deliberate and narrow.
+     */
+    private void recordAttempt(UUID chronicle, UUID chunk, UUID action, Instant at, String requested,
+                               String resolved, UUID weirId, boolean baited, int chance, String stage,
+                               String targeted, String caught, int count) {
+        try {
+            jdbc.update(
+                "INSERT INTO fishing_attempt (action_id, chronicle_id, chunk_id, attempted_at, requested_method, " +
+                "  resolved_method, weir_object_id, baited, resolved_chance, outcome_stage, species_targeted, " +
+                "  species_caught, catch_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (action_id) DO NOTHING",
+                action, chronicle, chunk, Timestamp.from(at), requested, resolved, weirId, baited,
+                Math.max(0, Math.min(100, chance)), stage, targeted, caught, count);
+        } catch (RuntimeException keepFishing) {
+            // Evidence that cannot be written is a lost diagnosis, not a lost fish.
+        }
+    }
+
+    /**
+     * What the sentence asked to fish WITH, or null when it named no method (#1014).
+     *
+     * <p>Read from the same words the resolver reads, and kept apart from what resolved, because the gap
+     * between the two is the diagnosis: "fish with the spear" while carrying no spear resolves to BARE_HAND,
+     * and until now nothing recorded or said so.
+     */
+    private static String requestedMethodIn(String v) {
+        if (v.contains("trap") || v.contains("basket") || v.contains("weir")) return "TRAP";
+        if (v.contains("spear")) return "SPEAR";
+        if (v.contains("line") || v.contains("hook")) return "LINE";
+        if (v.contains("net")) return "NET";
+        if (v.contains("bare hand") || v.contains("by hand") || v.contains("with my hands")) return "BARE_HAND";
+        return null;
+    }
+
+    /**
+     * HOW AN EMPTY-HANDED ATTEMPT READS, by the method that was actually worked (#1014).
+     *
+     * <p>This said "You work the water patiently, and it gives up nothing this time" for a trap, a net, a
+     * line and a weir alike — the sentence from the report, written beside a completed weir the resolver had
+     * in fact applied. A player cannot tell a quiet hour from unrecognised gear if the prose never says what
+     * was used.
+     *
+     * <p>Each line is held to what the simulation establishes. A weir is CHECKED, so nothing remains caught
+     * in it; a line is FISHED, so the bait stays untouched. No hook slips where no line was used, and no fish
+     * escapes where the only fact is that nothing was obtained.
+     */
+    /**
+     * WHEN THE PLAYER ASKED FOR ONE METHOD AND ANOTHER WAS USED (#1014).
+     *
+     * <p>The gap between requested and resolved is the diagnosis the ticket wants recorded — and a player is
+     * owed it in words, not only in a table. "fish with the spear" while carrying no spear falls through the
+     * spear branch (which requires one) and resolves to BARE_HAND, and the Chronicle was told only that the
+     * water gave nothing. Being quietly downgraded to your hands and then told you caught nothing is how a
+     * missing tool reads exactly like bad luck.
+     *
+     * <p>Silent when the two agree, and silent when the player named nothing — reaching for the best gear to
+     * hand is the ordinary case and needs no remark.
+     */
+    private static String askedForSomethingElse(String requested, String resolved) {
+        if (requested == null || requested.equals(resolved)) return "";
+        String asked = switch (requested) {
+            case "SPEAR" -> "a spear"; case "TRAP" -> "a trap"; case "LINE" -> "a line";
+            case "NET" -> "a net"; default -> "your hands";
+        };
+        String used = switch (resolved) {
+            case "SPEAR" -> "the spear"; case "TRAP" -> "the trap"; case "LINE" -> "the line";
+            case "NET" -> "the net"; default -> "your bare hands";
+        };
+        return " You meant to fish with " + asked + ", and worked with " + used + " instead — that is what you "
+             + "had to hand.";
+    }
+
+    private static String nothingTookIt(String method, boolean weir) {
+        if (weir) return "You work along the fishing weir and lift what it has held, and this time nothing "
+                       + "remains caught in it.";
+        return switch (method) {
+            case "BARE_HAND" -> "You stand in the cold water with your hands open, and whatever moves past is "
+                              + "gone before you close them.";
+            case "SPEAR" -> "You hold the spear above the water and wait, and nothing comes within a cast of it.";
+            case "TRAP" -> "You lift the trap and look it over, and there is nothing in it this time.";
+            case "LINE" -> "You work the line patiently and the bait sits untouched, and nothing comes to it.";
+            case "NET" -> "You work the net through the water and draw it in empty.";
+            default -> "You work the water patiently, and it gives up nothing this time.";
+        };
+    }
     public record HarvestResult(String outcome,String narration){}
     /**
      * How much of the Chronicle's own gear keeps them unseen, as the one number three things read (#37/#93).
