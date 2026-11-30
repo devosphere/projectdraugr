@@ -86,11 +86,20 @@ class LookingAtATrapIsNotWorkingItIntegrationTest {
     }
 
     /** A snare standing on this ground, set the given number of hours before {@code at}. */
+    private String holding(UUID trap) {
+        return jdbc.query("SELECT holding_species FROM placed_trap WHERE object_id=?",
+            rs -> rs.next() ? rs.getString(1) : null, trap);
+    }
+
     private UUID aSnareSet(UUID chronicle, Instant at, int hoursAgo) {
         UUID chunk = where(chronicle);
         jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED', destroyed_at=now(), " +
             "destroyed_location_id=current_location_id, destroyed_cause='TEST_TEARDOWN', current_location_id=NULL " +
             "WHERE current_location_id=? AND object_type='TRAP'", chunk);
+        // Retire the trap ROW as well as its object: since V493 a set can be left holding a catch, and an
+        // unsprung row from an earlier case (or another class) in this chunk is what checkTrap and emptyTrap
+        // would otherwise find first — this is how emptying took a vulture another test had caught.
+        jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE chunk_id=? AND NOT sprung", chunk);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'TRAP','Snare',?)", id, chunk);
         // set_by is NOT NULL, and rightly: a trap nobody set is nobody's trap, and the trap-line stocktake
@@ -117,12 +126,14 @@ class LookingAtATrapIsNotWorkingItIntegrationTest {
         // Find an elapsed window this trap reads as empty, then hammer it.
         UUID chunk = where(chronicle);
         for (int hours = 2; hours <= 12; hours++) {
-            aSnareSet(chronicle, at, hours);
-            String first = wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at).outcome();
-            if (!"PARTIAL".equals(first)) continue;        // it caught; try a different window
+            // Since V493 a catch is RECORDED on the set and a look at either state is PARTIAL, so empty is
+            // read from the hold rather than from the outcome.
+            UUID trap = aSnareSet(chronicle, at, hours);
+            wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at);
+            if (holding(trap) != null) continue;           // it caught; try a different window
             for (int i = 0; i < 15; i++) {
-                String again = wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at).outcome();
-                assertEquals("PARTIAL", again,
+                wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at);
+                assertEquals(null, holding(trap),
                     "an empty trap looked at again in the same hour must still be empty (hours out=" + hours + ")");
             }
             return;
@@ -139,8 +150,11 @@ class LookingAtATrapIsNotWorkingItIntegrationTest {
         UUID chunk = where(chronicle);
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (int hours = 2; hours <= 12; hours++) {
-            aSnareSet(chronicle, at, hours);
-            seen.add(wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at).outcome());
+            UUID trap = aSnareSet(chronicle, at, hours);
+            wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), at);
+            // What the trap holds is the answer, not the outcome code: since V493 a look at a holding set and
+            // a look at an empty one are both PARTIAL, because looking is neither a success nor a failure.
+            seen.add(holding(trap) == null ? "empty" : "holding");
         }
         assertTrue(seen.size() > 1,
             () -> "across eleven elapsed windows the trap must not give one frozen answer; saw " + seen);

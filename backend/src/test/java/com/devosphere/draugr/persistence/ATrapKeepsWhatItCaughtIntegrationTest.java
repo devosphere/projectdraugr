@@ -91,6 +91,10 @@ class ATrapKeepsWhatItCaughtIntegrationTest {
         jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED', destroyed_at=now(), " +
             "destroyed_location_id=current_location_id, destroyed_cause='TEST_TEARDOWN', current_location_id=NULL " +
             "WHERE current_location_id=? AND object_type='TRAP'", chunk);
+        // Retire the trap ROW as well as its object: since V493 a set can be left holding a catch, and an
+        // unsprung row from an earlier case (or another class) in this chunk is what checkTrap and emptyTrap
+        // would otherwise find first — this is how emptying took a vulture another test had caught.
+        jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE chunk_id=? AND NOT sprung", chunk);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'TRAP',?,?)",
             id, kind, chunk);

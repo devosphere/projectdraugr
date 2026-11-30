@@ -21,9 +21,10 @@
 -- =====================================================================================================
 
 -- capability_domain AIM, the same as the three acts beside it: a trap line is aim work, and the
--- trapper who sets well empties well.
-INSERT INTO activity_impact (intent_key, duration_minutes, labor_energy, labor_hygiene, capability_domain, notes)
-VALUES ('EMPTY_TRAP', 15, 4, 2, 'AIM',
+-- trapper who sets well empties well. It practises HUNTING, as SET_TRAP and CHECK_TRAP do (V472): every
+-- card must decide whether it teaches a skill, and a trapper learns the line by working it.
+INSERT INTO activity_impact (intent_key, duration_minutes, labor_energy, labor_hygiene, capability_domain, skill_key, notes)
+VALUES ('EMPTY_TRAP', 15, 4, 2, 'AIM', 'HUNTING',
         'Taking the catch out of a set that is holding one: lifting a hare from a snare, hauling a funnel '
         || 'trap up and shaking it out, getting down into a pit, cutting a bird free of a net. Handling and '
         || 'weight. Dearer than a look because it is real work, cheaper than setting because the siting and '
@@ -33,7 +34,8 @@ ON CONFLICT (intent_key) DO UPDATE
        labor_energy     = EXCLUDED.labor_energy,
        labor_hygiene    = EXCLUDED.labor_hygiene,
        capability_domain = EXCLUDED.capability_domain,
-       notes            = EXCLUDED.notes;
+       skill_key        = EXCLUDED.skill_key,
+       notes           = EXCLUDED.notes;
 
 -- THE ORDERING IS THE CLAIM, not the four numbers: a look must cost less than emptying, emptying less than
 -- setting, and no act may be free. Held as a relationship so a later rebalance of any one of them cannot

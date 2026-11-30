@@ -3964,11 +3964,12 @@ public class ChronicleActionService {
         //
         // Tested first, because "empty the trap" and "collect the catch from the snare" contain the check
         // rule's own nouns and would otherwise be read as looking.
-        if((value.contains("empty")||value.contains("clear")||value.contains("collect the catch")
-            ||value.contains("collect from")||value.contains("take the catch")||value.contains("take what")
-            ||value.contains("get the catch")||value.contains("retrieve")||value.contains("harvest"))
-           &&(value.contains("trap")||value.contains("snare")||value.contains("deadfall")||value.contains("net")
-              ||value.contains("cage")||word(value,"pit")||value.contains("set"))) return Intent.EMPTY_TRAP;
+        //
+        // By POSITION and whole word, not by substring. The first cut asked contains("harvest") && contains("net"),
+        // so `harvest the nettles` emptied a trap; contains("clear") && contains("snare") read `set a snare in the
+        // clearing` as emptying one; and contains("retrieve") stole `retrieve the snare`, which is the LIFT
+        // phrase (#37) and must reach liftTrap with its components, not emptyTrap.
+        if(emptyingASet(value)) return Intent.EMPTY_TRAP;
         if((value.contains("check")||value.contains("inspect")||value.contains("look at")||value.contains("collect from")||value.contains("return to"))&&(value.contains("trap")||value.contains("snare")||value.contains("deadfall"))) return Intent.CHECK_TRAP;
         // Placing a trap and working a snare by hand both mention "snare", so the
         // deciding signal is whether the chronicle is LEAVING something behind. A
@@ -7136,6 +7137,22 @@ public class ChronicleActionService {
      * <p>Held to the verbs that mean removal and nothing else. "check", "look at" and "is there anything in it"
      * all leave the set standing and keep their own answer; these take it up.
      */
+    private static final String A_SET = "(?:traps?|snares?|deadfalls?|nets?|cages?|sets?)";
+    /** The verb and its object: "empty the old snare", "clear my traps", "harvest the fish trap". At most two
+     *  words between them, and never a conjunction, so `clear the brush and set a snare` is not an emptying. */
+    private static final java.util.regex.Pattern EMPTY_THE_SET = java.util.regex.Pattern.compile(
+        "\\b(?:empty|empties|emptying|clear|clears|harvest|harvests)(?:\\s+out)?(?:\\s+(?!and\\b|then\\b|to\\b)[\\w'-]+){0,2}?\\s+" + A_SET + "\\b");
+    /** Taking the CATCH, with a set named anywhere: "take the catch out of the snare", "collect from the trap". */
+    private static final java.util.regex.Pattern TAKE_THE_CATCH = java.util.regex.Pattern.compile(
+        "\\b(?:(?:collect|take|get)\\s+(?:the|my|its)\\s+catch|(?:take|get)\\s+what(?:'s|\\s+is|\\s+it)?|collect\\s+from)\\b");
+    private static final java.util.regex.Pattern NAMES_A_SET = java.util.regex.Pattern.compile("\\b(?:traps?|snares?|deadfalls?|nets?|cages?)\\b");
+
+    /** EMPTYING A SET (#1026): taking the held catch out, as distinct from looking at it or lifting it. */
+    static boolean emptyingASet(String value) {
+        return EMPTY_THE_SET.matcher(value).find()
+            || (TAKE_THE_CATCH.matcher(value).find() && NAMES_A_SET.matcher(value).find());
+    }
+
     private static boolean liftingTheSet(String value) {
         return value.contains("take up")||value.contains("takes up")||value.contains("taking up")
             ||value.contains("lift the")||value.contains("lift my")||value.contains("pull up")

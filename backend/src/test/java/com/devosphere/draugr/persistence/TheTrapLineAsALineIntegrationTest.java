@@ -91,7 +91,7 @@ class TheTrapLineAsALineIntegrationTest {
         // One world, ~350 tests. A set left standing is another test's trap line, and the per-chunk check takes
         // the OLDEST one — so a set left here would be the one somebody else's test lifts or springs.
         UUID me = chronicles.active() == null ? null : chronicles.active().id();
-        if (me != null) jdbc.update("UPDATE placed_trap SET sprung=true WHERE set_by=? AND NOT sprung", me);
+        if (me != null) jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE set_by=? AND NOT sprung", me);
     }
 
     private UUID aLivingChronicle() {
