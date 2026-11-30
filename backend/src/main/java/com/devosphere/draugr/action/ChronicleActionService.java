@@ -500,6 +500,17 @@ public class ChronicleActionService {
                     : mount != null ? Math.max(10, (int) Math.round(travel.distance() * travel.minutesPerChunk()
                                                                     * (RIDDEN_MINUTES_PER_DISTANCE / (double) FLAT_MINUTES_PER_DISTANCE)))
                                     : Math.max(15, travel.distance() * travel.minutesPerChunk()))
+                // ONE TILE IS ONE TILE, WHOEVER ASKS FOR IT (#1042). MOVE took a flat thirty minutes from its
+                // activity card while TRAVEL crossed the same ground by terrain_going, so the two paths
+                // disagreed about the identical journey — and in both directions:
+                //
+                //   grassland   `move west` 30 min   vs  `travel to ...` 15 min   (twice as dear)
+                //   wetland     `move west` 30 min   vs  `travel to ...` 36 min   (cheaper than wading is)
+                //
+                // A player making short out-and-back supply trips by compass paid double over open meadow and
+                // was undercharged for a fen. Both now read the one table, so equivalent journeys cost the
+                // same however they were asked for, which is #1042's second requirement.
+                : intent == Intent.MOVE ? goingOfTheStep(chronicle.location(), text)
                 : durationFor(text, intent));
         // A completed tool shed at the settlement keeps tools and made stock to hand and out of the weather, so a
         // Chronicle no longer opens each fabrication or repair by hunting for what they need — the setting-up is
@@ -534,6 +545,14 @@ public class ChronicleActionService {
         // rain" — so every statement a player hears about the sky, and everything gated on it, now comes from
         // the one reading the body is already charged against. Null-safe: localClimate COALESCEs to CLEAR.
         String beforeWeather = localClimate(chronicle.location()).kind();
+        // THE HEARTH AS IT STOOD BEFORE THE NIGHT (#1020), captured HERE for the same reason beforeWeather is:
+        // the line below runs the whole span, and ticks.advanceBy calls fires.advanceTo, which burns the fire
+        // down by every minute of it. Read after that line — which is where #1029 read it — "the fuel at
+        // bedtime" is really the fuel LEFT, and the sleep narration then subtracted the night from it a second
+        // time. Live: a hearth banked to something over three hours was reported as having had an hour and
+        // thirty-five and burned out twenty-five minutes short, and `check the fire` on the very next action
+        // found it banked with an hour and a half still in it. The arithmetic was sound and the input was not.
+        int hearthFuelBeforeTheNight = intent == Intent.SLEEP ? fire.fuelMinutesHere(chronicle.location()) : 0;
         Instant resolvedAt = ticks.advanceBy(Duration.ofMinutes(minutes)).simulatedAt();
         // A BODY THAT DID NOT LIVE THROUGH THE SPAN DOES NOT DO THE ACT (#884). The clock has just run the whole
         // span, and the physiology tick at its end is where every death lands — and where a dead Chronicle's
@@ -720,11 +739,14 @@ public class ChronicleActionService {
             // the fuel is gone and the shortfall is unrecoverable. And reported as what HAPPENED rather than as
             // a prediction — the fire genuinely goes out partway, so this is the world being described, not a
             // warning bolted onto it.
-            int fuelAtBedtime = fire.fuelMinutesHere(chronicle.location());
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
             perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes),
                 slept.heldBackByHunger(), slept.warmth());
-            perception += theHearthThroughTheNight(fuelAtBedtime, minutes);
+            // Both numbers, and both read at the right moment (#1020): what the hearth had before the night,
+            // captured ahead of the clock, and what is in it now — which is what `check the fire` will say on
+            // the next action, so the two can no longer contradict each other.
+            perception += theHearthThroughTheNight(hearthFuelBeforeTheNight, minutes,
+                fire.fuelMinutesHere(chronicle.location()));
             perception += bittenWhileStill(chronicle, resolvedAt, minutes);
             // Stock left loose overnight are what predators come for (#108). A sleep spans the dark hours, so this
             // is where an unpenned herd is thinned — and waking to a gap in the flock is how a keeper learns of it.
@@ -745,7 +767,7 @@ public class ChronicleActionService {
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
             int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -1986,6 +2008,37 @@ public class ChronicleActionService {
         if (NOT_A_NAME.contains(raw.toLowerCase(Locale.ROOT))) return null;
         return raw.length() > 60 ? raw.substring(0, 60).trim() : raw;
     }
+    /**
+     * HOW LONG ONE STEP TAKES, read from the country it crosses (#1042).
+     *
+     * <p>MOVE took a flat thirty minutes from its activity card while TRAVEL crossed the same ground by
+     * {@code terrain_going}, so the two paths disagreed about the identical journey — and in both directions:
+     * over grassland a compass step cost twice what travelling cost, and over a fen it cost less than wading
+     * actually does. A player making short out-and-back supply trips by bearing paid the difference.
+     *
+     * <p>THE GOING OF THE GROUND YOU ARE ENTERING, which is where the effort is spent. Where the step leaves
+     * the map, or no bearing was stated, the card's own figure stands — there is no ground to read.
+     *
+     * <p>WHAT A TILE IS (#1042's first requirement). These minutes now carry a stated meaning: <b>one tile is
+     * one kilometre.</b> That is not a number invented to rationalise the table — it is read OUT of it.
+     * Grassland is 15 minutes, and 1 km in 15 minutes is 4 km/h, which is an ordinary walking pace over open
+     * ground. Every other row then falls out as a real speed: temperate forest 22 minutes is 2.7 km/h through
+     * undergrowth, wetland 36 is 1.7 km/h wading, mountain 40 is 1.5 km/h climbing, ocean 60 is 1 km/h in the
+     * water. A kilometre is also the right order for a chunk that holds a whole camp, a stand of willow and a
+     * stretch of river bank without them being on top of one another.
+     */
+    private int goingOfTheStep(UUID from, String action) {
+        Direction direction = Direction.from(action);
+        if (direction == null) return durationFor(action, Intent.MOVE);
+        Integer going = jdbc.query(
+            "SELECT g.minutes_per_chunk FROM world_chunk current " +
+            " JOIN world_chunk next ON next.world_id=current.world_id " +
+            "   AND next.grid_x=current.grid_x+? AND next.grid_y=current.grid_y+? " +
+            " JOIN terrain_going g ON g.biome = next.biome WHERE current.id = ?",
+            rs -> rs.next() ? rs.getInt(1) : null, direction.dx, direction.dy, from);
+        return going == null ? durationFor(action, Intent.MOVE) : Math.max(5, going);
+    }
+
     private String move(ActiveChronicle chronicle, String action, UUID actionId, Instant occurredAt) {
         Direction direction = Direction.from(action);
         String said = action.toLowerCase(Locale.ROOT);
@@ -2081,6 +2134,40 @@ public class ChronicleActionService {
      * first: when it is the reason, say so (and which limit), because setting something down is then the remedy and
      * searching another tile is not. Otherwise the ground's own line stands.
      */
+    /**
+     * WHY THERE IS NO DRY WOOD, said in terms of what the player actually asked (#1018, reopened).
+     *
+     * <p>The one sentence was "You search the leaf litter for dry wood, then leave with empty hands" — offered
+     * to a Chronicle who had said <i>"Cut small dead willow branches with my stone knife for firewood"</i>,
+     * standing in front of a willow stand with a stone knife in the pack. Three things wrong with it at once:
+     * they did not ask to search the floor, they named a tool, and they named a source.
+     *
+     * <p>The routing was never the fault — measured, that sentence reaches GATHER_BRANCHES — so this is where
+     * the ticket's "no method/tool/source-specific refusal" actually lives. A refusal that describes an act
+     * nobody requested reads as the game ignoring the request, which is exactly how it was reported.
+     *
+     * <p>What the world can honestly say: the loose fallen wood here is used up. If trees are standing and the
+     * Chronicle asked to CUT with a blade they hold, then say that the standing wood is green — because it is,
+     * and green wood is not firewood. That is a fact about the world and not a dodge.
+     */
+    private String noDryWoodLeft(UUID chronicle, UUID location, String text) {
+        String v = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        boolean meantToCut = word(v,"cut")||word(v,"chop")||word(v,"saw")||word(v,"snap")
+            ||word(v,"break")||word(v,"trim")||word(v,"prune")||word(v,"lop");
+        boolean trees = standingTreesHere(location);
+        if (meantToCut && trees) {
+            boolean blade = items.hasCuttingTool(chronicle);
+            return "The fallen wood here is picked clean — you work the ground over and there is nothing dry left "
+                 + "lying on it. " + (blade
+                     ? "The trees around you are standing and alive, and what you could cut from them is green: "
+                     + "sap-heavy, and no use on a fire until it has dried."
+                     : "You have no edge to cut with in any case, and what is standing is green wood.");
+        }
+        if (trees) return "You search the ground beneath the trees for dry wood, and the fallen stuff here is "
+                        + "already picked clean.";
+        return "You search the leaf litter for dry wood, then leave with empty hands.";
+    }
+
     private String emptyHanded(UUID chronicle, String itemKey, String what, String groundLine) {
         String full = items.noRoomToCarry(chronicle, itemKey, what);
         return full != null ? full : groundLine;
@@ -2120,22 +2207,38 @@ public class ChronicleActionService {
      * fire's remaining fuel against. Whole hours still read as hours; only minutes that are really there are added.
      */
     /**
-     * Whether the fire lasted the night, said after the fact (#1000).
+     * Whether the fire lasted the night, said after the fact (#1000) — and said about the RIGHT FUEL (#1020).
      *
-     * <p>Three cases and three sentences. A hearth with the fuel for it is said to have held, because knowing
-     * the fire was there all night is worth as much as knowing it was not. A hearth that ran short names the
-     * gap, so the next evening's banking has a number to aim at. A cold hearth says nothing at all — a
-     * Chronicle sleeping rough has not failed to keep a fire they never lit, and the sleep narration already
-     * reports shelter and bedding.
+     * <p>#1029 read the hearth inside the SLEEP branch, which runs AFTER {@code ticks.advanceBy} has already
+     * called {@code fires.advanceTo} and burned the fire down by every minute of the night. So the number it
+     * called "the fuel at bedtime" was the fuel LEFT, and the shortfall subtracted the night a second time:
+     *
+     * <pre>
+     *   banked to "something over 3 hours"      -> 180-239 minutes before the night
+     *   slept 2 hours                           -> about 95 left, which is what it read
+     *   reported: "had an hour and 35 ... burned out 25 minutes short"
+     *   `check the fire`, the very next action: "banked ... about an hour and a half of fuel in it"
+     * </pre>
+     *
+     * <p>The arithmetic was sound and the input was wrong. Both numbers are passed in now, each read at the
+     * moment it is true of: {@code before} captured ahead of the clock, {@code left} after the night. And the
+     * sentence is settled by {@code left} rather than by a calculation — if there are coals in the pit, the
+     * fire did not go out, whatever the sums say. That is the number {@code check the fire} will report on the
+     * next action, so the two cannot contradict each other again.
      */
-    static String theHearthThroughTheNight(int fuelAtBedtime, int minutesSlept) {
-        if (fuelAtBedtime <= 0) return "";
-        if (fuelAtBedtime >= minutesSlept)
-            return " The hearth was still holding when you woke, with fuel in it yet.";
-        int shortBy = minutesSlept - fuelAtBedtime;
-        return " The hearth had " + exactSpan(fuelAtBedtime) + " of fuel in it against " + exactSpan(minutesSlept)
-             + " of sleep, and it burned out " + exactSpan(shortBy) + " short: you slept the last of the night cold."
-             + (shortBy >= 60 ? " Bank it with a poker, or put more on before you lie down." : "");
+    static String theHearthThroughTheNight(int before, int minutesSlept, int left) {
+        if (before <= 0 && left <= 0) return "";
+        if (left > 0)
+            return " The hearth was still holding when you woke, with " + exactSpan(left) + " of fuel in it yet.";
+        // It really is out. How long it had is what it had, so the gap is only stated where the before-figure
+        // is known and genuinely short of the night; otherwise the fact that it is cold stands on its own.
+        if (before > 0 && before < minutesSlept) {
+            int shortBy = minutesSlept - before;
+            return " The hearth had " + exactSpan(before) + " of fuel in it against " + exactSpan(minutesSlept)
+                 + " of sleep, and it burned out " + exactSpan(shortBy) + " short: you slept the last of the night cold."
+                 + (shortBy >= 60 ? " Bank it with a poker, or put more on before you lie down." : "");
+        }
+        return " The hearth has burned down to cold ash while you slept.";
     }
 
     static String exactSpan(int minutes) {
@@ -3271,6 +3374,31 @@ public class ChronicleActionService {
     static Integer requestedMinutes(String action) {
         Matcher match = DURATION.matcher(action);
         if (!match.find()) return null;
+        // A SPAN THAT IS THE GOAL IS NOT THE SPAN OF THE WORK (#1041).
+        //
+        // This was #1008's fix doing harm. A Chronicle asked, with a poker in hand and a banked hearth holding
+        // over five hours:
+        //
+        //   "tend and bank the fire UNTIL IT HOLDS ENOUGH EMBERS FOR NINE HOURS, repeating the necessary
+        //    adjustments as one continuous task and reporting if the available fuel cannot support that
+        //    duration."
+        //
+        // "nine hours" was read as the duration of the ACT. The world advanced nine hours, the hearth burned
+        // out during them, and the bank then failed with "There is no fire here to bank down." Morning became
+        // afternoon and the body came out of it Hypothermic, Thirsty and at a Critical bladder — the whole
+        // day spent to achieve the opposite of what was asked.
+        //
+        // The player named a STATE they wanted the fire to reach, not a stretch of time to spend. Where a span
+        // is framed that way the card's own duration stands, which for banking is ten minutes. Judged by what
+        // sits BEFORE the span, because that is where the framing lives: "until", "enough ... for", "so that
+        // it lasts", "will hold". "tend the fire for nine hours" has none of it and still charges nine hours,
+        // which is the contrast #1041 asks to be kept.
+        // Up to the NUMBER, not to the start of the match: DURATION swallows an optional leading "for", so a
+        // prefix cut at match.start() ends at "good " and loses the "for" that makes "good for 9 hours" a goal.
+        String before = action.substring(0, match.start(1)).toLowerCase(Locale.ROOT);
+        if (before.contains("until") || before.contains("enough") || before.contains("so that")
+            || before.contains("last") || before.contains("hold") || before.contains("endure")
+            || before.contains("sustain") || before.contains("good for") || before.contains("see out")) return null;
         String said = match.group(1).toLowerCase(Locale.ROOT);
         boolean inHours = match.group(2).toLowerCase(Locale.ROOT).startsWith("h");
         // "half an hour" is thirty minutes and "an hour" is sixty, which is how people say them. Said of
@@ -4632,7 +4760,17 @@ public class ChronicleActionService {
         // back, and nothing regrows from a dead limb — and once that was corrected it reached nothing at
         // all, because the tree's name sits between the verb and the noun. The wood being dead is the whole
         // point of the sentence, so that is what it is read by rather than by a list of tree names.
-        if(gatherVerb&&(value.contains("deadwood")
+        //
+        // THE CUTTING VERBS READ HERE TOO (#1018, reopened) — as defence, NOT as the cause. I first assumed
+        // the reopened sentence was missing this rule because gatherVerb holds gather/collect/forage/harvest/
+        // get and not "cut". Measured: it reached GATHER_BRANCHES either way, so the routing was never the
+        // defect and the refusal was (see the handler). Kept all the same, because `chop`, `saw`, `snap` and
+        // `lop` are plain ways to ask for firewood and none of them was read.
+        //
+        // Local to this rule: gatherVerb is read by a dozen others and widening it there would move the defect.
+        boolean takesDeadWood = gatherVerb || word(value,"cut")||word(value,"chop")||word(value,"saw")
+            ||word(value,"snap")||word(value,"break")||word(value,"trim")||word(value,"prune")||word(value,"lop");
+        if(takesDeadWood&&(value.contains("deadwood")
             ||((word(value,"dead")||word(value,"dry")||word(value,"fallen")||value.contains("wind-broken"))
                &&(value.contains("branch")||value.contains("branches")||word(value,"wood")
                   ||word(value,"limb")||word(value,"limbs")||word(value,"stick")||word(value,"sticks"))))) return Intent.GATHER_BRANCHES;
@@ -4805,10 +4943,29 @@ public class ChronicleActionService {
         // way is north" below — a bearing on the sun is not a bearing on the country. It also takes "how far is
         // the river" from MEASURE, which answered "you pace it out and reckon by eye" and then gave no figure at
         // all: a reckoning announced and not delivered.
-        if((value.contains("which way")||value.contains("what direction")||value.contains("which direction")
+        // "NEARBY" IS NOT A QUESTION (#988). Every other trigger in this rule is an interrogative — "which
+        // way", "what direction", "where is the", "how far is" — and two were plain adjectives sitting in the
+        // same list. So an eight-paragraph plan whose FIRST line was
+        //
+        //   "Remain still briefly and listen carefully to the surrounding environment for animal movement,
+        //    running water, unusual sounds, or signs of nearby threats."
+        //
+        // was answered with a bearing on the country, because "nearby" met "water" and that was enough. Every
+        // shorter form of the same request reached LISTEN correctly; it was the describing tail that stole it.
+        //
+        // The same shape as the nine sentences in #990-#1011: a word in a descriptive clause claimed the
+        // sentence before the verb the player actually used was read. The verb here was LISTEN, and listening
+        // wants no light, which is also why the step was then refused for darkness.
+        //
+        // So the weak locators must be ASKED. Both forms the suite already holds carry an asking word — "is
+        // there open ground near here", "any marsh nearby" — so this narrows the rule to what it meant.
+        boolean askedTheWay = value.contains("which way")||value.contains("what direction")||value.contains("which direction")
             ||value.contains("where is the")||value.contains("where are the")||value.contains("how far is")
-            ||value.contains("how far to")||value.contains("near here")||value.contains("nearby"))
-           &&namesGroundAsked(value)) return Intent.WHICH_WAY;
+            ||value.contains("how far to");
+        boolean askedWhatIsNear = (value.contains("near here")||value.contains("nearby"))
+            &&(value.contains("is there")||value.contains("are there")||word(value,"any")
+               ||word(value,"what")||word(value,"where")||word(value,"which")||word(value,"how"));
+        if((askedTheWay||askedWhatIsNear)&&namesGroundAsked(value)) return Intent.WHICH_WAY;
         // What the sky is doing (#37, act fifteen). The hour, the month, the felt wind, the frost and whether
         // rain is in it are all simulated, and 22 of 35 phrasings about them reached nothing while "what is the
         // weather doing" answered well. world_weather.wind_speed_kph is the sharpest: a column the simulation
@@ -7606,11 +7763,21 @@ public class ChronicleActionService {
      * among equal readings the longest name wins, the way the larder matcher settles it. Rows sharing the chosen
      * name all come back, because one item can be worn in more than one place.
      */
-    private static java.util.List<java.util.Map<String,Object>> rowsNamedIn(java.util.List<java.util.Map<String,Object>> rows, String text) {
+    private java.util.List<java.util.Map<String,Object>> rowsNamedIn(java.util.List<java.util.Map<String,Object>> rows, String text) {
+        // AND THE PLANT IT WAS GATHERED FROM (#1004). #1032 taught the EATING reader that a bramble berry
+        // yields blackberries; this is the reader for storing, dropping, equipping and refining, and it knew
+        // nothing of it — so `eat the bramble berries` worked while `drop the bramble berries` did not.
+        //
+        // One question with two readers again, and only one of them had been told. Fetched once for the whole
+        // candidate list rather than per row, and scored at the WEAKEST reading, so an item named outright is
+        // never answered about a plant instead.
+        java.util.Map<String, java.util.List<String>> plants = items.plantNamesFor(
+            rows.stream().map(r -> (String) r.get("item_key")).filter(java.util.Objects::nonNull).toList());
         int best = 0; String bestName = null;
         for (java.util.Map<String,Object> r : rows) {
             String nm = (String) r.get("display_name");
-            int s = com.devosphere.draugr.item.PhysicalItemService.howWellNamed(text, nm, (String) r.get("item_key"));
+            int s = com.devosphere.draugr.item.PhysicalItemService.howWellNamed(text, nm, (String) r.get("item_key"),
+                plants.getOrDefault((String) r.get("item_key"), java.util.List.of()));
             if (s > best || (s == best && s > 0 && nm != null && bestName != null && nm.length() > bestName.length())) { best = s; bestName = nm; }
         }
         if (best == 0) return java.util.List.of();
@@ -7748,10 +7915,27 @@ public class ChronicleActionService {
         java.util.List<java.util.Map<String,Object>> carried = jdbc.queryForList("WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE') SELECT w.id,w.display_name,i.item_key FROM reachable r JOIN world_object w ON w.id=r.id JOIN item_instance i ON i.object_id=w.id ORDER BY w.display_name", chronicle.id());
         if (carried.isEmpty()) return new String[]{"FAILED","You are not carrying anything to leave behind."};
         String lower = text.toLowerCase(Locale.ROOT);
-        var match = rowsNamedIn(carried, lower).stream().findFirst().orElse(null);
-        if (match == null) return new String[]{"FAILED","You are not carrying anything by that name."};
-        items.drop((UUID)match.get("id"), chronicle.location(), at);
-        return new String[]{"SUCCEEDED","You set the "+match.get("display_name")+" down and leave it where it lies."};
+        // HOW MANY THE PLAYER SAID (#1038). rowsNamedIn already returns EVERY row sharing the chosen name —
+        // it has to, because one thing can be worn in two places — and this took findFirst() and threw the
+        // rest away. So `Drop 3 fish bones` set down one of eleven and reported it in the singular, and the
+        // stocktake afterwards read ten. A player who states a number and is silently given one has been
+        // overruled without being told; #989 and #992 were the same defect in gathering and in feeding a fire.
+        //
+        // The cap is what is actually there, so asking for more than you carry is answered by the shortfall
+        // rather than by a refusal.
+        java.util.List<java.util.Map<String,Object>> named = rowsNamedIn(carried, lower);
+        if (named.isEmpty()) return new String[]{"FAILED","You are not carrying anything by that name."};
+        int asked = howManyAsked(text, named.size());
+        for (int i = 0; i < asked; i++) items.drop((UUID) named.get(i).get("id"), chronicle.location(), at);
+        String what = (String) named.get(0).get("display_name");
+        if (asked == 1) return new String[]{"SUCCEEDED","You set the "+what+" down and leave it where it lies."};
+        String many = "You set " + asked + " " + com.devosphere.draugr.item.PhysicalItemService.pluralOf(what)
+            + " down and leave them where they lie.";
+        // SAY SO WHEN THERE WERE FEWER THAN ASKED FOR, because the alternative is a silent partial again: the
+        // number in the sentence must be the number on the ground.
+        int wanted = howManyAsked(text, Integer.MAX_VALUE);
+        if (wanted > asked) many += " You meant to leave " + wanted + ", and that is all of them you had.";
+        return new String[]{"SUCCEEDED", many};
     }
     /** Improve an existing carried item in place — the organic "Revision II, III" evolution, not a new object. Its identity is kept; only the workmanship and name advance. */
     private String[] refineByName(ActiveChronicle chronicle, String text, Instant at) {

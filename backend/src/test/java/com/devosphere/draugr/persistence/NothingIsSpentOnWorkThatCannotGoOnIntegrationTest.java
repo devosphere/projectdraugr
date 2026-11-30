@@ -226,7 +226,7 @@ class NothingIsSpentOnWorkThatCannotGoOnIntegrationTest {
                 assertNotNull(r, () -> "'" + phrase + "' must reach the assembly matcher");
                 assertEquals("FAILED", r[0], () -> key + " one " + shortKey + " short must be refused: " + r[1]);
                 if (!skyForbids) {
-                    String wants = "wants " + bill.get(shortKey) + " " + shortKey.replace('_', ' ');
+                    String wants = "wants " + bill.get(shortKey) + " " + items.namedInTheCatalogue(shortKey);   // the catalogue's word, as the refusal now says it (#1028)
                     assertTrue(r[1].contains(wants), () -> key + ": the refusal must say what is short (" + wants + "): " + r[1]);
                 }
                 for (String k : bill.keySet())
