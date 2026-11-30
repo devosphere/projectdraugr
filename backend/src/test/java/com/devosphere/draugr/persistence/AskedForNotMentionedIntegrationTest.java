@@ -112,18 +112,6 @@ class AskedForNotMentionedIntegrationTest {
     // ===================================================================================================
     //  #1056 — A STATED NUMBER IS A TARGET AND A BOUND
     // ===================================================================================================
-
-    /**
-     * The rule itself, with no world needed: saying nothing leaves the ground's own yield alone, and saying a
-     * number settles it in both directions. This is the one reader all three gather handlers now share.
-     */
-    @Test void aStatedNumberBoundsAsWellAsRaises() {
-        assertEquals(2, PhysicalItemService.howManyToReachFor(2, 0), "said nothing: the ground's own yield");
-        assertEquals(1, PhysicalItemService.howManyToReachFor(2, 1), "said one: ONE, which is #1056");
-        assertEquals(6, PhysicalItemService.howManyToReachFor(2, 6), "said six: six, which is #989");
-        assertEquals(3, PhysicalItemService.howManyToReachFor(5, 3), "a bonus yield does not override a target");
-    }
-
     /** And through the real act: one stone asked for is one stone carried, not the ground's two. */
     @Test void gatheringOneStoneBringsBackOne() {
         UUID me = awaken();

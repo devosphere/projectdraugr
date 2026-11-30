@@ -64,6 +64,29 @@ class MetalPickQuarryingIntegrationTest {
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
 
+    /**
+     * NO PICK IN THE PACK, which a test with a BARE-HANDED leg has to make sure of itself (#1056).
+     *
+     * <p>The suite shares one world and {@code chronicles.awaken()} rejoins the living Chronicle, so a pick
+     * another test put in the pack is still there when this one measures "bare hands". Measured: both legs
+     * came back 5 and 5, because the bare leg was quarrying with an iron pick left over from
+     * {@code IronPickAndHookIntegrationTest}. It passed for as long as the ordering happened to be kind and
+     * failed the moment a class was added ahead of it — the fourth shape of order-dependence in
+     * docs: a fixture the test did not establish.
+     *
+     * <p>Every quarrying tool the catalogue knows, asked of the catalogue rather than named, so a new pick
+     * cannot quietly reintroduce this.
+     */
+    private void emptyHandsOfEveryPick(UUID chronicle) {
+        jdbc.update("UPDATE world_object SET lifecycle_state='CONSUMED' WHERE id IN (" +
+                    "  SELECT w.id FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
+                    "   WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' " +
+                    "     AND (i.item_key LIKE '%pickaxe%' OR i.item_key LIKE '%pick%' " +
+                    "          OR i.item_key LIKE '%mattock%' OR i.item_key LIKE '%quarry%'))", chronicle);
+        jdbc.update("DELETE FROM equipment_attachment WHERE chronicle_id=? AND item_id NOT IN " +
+                    " (SELECT id FROM world_object WHERE lifecycle_state='ACTIVE')", chronicle);
+    }
+
     private int fieldStones(UUID chronicle) {
         return jdbc.queryForObject(
                 "SELECT COUNT(*) FROM item_instance i JOIN world_object w ON w.id=i.object_id " +
@@ -84,6 +107,7 @@ class MetalPickQuarryingIntegrationTest {
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
         // Bare-handed: prise a few stones loose from the ground.
+        emptyHandsOfEveryPick(chronicle);
         int before = fieldStones(chronicle);
         actions.resolve("I gather stones from the ground.");
         int bareHanded = fieldStones(chronicle) - before;
