@@ -2278,8 +2278,31 @@ public class PhysicalItemService {
         return "vessel";
     }
 
-    /** The catalogue's own word for an item key, lower-cased; the key itself if the catalogue has no row. */
-    private String namedInTheCatalogue(String itemKey) {
+    /**
+     * THE PLANTS A SET OF ITEMS WERE GATHERED FROM, by item key (#1004) — the names a player who picked a
+     * thing by its plant will reach for again.
+     *
+     * <p>{@code flora_drop} holds 123 plant-to-item pairs whose plant is named differently from what it drops:
+     * a bramble berry yields blackberries, an oak yields acorns, a nettle yields leaves. One query for the
+     * whole set, because the alternative is a query per candidate in a naming loop.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, java.util.List<String>> plantNamesFor(java.util.Collection<String> itemKeys) {
+        if (itemKeys == null || itemKeys.isEmpty()) return java.util.Map.of();
+        java.util.List<String> keys = itemKeys.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (keys.isEmpty()) return java.util.Map.of();
+        String places = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
+        java.util.Map<String, java.util.List<String>> byItem = new java.util.HashMap<>();
+        jdbc.query("SELECT DISTINCT fd.item_key, replace(fd.flora_key,'_',' ') FROM flora_drop fd " +
+                   " WHERE fd.item_key IN (" + places + ")",
+            rs -> { byItem.computeIfAbsent(rs.getString(1), k -> new java.util.ArrayList<>()).add(rs.getString(2)); },
+            keys.toArray());
+        return byItem;
+    }
+
+    /** The catalogue's own word for an item key, lower-cased; the key itself if the catalogue has no row.
+     *  Public since #1028: eleven other files prettify an item key into prose because they could not reach it. */
+    public String namedInTheCatalogue(String itemKey) {
         String name = jdbc.query("SELECT display_name FROM item_definition WHERE item_key=?",
             rs -> rs.next() ? rs.getString(1) : null, itemKey);
         return name == null ? itemKey.replace('_', ' ') : name.toLowerCase(java.util.Locale.ROOT);
@@ -5032,6 +5055,33 @@ public class PhysicalItemService {
      * @return 3, 2, 1, or 0 when the sentence does not name this thing at all
      */
     public static int howWellNamed(String spoken, String displayName, String itemKey) {
+        return howWellNamed(spoken, displayName, itemKey, java.util.List.of());
+    }
+
+    /**
+     * @param alsoCalled other names this same thing answers to — today, the PLANTS it was gathered from
+     *        (#1004). Scored at the WEAKEST reading, so a sentence that names the item outright is never
+     *        answered about a plant instead.
+     *
+     *        <p>#1032 taught {@code namedFoodInReach} that a bramble berry yields blackberries, and that
+     *        reader serves EATING only. Storage, dropping, equipping and refining all come through here, and
+     *        this one knew nothing of it — so "eat the bramble berries" worked and "store the bramble
+     *        berries" did not. One question, two readers, and only one of them had been told.
+     */
+    public static int howWellNamed(String spoken, String displayName, String itemKey,
+                                   java.util.Collection<String> alsoCalled) {
+        int direct = howWellNamedDirectly(spoken, displayName, itemKey);
+        if (direct > 0 || alsoCalled == null || alsoCalled.isEmpty()) return direct;
+        String said = spoken == null ? "" : " " + spoken.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim() + " ";
+        for (String other : alsoCalled) {
+            if (other == null || other.isBlank()) continue;
+            String name = other.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
+            if (saidWhole(said, name) || saidWhole(said, pluralOf(name))) return 1;
+        }
+        return 0;
+    }
+
+    private static int howWellNamedDirectly(String spoken, String displayName, String itemKey) {
         if (spoken == null || displayName == null) return 0;
         String said = " " + spoken.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim() + " ";
         // A refined thing carries its revision in its name ("Stone knife Revision II"); nobody says that aloud.

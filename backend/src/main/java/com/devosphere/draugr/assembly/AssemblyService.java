@@ -436,7 +436,12 @@ public class AssemblyService {
                 String itemKey = (String) r.get("item_key");
                 int wants = ((Number) r.get("quantity")).intValue();
                 if (!items.hasAtLeast(chronicle, itemKey, wants)) {
-                    String what = itemKey.replace('_', ' ');
+                    // THE CATALOGUE'S WORD FOR IT (#1028). The prettified key is not the thing's name for a
+                    // fifth of the catalogue — 167 of 752 items — and a runtime-authored one carries its
+                    // per-chronicle key suffix straight into the sentence. #1012 fixed the same message in the
+                    // material matcher; this is the assembly's copy of it, which is how a structure says what
+                    // it still wants.
+                    String what = items.namedInTheCatalogue(itemKey);
                     int have = items.reachCountAt(chronicle, location, itemKey);
                     return new String[]{"FAILED", have > 0
                         ? "That step wants " + wants + " " + what + ", and you have " + have + " to hand."
@@ -712,7 +717,7 @@ public class AssemblyService {
             String itemKey = (String) r.get("item_key");
             int quantity = ((Number) r.get("quantity")).intValue();
             int have = items.reachCountAt(chronicle, location, itemKey);
-            wants.add(quantity + " " + itemKey.replace('_', ' ')
+            wants.add(quantity + " " + items.namedInTheCatalogue(itemKey)   // the catalogue's word, not the key (#1028)
                 + (have >= quantity ? " (you have them)" : have > 0 ? " (you have " + have + ")" : " (you have none)"));
         }
         if (!wants.isEmpty()) b.append(" It wants ").append(String.join(", and ", wants)).append('.');

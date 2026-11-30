@@ -7607,11 +7607,21 @@ public class ChronicleActionService {
      * among equal readings the longest name wins, the way the larder matcher settles it. Rows sharing the chosen
      * name all come back, because one item can be worn in more than one place.
      */
-    private static java.util.List<java.util.Map<String,Object>> rowsNamedIn(java.util.List<java.util.Map<String,Object>> rows, String text) {
+    private java.util.List<java.util.Map<String,Object>> rowsNamedIn(java.util.List<java.util.Map<String,Object>> rows, String text) {
+        // AND THE PLANT IT WAS GATHERED FROM (#1004). #1032 taught the EATING reader that a bramble berry
+        // yields blackberries; this is the reader for storing, dropping, equipping and refining, and it knew
+        // nothing of it — so `eat the bramble berries` worked while `drop the bramble berries` did not.
+        //
+        // One question with two readers again, and only one of them had been told. Fetched once for the whole
+        // candidate list rather than per row, and scored at the WEAKEST reading, so an item named outright is
+        // never answered about a plant instead.
+        java.util.Map<String, java.util.List<String>> plants = items.plantNamesFor(
+            rows.stream().map(r -> (String) r.get("item_key")).filter(java.util.Objects::nonNull).toList());
         int best = 0; String bestName = null;
         for (java.util.Map<String,Object> r : rows) {
             String nm = (String) r.get("display_name");
-            int s = com.devosphere.draugr.item.PhysicalItemService.howWellNamed(text, nm, (String) r.get("item_key"));
+            int s = com.devosphere.draugr.item.PhysicalItemService.howWellNamed(text, nm, (String) r.get("item_key"),
+                plants.getOrDefault((String) r.get("item_key"), java.util.List.of()));
             if (s > best || (s == best && s > 0 && nm != null && bestName != null && nm.length() > bestName.length())) { best = s; bestName = nm; }
         }
         if (best == 0) return java.util.List.of();
