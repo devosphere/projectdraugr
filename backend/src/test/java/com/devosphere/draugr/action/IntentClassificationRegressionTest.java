@@ -4794,4 +4794,92 @@ class IntentClassificationRegressionTest {
         assertEquals("EXTINGUISH_FIRE", classify("put out the fire"));
         assertEquals("FEED_FIRE", classify("feed the fire"));
     }
+
+    /**
+     * #1053 — A TOOL YOU WORK WITH IS NOT THE THING YOU ARE MAKING.
+     *
+     * <p>`craft a fire kit from dry wood using my stone knife` answered CRAFT_KNIFE: the tool-craft rules
+     * test for their noun anywhere in the sentence and CRAFT_KNIFE sits above CRAFT_FIRE_KIT. Live, the
+     * Chronicle already had a knife, the duplicate ate the stone and the binding, and the stone fire pit in
+     * the next step failed with one stone against four — which blocked the rest of the plan.
+     */
+    @Test void aToolNamedAsTheInstrumentDoesNotBecomeTheProduct() throws Exception {
+        assertEquals("CRAFT_FIRE_KIT", classify("craft a fire kit from dry wood using my stone knife"));
+        assertEquals("CRAFT_FIRE_KIT", classify("craft a fire kit with the stone knife"));
+        assertEquals("CRAFT_FIRE_KIT", classify("make a fire kit by use of my knife"));
+        // The other tool nouns the ticket asks to cover, each as an instrument.
+        assertEquals("CRAFT_FIRE_KIT", classify("craft a fire kit using the hammer stone"));
+        assertEquals("CRAFT_TINDER", classify("make a tinder bundle with my hatchet"));
+        assertEquals("CRAFT_BASKET", classify("craft a basket using the knife and the hatchet"));
+    }
+
+    /** And the product is still the product, whichever side of the sentence it is said on. */
+    @Test void aToolAskedForOnItsOwnTermsIsStillMade() throws Exception {
+        assertEquals("CRAFT_KNIFE", classify("craft a knife"));
+        assertEquals("CRAFT_KNIFE", classify("craft a stone knife from flint"));
+        assertEquals("CRAFT_KNIFE", classify("make a knife with a flint flake"));   // the flake is the material
+        assertEquals("CRAFT_HATCHET", classify("knap a hatchet head"));
+        assertEquals("CRAFT_HAMMER", classify("craft a hammer"));
+        assertEquals("CRAFT_SPEAR", classify("craft a spear"));
+        // Said the other way round, the product after the instrument still wins: the guard holds the TOOL
+        // nouns only, so "fire kit" is free to claim the sentence.
+        assertEquals("CRAFT_FIRE_KIT", classify("using my knife, craft a fire kit"));
+        // And two clauses stay two clauses: a knife asked for in the first is not an instrument of the second.
+        assertEquals("CRAFT_KNIFE", classify("craft a knife, then split the wood with the hatchet"));
+    }
+
+    /**
+     * #1054 — PUTTING SOMETHING ON IS NOT MAKING IT.
+     *
+     * <p>`wrap the fibre blanket around my body`, said of a blanket just finished, fell to the process
+     * matcher — which owns the word "wrap" for bark wraps — and answered "you lay out what you have: 1 plant
+     * fiber bundle, and it is not enough: this takes 4". It asked for raw fibre to make a thing already in
+     * the pack, and the sleep step behind it was lost with it, while the Chronicle was hypothermic.
+     *
+     * <p>Classified with the process matcher saying YES, which is the live condition: the covering reading
+     * has to win over it, exactly as the six older phrases do.
+     */
+    @Test void coveringMyOwnBodyIsEquippingWhateverItNames() throws Exception {
+        assertEquals("EQUIP", classify("wrap the fibre blanket around my body", true));
+        assertEquals("EQUIP", classify("wrap the blanket round me", true));
+        assertEquals("EQUIP", classify("pull the cloak over my shoulders", true));
+        assertEquals("EQUIP", classify("drape the hide across my back", true));
+        assertEquals("EQUIP", classify("throw the fur over me", true));
+        assertEquals("EQUIP", classify("tuck the blanket around myself", true));
+        assertEquals("EQUIP", classify("settle the cape on my shoulders", true));
+        // The six phrases this grew out of keep working.
+        assertEquals("EQUIP", classify("wrap up warm", true));
+        assertEquals("EQUIP", classify("wrap myself", true));
+        assertEquals("EQUIP", classify("hood up", true));
+    }
+
+    /**
+     * AND MAKING A COVERING IS STILL MAKING ONE. The covering verb has to be the act the clause opens with,
+     * so a sentence that names a wrap as the thing being made keeps its process — which is the whole reason
+     * the reading is positional rather than another list of phrases.
+     */
+    @Test void makingACoveringIsNotPuttingOneOn() throws Exception {
+        assertNotEquals("EQUIP", classify("craft a bark wrap to go around my shoulders", true));
+        assertNotEquals("EQUIP", classify("make a fibre wrap for my hands", true));
+        assertNotEquals("EQUIP", classify("weave a reed cover for my head", true));
+    }
+
+    /**
+     * #1055 — THE EIGHT WAYS OFF A TILE. {@code \bnorth\b} cannot match inside "northwest", so
+     * `travel northwest` matched no direction at all and resolved UNKNOWN: five minutes spent, the step
+     * behind it blocked, during an urgent return to heat. The spaced form was worse — "north west" matched
+     * {@code \bnorth\b} and would have walked the Chronicle due north instead.
+     */
+    @Test void everyDiagonalIsADirection() throws Exception {
+        for (String phrase : new String[]{
+                "travel northwest", "travel north west", "travel north-west", "travel nw",
+                "travel northeast", "travel north east", "travel north-east", "travel ne",
+                "travel southeast", "travel south east", "travel south-east", "travel se",
+                "travel southwest", "travel south west", "travel south-west", "travel sw",
+                "walk northwest", "go northeast", "move southwest", "head southeast"})
+            assertEquals("MOVE", classify(phrase), phrase);
+        // And the four that always worked still do.
+        for (String phrase : new String[]{"travel north", "travel south", "travel east", "travel west"})
+            assertEquals("MOVE", classify(phrase), phrase);
+    }
 }

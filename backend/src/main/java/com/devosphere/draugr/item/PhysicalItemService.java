@@ -47,7 +47,7 @@ public class PhysicalItemService {
     public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome) || "MOUNTAIN".equals(biome)) return 0; // No suitable fiber here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("WETLAND".equals(biome)?3:2)+extra, asked), capacityHeadroomUnits(chronicle,"plant_fiber"));
+        int desired=Math.min(howManyToReachFor(("WETLAND".equals(biome)?3:2)+extra, asked), capacityHeadroomUnits(chronicle,"plant_fiber"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"plant_fiber",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Plant fiber bundle',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'plant_fiber','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
@@ -57,6 +57,26 @@ public class PhysicalItemService {
     @Transactional
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt) { return gatherFieldStones(chronicle, location, occurredAt, 0); }
     @Transactional
+    /**
+     * HOW MANY TO REACH FOR — what the player SAID, or what the ground itself yields when they said nothing
+     * (#1056).
+     *
+     * <p>Three gather handlers each read {@code Math.max(ownYield, asked)}, which makes a stated number a
+     * MINIMUM. So `gather one loose field stone` came back with two, narrated as two, and charged the
+     * overexertion of carrying two — a Chronicle who wanted a single bearing block for a hearth got twice the
+     * stone and a strain for it. #989 added {@code asked} to make a stated target RAISE what the hands reach
+     * for, and raising is all it could do.
+     *
+     * <p>A stated number is a target AND a bound. Saying nothing is a different thing from saying one, and
+     * the default yield belongs to the first: `gather field stones` still comes back with the two or three
+     * the ground gives, plus whatever skill and tools add. Capacity and what is actually on the ground still
+     * bound the result afterwards — a stated number cannot conjure stock or room in a full pack.
+     *
+     * @param ownYield what the ground gives unasked, skill and tool bonuses included
+     * @param asked    how many the player said, or 0 when they did not say
+     */
+    public static int howManyToReachFor(int ownYield, int asked) { return asked > 0 ? asked : ownYield; }
+
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherFieldStones(chronicle, location, occurredAt, extra, 0); }
     /**
      * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
@@ -66,7 +86,7 @@ public class PhysicalItemService {
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No loose stone here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
+        int desired=Math.min(howManyToReachFor(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"field_stone",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Field stone',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'field_stone','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
@@ -104,7 +124,7 @@ public class PhysicalItemService {
     public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No branches here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome)?1:2)+extra, asked), capacityHeadroomUnits(chronicle,"dry_branch"));
+        int desired=Math.min(howManyToReachFor(("MOUNTAIN".equals(biome)?1:2)+extra, asked), capacityHeadroomUnits(chronicle,"dry_branch"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"dry_branch",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Dry branch',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'dry_branch','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED','{}'::jsonb)",id);} assertCarryCapacity(chronicle); return count;
@@ -451,16 +471,21 @@ public class PhysicalItemService {
      * the infusion, goat milk, maple sap -- could be reached by {@code eat} and by nothing else. The player
      * had brewed the thing and then been told it did not exist.
      *
-     * <p>Read from the declared water content rather than a list of keys, and deliberately NOT matching the
-     * plain waters (nought kilocalories), which have their own path and their own prose about boiling,
-     * filtering and the risk of a careless gulp.
+     * <p>Read from the food's DECLARED FORM rather than a list of keys — and no longer from how wet it is
+     * (#1059). This asked {@code water_percent >= 80 AND kcal_per_100g > 0}, which takes in a bilberry at
+     * 85% and fermented vegetables at 90%, so `drink the bilberry` was a request for a beverage. eatProse
+     * asked the same question twenty lines of SQL away at a threshold of 85, and the two could not agree;
+     * V496 made form a column so there is one answer to it.
+     *
+     * <p>Still deliberately NOT matching the plain waters (nought kilocalories), which have their own path
+     * and their own prose about boiling, filtering and the risk of a careless gulp.
      */
     public String aNamedDrinkInReach(UUID chronicle, String lowerText) {
         String named = namedFoodInReach(chronicle, lowerText);
         if (named == null) return null;
         return Boolean.TRUE.equals(jdbc.queryForObject(
             "SELECT EXISTS (SELECT 1 FROM food_nourishment WHERE item_key = ? "
-            + "  AND water_percent >= 80 AND kcal_per_100g > 0)", Boolean.class, named)) ? named : null;
+            + "  AND physical_form = 'LIQUID' AND kcal_per_100g > 0)", Boolean.class, named)) ? named : null;
     }
 
     public String anyFoodInReach(UUID chronicle) {
