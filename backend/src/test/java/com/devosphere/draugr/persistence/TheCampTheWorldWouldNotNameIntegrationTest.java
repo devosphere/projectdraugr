@@ -140,13 +140,13 @@ class TheCampTheWorldWouldNotNameIntegrationTest {
         // the thing it measures: this one means the Chronicle built these, so it says so.
         UUID action = buildingAction(chronicle, "raise a " + kind.toLowerCase(java.util.Locale.ROOT));
         if ("COMPLETED".equals(state))
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update,created_from_action_id) " +
-                "SELECT ?,?,?,?,?,simulated_at,simulated_at,? FROM simulation_clock WHERE id=1",
-                id, kind, state, progress, integrity, action);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update,created_from_action_id,built_by) " +
+                "SELECT ?,?,?,?,?,simulated_at,simulated_at,?,? FROM simulation_clock WHERE id=1",
+                id, kind, state, progress, integrity, action, chronicle);
         else
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update,created_from_action_id) " +
-                "SELECT ?,?,?,?,?,simulated_at,? FROM simulation_clock WHERE id=1",
-                id, kind, state, progress, integrity, action);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update,created_from_action_id,built_by) " +
+                "SELECT ?,?,?,?,?,simulated_at,?,? FROM simulation_clock WHERE id=1",
+                id, kind, state, progress, integrity, action, chronicle);
     }
 
     /** An action by this Chronicle for a structure to have come from, which is how provenance is recorded (#1013). */

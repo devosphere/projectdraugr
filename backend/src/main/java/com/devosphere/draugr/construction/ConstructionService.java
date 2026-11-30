@@ -15,7 +15,7 @@ public class ConstructionService {
     private final JdbcTemplate jdbc; private final PhysicalItemService items;
     public ConstructionService(JdbcTemplate jdbc, PhysicalItemService items) { this.jdbc = jdbc; this.items=items; }
 
-    @Transactional public boolean startLeanTo(UUID chronicle, UUID location, UUID action, Instant at) { Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='LEAN_TO' AND cp.state IN ('PLANNED','IN_PROGRESS')",Integer.class,location); if(count!=null&&count>0)return false; UUID id=UUID.randomUUID(); jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Lean-to frame',?)",id,location); jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,created_from_action_id) VALUES (?,'LEAN_TO','PLANNED',0,?)",id,action); return true; }
+    @Transactional public boolean startLeanTo(UUID chronicle, UUID location, UUID action, Instant at) { Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='LEAN_TO' AND cp.state IN ('PLANNED','IN_PROGRESS')",Integer.class,location); if(count!=null&&count>0)return false; UUID id=UUID.randomUUID(); jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Lean-to frame',?)",id,location); jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,created_from_action_id,built_by) VALUES (?,'LEAN_TO','PLANNED',0,?,?)",id,action,chronicle); return true; }
     @Transactional public boolean abandonLeanTo(UUID location, Instant at) { UUID id=jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='LEAN_TO' AND cp.state IN ('PLANNED','IN_PROGRESS') ORDER BY w.created_at LIMIT 1 FOR UPDATE",rs->rs.next()?rs.getObject(1,UUID.class):null,location); if(id==null)return false; jdbc.update("UPDATE construction_project SET state='ABANDONED' WHERE object_id=?",id); Timestamp ts=Timestamp.from(at); jdbc.update("UPDATE world_object SET display_name='Abandoned lean-to frame',updated_at=? WHERE id=?",ts,id); jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTION_ABANDONED','{}'::jsonb)",id,ts); return true; }
     @Transactional public boolean resumeLeanTo(UUID location, Instant at) { UUID id=jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='LEAN_TO' AND cp.state='ABANDONED' ORDER BY w.created_at LIMIT 1 FOR UPDATE",rs->rs.next()?rs.getObject(1,UUID.class):null,location); if(id==null)return false; jdbc.update("UPDATE construction_project SET state='IN_PROGRESS' WHERE object_id=?",id); Timestamp ts=Timestamp.from(at); jdbc.update("UPDATE world_object SET display_name='Lean-to frame',updated_at=? WHERE id=?",ts,id); jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTION_RESUMED','{}'::jsonb)",id,ts); return true; }
     @Transactional public boolean workLeanTo(UUID chronicle, UUID location, Instant at) { UUID id=jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='LEAN_TO' AND cp.state IN ('PLANNED','IN_PROGRESS') ORDER BY w.created_at LIMIT 1 FOR UPDATE",rs->rs.next()?rs.getObject(1,UUID.class):null,location); if(id==null || !items.hasAtLeast(chronicle,"dry_branch",1) || !items.hasAtLeast(chronicle,"plant_fiber",1))return false; if(!items.consumeOne(chronicle,"dry_branch",at) || !items.consumeOne(chronicle,"plant_fiber",at)) throw new IllegalStateException("Reachable construction materials changed during the action."); Integer prior=jdbc.queryForObject("SELECT progress_percent FROM construction_project WHERE object_id=?",Integer.class,id); int progress=Math.min(100,(prior==null?0:prior)+25); jdbc.update("UPDATE construction_project SET state=?,progress_percent=?,completed_at=? WHERE object_id=?",progress==100?"COMPLETED":"IN_PROGRESS",progress,progress==100?Timestamp.from(at):null,id); jdbc.update("UPDATE world_object SET display_name=? WHERE id=?",progress==100?"Lean-to":"Lean-to frame",id); return true; }
@@ -144,7 +144,7 @@ public class ConstructionService {
         UUID projectId = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Stone fire pit',?)", projectId, locationId);
         Timestamp occurred = Timestamp.from(occurredAt);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,created_from_action_id,completed_at) VALUES (?,'STONE_FIRE_PIT','COMPLETED',100,?,?)", projectId, actionId, occurred);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,created_from_action_id,completed_at,built_by) VALUES (?,'STONE_FIRE_PIT','COMPLETED',100,?,?,?)", projectId, actionId, occurred, chronicleId);
         for (UUID stone : stones.subList(0, FIRE_PIT_STONES)) items.retire(stone, occurredAt, "CONSUMED_FOR_CONSTRUCTION", "field_stone");
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','STONE_FIRE_PIT'))", projectId, occurred);
         return true;
@@ -190,7 +190,7 @@ public class ConstructionService {
         items.consumeOne(chronicle, clatter, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Perimeter trip-line alarm',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'CAMP_ALARM','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'CAMP_ALARM','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','CAMP_ALARM','line',?,'clatter',?))", id, ts, line, clatter);
         return new String[]{"SUCCEEDED", "You string a line low across the approaches and hang " + clabel + " from it, so nothing crosses into the camp without knocking a warning."};
     }
@@ -241,7 +241,7 @@ public class ConstructionService {
             for (int i = 0; i < 4; i++) items.consumeOne(chronicle, withy, at);
             UUID id = UUID.randomUUID();
             jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Wattle perimeter fence',?)", id, location);
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'WATTLE_FENCE','COMPLETED',100,?)", id, ts);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'WATTLE_FENCE','COMPLETED',100,?,?)", id, ts, chronicle);
             jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','WATTLE_FENCE','withy',?))", id, ts, withy);
             return new String[]{"SUCCEEDED", "You drive a line of stakes and weave the withies between them into a taut wattle wall — a barrier a rushing animal must break before it reaches you."};
         }
@@ -253,7 +253,7 @@ public class ConstructionService {
             items.consumeOne(chronicle, bind, at);
             UUID id = UUID.randomUUID();
             jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Brush perimeter fence',?)", id, location);
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'BRUSH_FENCE','COMPLETED',100,?)", id, ts);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'BRUSH_FENCE','COMPLETED',100,?,?)", id, ts, chronicle);
             jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','BRUSH_FENCE','bind',?))", id, ts, bind);
             return new String[]{"SUCCEEDED", "You pile dead branches into a low barrier and lash them fast — a rough brush fence a rushing animal must break through, not simply cross."};
         }
@@ -290,7 +290,7 @@ public class ConstructionService {
         items.consumeOne(chronicle, bind, at); items.consumeOne(chronicle, bind, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Animal pen',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,integrity_percent) VALUES (?,'ANIMAL_PEN','COMPLETED',100,?,100)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,integrity_percent,built_by) VALUES (?,'ANIMAL_PEN','COMPLETED',100,?,100,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','ANIMAL_PEN','bind',?))", id, ts, bind);
         return new String[]{"SUCCEEDED", "You set a ring of posts and lash rails between them into a stout pen — ground your tamed beasts can be kept in, resting easy behind the rails while you are about other work."};
     }
@@ -327,7 +327,7 @@ public class ConstructionService {
         items.consumeOne(chronicle, bind, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Raised lookout',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'LOOKOUT','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'LOOKOUT','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','LOOKOUT','pole',?))", id, ts, pole);
         return new String[]{"SUCCEEDED", "You raise and lash a stand of poles into a lookout you can climb — from its height the near treeline no longer hides what moves beyond it."};
     }
@@ -367,7 +367,7 @@ public class ConstructionService {
         items.consumeOne(chronicle, bind, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Covered fuel rack',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'FUEL_RACK','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'FUEL_RACK','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','FUEL_RACK','pole',?,'cover',?))", id, ts, pole, cover);
         return new String[]{"SUCCEEDED", "You raise a low rack off the wet ground and roof it over — a dry store of kindling and fuel that will take a spark when the sodden ground will not."};
     }
@@ -402,7 +402,7 @@ public class ConstructionService {
         for (int i = 0; i < 2; i++) items.consumeOne(chronicle, screen, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Camp latrine',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'LATRINE','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'LATRINE','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','LATRINE','screen',?))", id, ts, screen);
         return new String[]{"SUCCEEDED", "You dig a deep pit well downwind of the camp and screen it round — a place to keep filth away from where you eat and sleep."};
     }
@@ -437,7 +437,7 @@ public class ConstructionService {
         items.consumeOne(chronicle, "clay_lump", at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Roof smoke-vent',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'SMOKE_VENT','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'SMOKE_VENT','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','SMOKE_VENT'))", id, ts);
         return new String[]{"SUCCEEDED", "You cut a hole through the roof over the hearth and daub its rim with clay. The smoke finds it and rises out, and the air beneath clears."};
     }
@@ -482,7 +482,7 @@ public class ConstructionService {
         for (int i = 0; i < 2; i++) items.consumeOne(chronicle, bind, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Tool shed',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'TOOL_SHED','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'TOOL_SHED','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','TOOL_SHED','pole',?,'wall',?,'cover',?))", id, ts, pole, wall, cover);
         return new String[]{"SUCCEEDED", "You raise a stout little shed of frame, wattle, and roof — a dry place to keep your tools and made stock to hand, so no job begins with hunting for them."};
     }
@@ -520,7 +520,7 @@ public class ConstructionService {
         for (int i = 0; i < 2; i++) items.consumeOne(chronicle, bind, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Resource store',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'STORAGE_AREA','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'STORAGE_AREA','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','STORAGE_AREA','pole',?,'cover',?))", id, ts, pole, cover);
         return new String[]{"SUCCEEDED", "You raise a covered store off the wet ground — a place to set down what you bring in, so a fresh kill goes to the larder instead of riding on your back through the woods."};
     }
@@ -549,7 +549,7 @@ public class ConstructionService {
         }
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Bedding pallet',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'GROUND_BED','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'GROUND_BED','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','GROUND_BED','material',?))", id, ts, used);
         return new String[]{"SUCCEEDED", "You gather " + label + " into a thick, dry pallet and lay it out — a place to sleep up off the bare cold ground."};
     }
@@ -579,7 +579,7 @@ public class ConstructionService {
         }
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Windbreak',?)", id, location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,'WINDBREAK','COMPLETED',100,?)", id, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'WINDBREAK','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','WINDBREAK','material',?))", id, ts, used);
         return new String[]{"SUCCEEDED", "You lean and weave " + label + " into a low screen against the wind — no roof and no wall, but it breaks the worst of the cold off you."};
     }
@@ -631,7 +631,7 @@ public class ConstructionService {
         }
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION',?,?)", id, COVER_NAME.get(kind), location);
-        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at) VALUES (?,?,'COMPLETED',100,?)", id, kind, ts);
+        jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,?,'COMPLETED',100,?,?)", id, kind, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind',?,'material',?))", id, ts, kind, used);
         return new String[]{"SUCCEEDED", prose};
     }

@@ -160,11 +160,11 @@ class WhoseWorkStandsHereIntegrationTest {
         UUID action = actionBy(builder, "raise a " + kind.toLowerCase(Locale.ROOT));
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION',?,?)", id, name, where(at));
         if ("COMPLETED".equals(state))
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update,created_from_action_id) " +
-                "SELECT ?,?,?,?,?,simulated_at,simulated_at,? FROM simulation_clock WHERE id=1", id, kind, state, progress, integrity, action);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,completed_at,last_structural_update,created_from_action_id,built_by) " +
+                "SELECT ?,?,?,?,?,simulated_at,simulated_at,?,? FROM simulation_clock WHERE id=1", id, kind, state, progress, integrity, action, builder);
         else
-            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update,created_from_action_id) " +
-                "SELECT ?,?,?,?,?,simulated_at,? FROM simulation_clock WHERE id=1", id, kind, state, progress, integrity, action);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,integrity_percent,last_structural_update,created_from_action_id,built_by) " +
+                "SELECT ?,?,?,?,?,simulated_at,?,? FROM simulation_clock WHERE id=1", id, kind, state, progress, integrity, action, builder);
     }
 
     private void markerBy(UUID builder, UUID at) {
@@ -190,7 +190,7 @@ class WhoseWorkStandsHereIntegrationTest {
         assertEquals("SUCCEEDED", found.outcome());
         assertFalse(found.perception().contains("Your own work stands here"),
             () -> "it built none of this: " + found.perception());
-        assertTrue(found.perception().contains("none of it is your doing"),
+        assertTrue(found.perception().contains("left by an earlier Chronicle"),
             () -> "and the sentence says so plainly: " + found.perception());
 
         String said = found.perception().toLowerCase(Locale.ROOT);
@@ -212,7 +212,7 @@ class WhoseWorkStandsHereIntegrationTest {
         assertEquals("SUCCEEDED", mine.outcome());
         assertTrue(mine.perception().contains("Your own work stands here"),
             () -> "it raised this one: " + mine.perception());
-        assertFalse(mine.perception().contains("none of it is your doing"),
+        assertFalse(mine.perception().contains("left by an earlier Chronicle"),
             () -> "so nothing disowns it: " + mine.perception());
     }
 
@@ -234,14 +234,17 @@ class WhoseWorkStandsHereIntegrationTest {
         String said = both.perception();
         assertTrue(said.contains("Your own work stands here"), () -> "the weir is its own: " + said);
         assertTrue(said.contains("fishing weir"), () -> "and named: " + said);
-        assertTrue(said.contains("Standing with it, and none of your doing"), () -> "the hut is not: " + said);
+        assertTrue(said.contains("left by an earlier Chronicle"), () -> "the hut is not: " + said);
         assertTrue(said.contains("debris hut"), () -> "and it is named too: " + said);
 
-        // The weir is claimed and the hut is not, so the two names must fall on opposite sides of the break.
-        assertTrue(said.indexOf("fishing weir") < said.indexOf("Standing with it"),
-            () -> "its own work is named before the disclaimer, not after it: " + said);
-        assertTrue(said.indexOf("debris hut") > said.indexOf("Standing with it"),
-            () -> "and the inherited work after it: " + said);
+        // EACH OBJECT NAMED WITH ITS OWN PROVENANCE, which is what the reopened ticket asked for: the weir
+        // is claimed in one sentence and the hut disowned in another, rather than one blanket statement over
+        // the whole set. Asserted as two sentences and not by index, because the predecessor sentence now
+        // leads with the thing itself — "A debris hut was left by an earlier Chronicle."
+        assertTrue(said.contains("Your own work stands here: a fishing weir"),
+            () -> "the weir is named as the Chronicle's own: " + said);
+        assertTrue(said.contains("A debris hut was left by an earlier Chronicle"),
+            () -> "and the hut as a predecessor's, by name: " + said);
     }
 
     /**
@@ -262,7 +265,7 @@ class WhoseWorkStandsHereIntegrationTest {
         ChronicleActionService.ActionResult after = actions.resolve("look around");
         assertFalse(after.perception().contains("Your own work stands here"),
             () -> "mended, and still not its work: " + after.perception());
-        assertTrue(after.perception().contains("none of it is your doing"), () -> after.perception());
+        assertTrue(after.perception().contains("left by an earlier Chronicle"), () -> after.perception());
     }
 
     /** The stocktake asked the same question and made the same claim, so it is held to the same answer. */
@@ -283,9 +286,9 @@ class WhoseWorkStandsHereIntegrationTest {
         assertFalse(said.contains("none of it is made yet"),
             () -> "a stocktake that can see two structures must not report bare ground: " + said);
         assertFalse(said.contains("what you have raised here"), () -> "it raised neither: " + said);
-        assertTrue(said.contains("Standing here before ever you came"), () -> "the latrine is accounted for: " + said);
+        assertTrue(said.contains("none of it your doing"), () -> "the latrine is accounted for: " + said);
         assertTrue(said.toLowerCase(Locale.ROOT).contains("camp latrine"), () -> "by name: " + said);
-        assertTrue(said.contains("left part-built by a hand that is not yours"), () -> "and so is the cabin: " + said);
+        assertTrue(said.contains("left part-built by someone else"), () -> "and so is the cabin: " + said);
         assertTrue(said.toLowerCase(Locale.ROOT).contains("log cabin (40"), () -> "with how far along it is: " + said);
     }
 
