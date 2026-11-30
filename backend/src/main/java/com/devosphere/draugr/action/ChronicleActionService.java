@@ -813,7 +813,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=statedCountOf(text,12,FIBRE_WORDS); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -821,9 +821,9 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+            int askedStones=statedCountOf(text,12,STONE_WORDS); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=statedCountOf(text,12,WOOD_WORDS); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -9347,17 +9347,55 @@ public class ChronicleActionService {
      * counting — "2 hours", "3 metres" — since those say how long or how far, not how many.
      */
     static int howManyAsked(String text, int cap) {
-        if (text == null) return 1;
+        return Math.max(1, statedCount(text, cap));
+    }
+
+    /**
+     * HOW MANY THE SENTENCE SAID, or 0 when it named no number at all (#1056).
+     *
+     * <p>{@link #howManyAsked} answers 1 both for "gather one loose field stone" and for "gather field
+     * stones", so a gatherer could not tell a player who asked for exactly one from a player who left the
+     * amount to the ground, and it handed the asker of one the default two. A gather needs the difference:
+     * an unsaid amount takes what the ground usually gives, and a said amount is the target and the ceiling.
+     * "A single stone" is a said amount too.
+     */
+    static int statedCount(String text, int cap) {
+        if (text == null) return 0;
         String v = text.toLowerCase(Locale.ROOT);
         java.util.regex.Matcher m = java.util.regex.Pattern
-            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+"
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|single)\\s+"
                    + "(?!hour|hours|minute|minutes|day|days|metre|metres|meter|meters|pace|paces|step|steps|time|times)"
                    + "([a-z]+)")
             .matcher(v);
-        if (!m.find()) return 1;
-        String n = m.group(1);
-        int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
-        return Math.max(1, Math.min(cap, asked));
+        if (!m.find()) return 0;
+        return countWord(m.group(1), cap);
+    }
+
+    /** The words a gather of each kind is counted in (#1056). Word starts, so plurals come free. */
+    static final String STONE_WORDS = "stone|rock|cobble|pebble|boulder";
+    static final String WOOD_WORDS = "branch|stick|wood|length|log|twig|bough|limb|kindling|deadfall|faggot";
+    static final String FIBRE_WORDS = "fib|bundle|handful|strand|plant|stem|nettle|grass|reed|rush|bark";
+
+    /**
+     * HOW MANY OF <em>THIS</em> THE SENTENCE SAID, or 0 (#1056). Only a number that counts the gathered
+     * thing itself is read, with up to three describing words between ("one loose field stone", "four dry
+     * branches"). Now that a stated amount is a ceiling, "gather stones for one fire pit" must not become
+     * one stone: there the one counts a fire pit, so the amount is unsaid.
+     *
+     * @param nounStems a regex alternation of word starts naming the thing, e.g. {@code "stone|rock"}
+     */
+    static int statedCountOf(String text, int cap, String nounStems) {
+        if (text == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|single)\\s+"
+                   + "(?:[a-z-]+\\s+){0,3}?(?:" + nounStems + ")")
+            .matcher(text.toLowerCase(Locale.ROOT));
+        return m.find() ? countWord(m.group(1), cap) : 0;
+    }
+
+    private static int countWord(String n, int cap) {
+        int asked = "single".equals(n) ? 1 : SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
+        return Math.max(0, Math.min(cap, asked));
     }
 
     /**
