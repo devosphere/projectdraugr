@@ -99,6 +99,7 @@ class SomethingToLashItWithIntegrationTest {
         List<String> unreachable = jdbc.queryForList(
             "SELECT b.item_key FROM binding_material b " +
             " WHERE NOT EXISTS (SELECT 1 FROM material_process WHERE output_item_key = b.item_key) " +
+            "   AND NOT EXISTS (SELECT 1 FROM flora_drop WHERE item_key = b.item_key) " +   // #1006: gathered raw fibre
             "   AND b.item_key NOT IN ('plant_fiber', 'animal_sinew') " +   // gathered, and cut from a carcass
             " ORDER BY 1", String.class);
         assertTrue(unreachable.isEmpty(), "bindings nothing can produce: " + unreachable);
