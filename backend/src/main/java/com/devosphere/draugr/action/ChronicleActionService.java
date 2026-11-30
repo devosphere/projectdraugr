@@ -609,6 +609,13 @@ public class ChronicleActionService {
         // thirty-five and burned out twenty-five minutes short, and `check the fire` on the very next action
         // found it banked with an hour and a half still in it. The arithmetic was sound and the input was not.
         int hearthFuelBeforeTheNight = intent == Intent.SLEEP ? fire.fuelMinutesHere(chronicle.location()) : 0;
+        // AND THE SLEEP DECLARES ITSELF BEFORE THE SPAN RUNS (#1050), captured here for exactly the reason
+        // the hearth above is: the next line advances the clock by the whole night, and the physiology tick
+        // at its end has no way to know those hours were slept. It charged them as wakefulness and the SLEEP
+        // branch below then paid a night's recovery against that charge — half of every night spent undoing
+        // it, and Chronicle 57 still Sleep deprived at 50.52 hours after three full sheltered nights.
+        // advanceTo reads this window and accrues debt for the AWAKE part of its span only.
+        if (intent == Intent.SLEEP) physiology.sleepingThrough(chronicle.id(), ticks.current().simulatedAt(), minutes);
         Instant resolvedAt = ticks.advanceBy(Duration.ofMinutes(minutes)).simulatedAt();
         // A BODY THAT DID NOT LIVE THROUGH THE SPAN DOES NOT DO THE ACT (#884). The clock has just run the whole
         // span, and the physiology tick at its end is where every death lands — and where a dead Chronicle's

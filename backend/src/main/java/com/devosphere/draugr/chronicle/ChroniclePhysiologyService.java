@@ -34,7 +34,7 @@ public class ChroniclePhysiologyService {
 
     @Transactional
     public void advanceTo(Instant now) {
-        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
+        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry, p.asleep_from, p.asleep_until, p.uncovered_deficit_points FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
             if (!rs.next()) return null;
             UUID id = rs.getObject(1, UUID.class);
             Timestamp ts = Timestamp.from(now);
@@ -56,6 +56,8 @@ public class ChroniclePhysiologyService {
             int digestRate  = Math.max(20, rs.getInt(24));
             // The fractions these three had earned and could not keep (#997/#998).
             double starvationCarry = rs.getDouble(25), reservesCarry = rs.getDouble(26), nutritionCarry = rs.getDouble(27);
+            // The shortfall this body has run up and not yet made good (#1049). See DEFICIT_GRACE_POINTS.
+            double uncoveredDeficit = rs.getDouble(30);
             // Kept so the tick can account for what it changed, rather than only leaving the result (#960).
             final int reservesAtStart = reserves, starvationAtStart = starvation;
 
@@ -76,7 +78,39 @@ public class ChroniclePhysiologyService {
                 "WHERE body.id=? AND ck.takes_relief AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND lt.lifecycle_state='ACTIVE')",
                 Boolean.class, id));
             int hygiene = clamp((int) Math.round(rs.getInt(10) - hours * (latrine ? .125 : .25)));
-            double sleepDebt = Math.min(72, rs.getBigDecimal(13).doubleValue() + hours);
+            // ============ WHICH OF THESE HOURS WERE SLEPT (#1050) ============
+            //
+            // This read `oldSleepDebt + hours` for every span, slept hours included, because it had no way to
+            // know. The clock is advanced by a sleep's own duration BEFORE the SLEEP branch runs, so an
+            // eight-hour night accrued eight hours of fresh wakefulness and the sleep then paid its recovery
+            // against that — half of every night's rest spent undoing a charge for being awake during it.
+            // Chronicle 57 slept three full nights under cover on a comfort-3 platform and stayed Sleep
+            // deprived at 50.52 hours.
+            //
+            // The fact comes from the SLEEP action, which declares the window before it advances the clock.
+            // Compensating here or in `sleep` instead — a fatter coefficient, or handing the hours straight
+            // back — would leave the awake/asleep accounting exactly as wrong and only hide it, which #1050
+            // rules out in as many words.
+            //
+            // RESTING IS AWAKE. `rest` recovers energy and pain and is not sleep; a Chronicle sitting out a
+            // rainstorm is accruing wakefulness, and should be.
+            Timestamp asleepFromTs = rs.getTimestamp(28), asleepUntilTs = rs.getTimestamp(29);
+            double sleptHours = 0;
+            if (asleepFromTs != null && asleepUntilTs != null) {
+                Instant from = asleepFromTs.toInstant(), until = asleepUntilTs.toInstant();
+                Instant overlapFrom = from.isAfter(last) ? from : last;
+                Instant overlapTo   = until.isBefore(now) ? until : now;
+                if (overlapTo.isAfter(overlapFrom)) {
+                    sleptHours = Duration.between(overlapFrom, overlapTo).toSeconds() / 3600.0;
+                }
+            }
+            // A window the span has run past is spent, and is wiped here rather than in `sleep` — so an
+            // interrupted sleep, or one the Chronicle never woke from, cannot leave a stale window
+            // suppressing a later day's wakefulness. This is also what makes the accounting idempotent: a
+            // second tick over the same ground finds no window and charges the hours in full.
+            boolean windowSpent = asleepUntilTs != null && !now.isBefore(asleepUntilTs.toInstant());
+            double awakeHours = Math.max(0, hours - sleptHours);
+            double sleepDebt = Math.min(72, rs.getBigDecimal(13).doubleValue() + awakeHours);
             int pain = rs.getInt(14); int stress = rs.getInt(15); int injury = rs.getInt(16); int illness = rs.getInt(17); int bloodLoss = rs.getInt(18);
             Environment environment = jdbc.query("SELECT ww.weather_kind,ww.intensity,ww.ambient_temperature_c,ww.wind_speed_kph,COALESCE((SELECT fs.fuel_minutes FROM construction_project cp JOIN fire_state fs ON fs.construction_id=cp.object_id JOIN world_object pit ON pit.id=cp.object_id JOIN world_object body ON body.current_location_id=pit.current_location_id WHERE body.id=c.id AND fs.active=true ORDER BY fs.fuel_minutes DESC LIMIT 1),0),EXISTS(SELECT 1 FROM construction_project cp JOIN world_object shelter ON shelter.id=cp.object_id JOIN world_object body ON body.current_location_id=shelter.current_location_id WHERE body.id=c.id AND cp.project_kind='LEAN_TO' AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND shelter.lifecycle_state='ACTIVE')" +
                 ",EXISTS(SELECT 1 FROM construction_project cp JOIN world_object wb ON wb.id=cp.object_id JOIN world_object body ON body.current_location_id=wb.current_location_id WHERE body.id=c.id AND cp.project_kind='WINDBREAK' AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND wb.lifecycle_state='ACTIVE')" +
@@ -122,6 +156,8 @@ public class ChroniclePhysiologyService {
                         result.getBoolean(9), result.getBoolean(10), result.getBoolean(11), result.getBoolean(12));
                 }, id);
             double core = rs.getBigDecimal(6).doubleValue();
+            // The temperature the body came IN at, kept for the cold term below (#1049). See the note there.
+            final double coreAtStart = core;
             // Full shelter cuts the wind most; a bare-hand windbreak (#195) cuts it partly, but it is not shelter.
             double effectiveWind = environment.shelter() ? environment.wind() * .25 : (environment.windbreak() ? environment.wind() * .5 : environment.wind());
             // What the chronicle is wearing finally counts. Summed insulation across worn
@@ -252,37 +288,113 @@ public class ChroniclePhysiologyService {
 
             // EXPENDITURE: basal cost, plus the cold, plus being ill. Work is charged separately by the act
             // that did it, as it always has been.
-            double basal = hours * 0.85;
-            double chill = core < 36.5 ? hours * Math.min(1.6, (36.5 - core) * 0.35) : 0;
+            double basal = hours * BASAL_POINTS_PER_HOUR;
+            // THE COLD OVER THE WHOLE SPAN, not the cold the body ENDED in (#1049).
+            //
+            // This priced every hour of the interval at the core temperature thermoregulation had just left
+            // the body at, which is the coldest it got. Over a long span that is wildly too much: measured on
+            // a bare-skinned body at 18 °C, twelve one-hour spans charged 10.3 reserve points of cold and one
+            // twelve-hour span charged 19.2 for the identical food, time and weather — a ten-point difference
+            // in the balance that depended on nothing but how finely the player sliced their play. #1049 asks
+            // for exactly this: "equivalent food/time/exposure divided into short versus long actions gives
+            // comparable aggregate results", and "account for fire/temperature trajectories during long
+            // intervals rather than relying only on endpoint conditions where this affects the result".
+            //
+            // The mean of where the body started and where it finished is the trapezoid rule, and it is exact
+            // for a straight-line trajectory and close for the curve this one actually follows: the same body
+            // now comes to 10.5 against the hourly 10.3. A proper sub-stepped integral would cost a query
+            // per step for a correction smaller than the rounding already in the stomach.
+            double coreThroughTheSpan = (coreAtStart + core) / 2.0;
+            double chill = coreThroughTheSpan < 36.5
+                ? hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35) : 0;
             double fever = illness > 35 ? hours * 0.45 : 0;
             double spent = basal + chill + fever;
 
-            double store = reserves + gained - spent;
-            // STARVATION: only once the store is gone. A body with reserves is hungry; a body without them
-            // is starving, and that is a different thing -- which is the distinction #959 asks for and the
-            // old single counter could not make.
+            // ONE AUTHORITATIVE BALANCE, FRACTION INCLUDED (#1049).
+            //
+            // This read `reserves + gained - spent` and left reservesCarry out of it — then, forty lines down,
+            // added the OLD carry back on to whatever store survived. So a fraction of a reserve point was
+            // real energy the body owned and could never spend, and the deficit test could not see it:
+            //
+            //   reserves 0, carry 0.8, gained 0.1, spent 0.2
+            //     true balance   0 + 0.8 + 0.1 - 0.2 = 0.7, nothing uncovered
+            //     what it did    0 + 0.1 - 0.2 = -0.1 -> STARVATION DAMAGE, store clamped to 0,
+            //                    and the 0.8 kept, unspent, for next time
+            //
+            // That is #997's carry doing harm: I made the fraction PERSIST and did not make it COUNT. A body
+            // at 98/100 starvation with 0.81 of a point in hand was being told it had nothing, taking tissue
+            // damage for a tenth of a point it was holding all along, and doing it again every interval.
+            //
+            // The balance is one continuous number now. Everything the body has and everything it burns goes
+            // in before the question is asked, and only genuinely uncovered expenditure is deprivation.
+            double store = reserves + reservesCarry + gained - spent;
+            // ============ A SHORTFALL IS NOT YET AN INJURY (#1049) ============
+            //
+            // This damaged tissue the instant expenditure went uncovered, and starvation damage does not come
+            // back off by itself. So one interval where digestion had not quite kept up with upkeep was
+            // recorded as a wound — and #1049 requires "an explicit configurable accumulated
+            // uncovered-deficit/grace measure", so that "normal between-meal/overnight periods with adequate
+            // stores must be tolerated" and "a brief digestion shortfall must not immediately count as
+            // starvation tissue damage", while sustained inadequate intake still does harm and still kills.
+            //
+            // uncovered_deficit_points is that measure. Uncovered expenditure accumulates into it; hours whose
+            // upkeep the body DID cover pay it back down. Only the portion past DEFICIT_GRACE_POINTS — about
+            // eight hours of basal upkeep, one empty night — becomes tissue damage, and it is charged at
+            // exactly the rate it was charged at before, so deprivation past the grace progresses on the
+            // schedule it always did.
             if (store < 0) {
-                Carried worse = integrate(starvation, starvationCarry, Math.min(-store, hours * 0.9) * 0.5, 0, 100);
-                starvation = worse.value(); starvationCarry = worse.carry();
+                double uncovered = -store;
+                // What is left of the grace, and therefore how much of this interval's shortfall is forgiven.
+                // The ceiling below bounds the number that is STORED and must never bound the harm: capping
+                // first and taking the difference meant a body already at the ceiling stopped being hurt by
+                // further deprivation, and a Chronicle at 99 of 100 with nothing to eat lived through a tick
+                // that should have killed it.
+                double graceLeft = Math.max(0, DEFICIT_GRACE_POINTS - uncoveredDeficit);
+                double damaging = Math.max(0, uncovered - graceLeft);
+                uncoveredDeficit = Math.min(DEFICIT_CEILING_POINTS, uncoveredDeficit + uncovered);
+                if (damaging > 0) {
+                    Carried worse = integrate(starvation, starvationCarry, Math.min(damaging, hours * 0.9) * 0.5, 0, 100);
+                    starvation = worse.value(); starvationCarry = worse.carry();
+                }
                 store = 0;
-            } else if (store > 0 && digested > 0 && starvation > 0) {
-                // AND IT MENDS, slowly, only while genuinely fed, and SLOWER THE DEEPER IT IS (#960: "Severe
-                // deprivation should take longer to recover from than a short deficit"). A body that has
-                // spent weeks taking itself apart has to put itself back together, and the putting back is
-                // not the same work as the taking apart.
+            } else {
+                // AND BEING FED MAKES THE SHORTFALL GOOD AGAIN. An hour whose upkeep is covered repays an
+                // hour's worth of what was missed, so the grace is a window the body can earn back rather
+                // than a one-off allowance it spends once and never has again.
+                uncoveredDeficit = Math.max(0, uncoveredDeficit - hours * BASAL_POINTS_PER_HOUR);
+                // AND A BODY BETWEEN MEALS IS STILL A FED BODY (#1049). The gate was `digested > 0`, so
+                // mending stopped the moment the stomach ran dry — which is every night, and every gap
+                // between meals. A Chronicle eating substantial cooked meals and sleeping under cover could
+                // only mend during the hours it happened to be digesting, and the deficit above was free to
+                // undo that progress in all the hours it was not. Fifty-three starvation increases against
+                // one decrease, measured.
                 //
-                // Hydration and rest have to be there too, which is #960's "consistent nutrition, hydration,
-                // rest and reduced exertion gradually reverse starvation damage" -- a body mending on no
-                // water and no sleep is not mending.
-                double depth = 1.0 - Math.min(0.75, starvation / 140.0);
-                double kept = (water < 18 ? 1.0 : 0.45) * (sleepDebt < 20 ? 1.0 : 0.6);
-                double mend = hours * 0.11 * depth * kept;
-                Carried better = integrate(starvation, starvationCarry, -Math.min(mend, 4), 0, 100);
-                starvation = better.value(); starvationCarry = better.carry();
+                // What adequacy actually looks like is A STORE THE BODY IS NOT RUNNING DOWN: either food is
+                // coming in now, or there is a real reserve behind it. STORE_THAT_IS_NOT_HAND_TO_MOUTH is
+                // what separates that from a nibbled snack — a body kept at a fraction of a point by
+                // repeated scraps has `digested > 0` and no store, and does not mend.
+                if (store > 0 && (digested > 0 || store >= STORE_THAT_IS_NOT_HAND_TO_MOUTH) && starvation > 0) {
+                    // AND IT MENDS, slowly, only while genuinely fed, and SLOWER THE DEEPER IT IS (#960:
+                    // "Severe deprivation should take longer to recover from than a short deficit"). A body
+                    // that has spent weeks taking itself apart has to put itself back together, and the
+                    // putting back is not the same work as the taking apart.
+                    //
+                    // Hydration and rest have to be there too, which is #960's "consistent nutrition,
+                    // hydration, rest and reduced exertion gradually reverse starvation damage" -- a body
+                    // mending on no water and no sleep is not mending.
+                    double depth = 1.0 - Math.min(0.75, starvation / 140.0);
+                    double kept = (water < 18 ? 1.0 : 0.45) * (sleepDebt < 20 ? 1.0 : 0.6);
+                    double mend = hours * 0.11 * depth * kept;
+                    Carried better = integrate(starvation, starvationCarry, -Math.min(mend, 4), 0, 100);
+                    starvation = better.value(); starvationCarry = better.carry();
+                }
             }
-            // The store carries its fraction too: a five-minute act costs 0.07 of a point, and rounding
-            // that away made a body's whole upkeep depend on how finely the player sliced their play.
-            Carried kept2 = integrate(0, reservesCarry, Math.min(100, store), 0, 100);
+            // The store still carries its fraction — a five-minute act costs 0.07 of a point, and rounding
+            // that away made a body's upkeep depend on how finely the player sliced their play — but the
+            // carry is NOT added again here (#1049). It is already inside `store`: this only splits the one
+            // balance back into a whole part and a remainder. Passing the old carry in a second time was the
+            // other half of the double-count that let a fraction be kept and never spent.
+            Carried kept2 = integrate(0, 0, Math.min(100, store), 0, 100);
             reserves = kept2.value(); reservesCarry = kept2.carry();
 
             // NUTRITION follows what has actually been going in, over weeks rather than hours. Fed, it
@@ -292,10 +404,20 @@ public class ChroniclePhysiologyService {
             // full of leaves, so a body could live on watercress and grow better nourished every day.
             // Energy density is the whole difference: about 1.4 kcal/ml for a mixed diet, 0.1 for greens.
             double density = digested > 0 ? kcalReleased / (double) digested : 0;
-            double dietDrift = digested == 0 ? -hours * 0.055
-                             : density >= 0.80 ? hours * 0.09
-                             : density >= 0.35 ? hours * 0.02
-                             :                  -hours * 0.03;
+            // AND FOR THE PART OF THE SPAN IT WAS ACTUALLY DIGESTING THROUGH (#1049). This asked only
+            // whether anything had digested, so one long span counted its whole length as fed if a single
+            // millilitre moved: twelve hours with a stomach that emptied after ten drifted +1.08 as one
+            // span and +0.79 as twelve hourly ones — the same food over the same time worth different
+            // nourishment depending on how finely the player sliced their play, which is what the ticket's
+            // "equivalent food/time divided into short versus long actions" criterion is about.
+            //
+            // The digesting fraction is what the stomach could supply against what the span could take, so
+            // the fed rate applies to the hours food was moving and the unfed rate to the hours it was not.
+            // Exact: the hourly run and the single span now agree to four decimals.
+            double digestingFraction = hours > 0 && digestRate > 0
+                ? Math.min(1.0, digested / (hours * (double) digestRate)) : 0;
+            double fedRate = density >= 0.80 ? 0.09 : density >= 0.35 ? 0.02 : -0.03;
+            double dietDrift = hours * (fedRate * digestingFraction - 0.055 * (1 - digestingFraction));
             if (reserves == 0) dietDrift -= hours * 0.05;
             Carried fed = integrate(nutrition, nutritionCarry, dietDrift, 0, 100);
             nutrition = fed.value(); nutritionCarry = fed.carry();
@@ -365,7 +487,7 @@ public class ChroniclePhysiologyService {
                 jdbc.update("INSERT INTO chronicle_event (chronicle_id, occurred_at, event_type, payload) VALUES (?, ?, 'CHRONICLE_DIED', jsonb_build_object('cause', ?))", id, ts, cause);
                 jdbc.update("INSERT INTO world_event (occurred_at, event_type, aggregate_id, payload) VALUES (?, 'CHRONICLE_DIED', ?, jsonb_build_object('cause', ?))", ts, id, cause);
             } else {
-                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=? WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, id);
+                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=?, uncovered_deficit_points=?, asleep_from=CASE WHEN ? THEN NULL ELSE asleep_from END, asleep_until=CASE WHEN ? THEN NULL ELSE asleep_until END WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, uncoveredDeficit, windowSpent, windowSpent, id);
                 // ONE BODY, ONE READING (#957). These locals are the body as this tick leaves it, so the label and the
                 // death check above are now looking at the same fourteen numbers rather than three and seven.
                 Vitals ticked = new Vitals(injury, illness, bloodLoss, core, food, water, energy, sleepDebt, wetness, hygiene, bladder, bowel, pain, stress, fullness, reserves, nutrition, starvation);
@@ -532,10 +654,105 @@ public class ChroniclePhysiologyService {
     }
 
     /** How many real kilocalories one point of {@code energy_reserves} stands for. See V482's header: a
-     *  point costs 0.85/hour to live, so a day is 20.4 points, and at 110 kcal to the point a stomachful of
+     *  point cost 0.85/hour to live when V482 was written (0.65 since #1049 recalibrated basal — see
+     *  BASAL_POINTS_PER_HOUR), and at 110 kcal to the point a stomachful of
      *  cooked game meat is worth 16.0 points where the old flat model gave a stomachful 15.6. The staple diet
      *  is worth what it was worth; it is the berry, the leaf and the water that change. */
     static final int KCAL_PER_RESERVE_POINT = 110;
+
+    /**
+     * THE STORE THAT MEANS A BODY IS NOT LIVING HAND TO MOUTH (#1049).
+     *
+     * <p>Starvation mends while food is digesting OR while this much store stands behind the body, which is
+     * what lets an adequately fed Chronicle go on mending through the night and the gaps between meals — the
+     * thing the old {@code digested > 0} gate forbade.
+     *
+     * <p>Five points is about eight hours of basal upkeep at BASAL_POINTS_PER_HOUR: enough to call a body
+     * provisioned rather than scraping, and far more than repeated scraps can hold. A snack gives
+     * {@code digested > 0} for an hour and leaves no store, so nibbling buys an hour of mending and not a day
+     * of it — which is #1049's "eating a tiny snack repeatedly must not grant unlimited protection".
+     */
+    static final double STORE_THAT_IS_NOT_HAND_TO_MOUTH = 5.0;
+
+    /**
+     * BASAL UPKEEP, IN RESERVE POINTS AN HOUR — what a body spends simply being alive, before the cold,
+     * before illness, and before any work, all of which are charged separately.
+     *
+     * <p><b>Recalibrated from 0.85 by #1049,</b> which asks for digestion, assimilation, upkeep, cold and
+     * recovery to be calibrated together and sets the test: "a feasible early-game schedule of substantial
+     * cooked meals, safe water, shelter, heat and rest must rebuild reserves, arrest damage and eventually
+     * reverse it." At 0.85 it could not. The ticket does that arithmetic itself: a fish-dominated stomach at
+     * nutrition 68 releases about 102 absorbed kcal an hour against 93.5 of basal expenditure, "little
+     * reserve-rebuilding margin even while full; cold easily reverses the balance." Measured here from
+     * severity 98: a warm, twice-fed body gained 0.8 of a point per twelve hours, so rebuilding a 40-point
+     * store took twenty-five days and any cold at all reversed it.
+     *
+     * <p>0.85 points an hour is 93.5 kcal an hour at {@link #KCAL_PER_RESERVE_POINT}, or <b>2244 kcal a
+     * day</b> — which is a day's total energy expenditure for an active adult, not a basal rate. A 70 kg
+     * adult's basal metabolic rate is nearer 1700 kcal a day. Since this term is explicitly the cost of
+     * doing nothing, and work, cold and fever are each charged on top of it, the number it should have is
+     * the basal one: <b>0.65 points an hour = 71.5 kcal/hour = 1716 kcal a day</b>.
+     *
+     * <p>What that buys, with the same food and the same absorption: a surplus of about 3.2 points per
+     * twelve-hour span on two substantial cooked meals, so a depleted store rebuilds in some six days rather
+     * than twenty-five, and a day's cold or a day's hard work no longer erases a week of eating. Sustained
+     * inadequate intake is untouched — nothing coming in still spends 7.8 points a span and still kills.
+     */
+    static final double BASAL_POINTS_PER_HOUR = 0.65;
+
+    /**
+     * THE GRACE BEFORE A SHORTFALL BECOMES AN INJURY, in reserve points (#1049).
+     *
+     * <p>The ticket requires "an explicit configurable accumulated uncovered-deficit/grace measure or
+     * equivalent continuous model": ordinary meal gaps and a night's sleep with adequate stores must be
+     * tolerated, "a brief digestion shortfall must not immediately count as starvation tissue damage", and
+     * sustained inadequate intake must still cause damage and death.
+     *
+     * <p>{@code uncovered_deficit_points} accumulates expenditure the body had nothing to cover, and is paid
+     * back down while upkeep IS covered. Tissue damage accrues only for the part of it past this threshold.
+     * Five points is about eight hours of basal upkeep — one night with an empty store and nothing coming
+     * in, forgiven; a second one, not. The damage past the grace is charged at exactly the rate it was
+     * before, so sustained deprivation progresses and kills on the same schedule it always did.
+     */
+    public static final double DEFICIT_GRACE_POINTS = 5.0;
+
+    /** A bound on the accumulated shortfall, so a long-dead-anyway body cannot run the number away. */
+    static final double DEFICIT_CEILING_POINTS = 100.0;
+
+    /**
+     * WHAT AN HOUR OF IDEAL SLEEP REPAYS, in debt-hours (#1050).
+     *
+     * <p><b>The units, stated outright, because the ticket asks for them.</b> {@code sleep_debt_hours} is
+     * hours of wakefulness owed: it accrues one hour per hour AWAKE — resting counts as awake, because
+     * resting is not sleeping — and is bounded at 72. Sleep repays it at this rate per hour slept, scaled by
+     * the quality of the sleep: {@code recovery / }{@link #BEST_SLEEP_RECOVERY}, so an hour under cover on a
+     * comfort-3 platform repays the full amount and an hour on bare open ground repays 38% of it.
+     *
+     * <p><b>Why 2.75 and not the 1.1 this shipped with.</b> #1050 says explicitly not to assume the existing
+     * multipliers stay balanced once the duplicate awake charge is removed, and they do not. At 1.1 an ideal
+     * eight-hour night repaid 16.28 against the sixteen hours of a normal waking day: exact break-even, so a
+     * body that had fallen behind could never climb out — which is the ticket's own failing case, Chronicle
+     * 57 at 50.52 hours of debt after three full sheltered nights. The acceptance criterion is that
+     * consecutive nights "converge to a reasonable rested state under adequate recovery conditions, instead
+     * of accumulating unpayable debt", and break-even is not convergence.
+     *
+     * <p>2.75 makes an ideal eight-hour night worth 22 debt-hours against a sixteen-hour day's 16, so a
+     * rested body stays rested and a tired one pays down about six hours a day: Chronicle 57's 50 hours
+     * clears in some eight days of good nights. Recovery sleep being worth more per hour than ordinary sleep
+     * is also the real thing — sleep after deprivation is deeper and pays back faster.
+     *
+     * <p>The gradient this leaves is a design statement, and a deliberate one. Under cover on a good bed
+     * (1.85) a night repays 22 and the body gains; under cover on the floor (1.50) it repays 17.8 and still
+     * gains; on a bed in the open (1.05) it repays 12.5 and falls behind; on bare open ground (0.70) it
+     * repays 8.3 against a 16-hour day and never catches up. <b>Sleeping rough does not keep up with being
+     * awake</b> — a roof and something to lie on are how a Chronicle becomes rested, which is what #919 built
+     * the bedding grades for.
+     */
+    static final double DEBT_REPAID_PER_HOUR_OF_IDEAL_SLEEP = 2.75;
+
+    /** The best sleep this world affords: sheltered, on a comfort-3 platform. See {@code sleep}. */
+    static final double BEST_SLEEP_RECOVERY = 1.85;
+
 
     /**
      * THE ONE PLACE FOOD GOES IN.
@@ -787,6 +1004,27 @@ public class ChroniclePhysiologyService {
         public String warmth() { return temperature(coreTemperatureC); }
     }
 
+    /**
+     * THE SLEEP DECLARES ITSELF BEFORE THE CLOCK RUNS (#1050).
+     *
+     * <p>{@code advanceTo} adds the elapsed span to {@code sleep_debt_hours} and has no way to know any of it
+     * was slept — and the SLEEP action advances the clock by the night's whole duration before its own branch
+     * runs, so the night was charged as wakefulness and the sleep then paid its recovery against that. The
+     * fix #1050 asks for is that "the time integration distinguish awake, resting and sleeping spans", not a
+     * compensating multiplier, so the action says what it is about to do and the tick accrues only the awake
+     * part of the span.
+     *
+     * <p>Called immediately before {@code ticks.advanceBy}, beside the hearth reading that is captured there
+     * for the same reason (#1020). The window is cleared by the tick once it has passed {@code until}, so an
+     * interrupted sleep, or one the Chronicle never woke from, leaves nothing behind.
+     *
+     * @param from  the simulated instant the body lies down — the clock as it stands BEFORE the span runs
+     */
+    public void sleepingThrough(UUID chronicleId, Instant from, int minutes) {
+        jdbc.update("UPDATE chronicle_physiology SET asleep_from=?, asleep_until=? WHERE chronicle_id=?",
+            Timestamp.from(from), Timestamp.from(from.plusSeconds(Math.max(0L, minutes) * 60L)), chronicleId);
+    }
+
     public Slept sleep(UUID chronicleId, int minutes) {
         double hours = minutes / 60.0;
         Boolean sheltered = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM construction_project cp JOIN world_object shelter ON shelter.id=cp.object_id JOIN world_object body ON body.current_location_id=shelter.current_location_id WHERE body.id=? AND " + com.devosphere.draugr.construction.Shelters.ENCLOSING + " AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND shelter.lifecycle_state='ACTIVE') OR " + com.devosphere.draugr.construction.Shelters.lentByAPeople("?"), Boolean.class, chronicleId, chronicleId);
@@ -831,6 +1069,19 @@ public class ChroniclePhysiologyService {
         // is the tick's business and not the bed's.
         int before = jdbc.queryForObject(
             "SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicleId);
+        // WHAT THE NIGHT REPAYS (#1050).
+        //
+        // The tick no longer charges slept hours as wakefulness — the SLEEP action declares the window it is
+        // about to sleep through before the clock advances, and `advanceTo` accrues debt for the awake part
+        // of its span only. So this is the whole of the night's accounting, applied once to the span actually
+        // slept, and nothing here is undoing a charge that should not have been made.
+        //
+        // The rate is DEBT_REPAID_PER_HOUR_OF_IDEAL_SLEEP scaled by the quality of the sleep, and the ticket
+        // asks for that recalibration explicitly: at the 1.1 this shipped with, an ideal eight-hour night
+        // repaid 16.28 debt-hours against the sixteen a normal waking day accrues — exact break-even, so a
+        // body that had fallen behind could never climb out. See the constant for the units, the numbers at
+        // each grade of shelter and bedding, and why sleeping rough deliberately does not keep up.
+        double repaid = hours * DEBT_REPAID_PER_HOUR_OF_IDEAL_SLEEP * (recovery / BEST_SLEEP_RECOVERY);
         jdbc.update("UPDATE chronicle_physiology SET sleep_debt_hours=GREATEST(0,sleep_debt_hours-?)," +
                     " energy_level=GREATEST(energy_level, LEAST(energy_level+?, LEAST(100," +
                     "     20 + ROUND(energy_reserves*0.8)," +
@@ -838,7 +1089,7 @@ public class ChroniclePhysiologyService {
                     " pain_level=GREATEST(0,pain_level-?),stress_level=GREATEST(0,stress_level-?)," +
                     " wetness_level=GREATEST(0,wetness_level-?)," +
                     " core_temperature_c=LEAST(37.0,core_temperature_c+?) WHERE chronicle_id=?",
-            hours * 1.1 * recovery, Math.max(1, (int)Math.round(hours * 12 * recovery)),
+            repaid, Math.max(1, (int)Math.round(hours * 12 * recovery)),
             Math.max(0, (int)Math.round(hours * 1.5 * recovery)), Math.max(0, (int)Math.round(hours * 3 * recovery)),
             drying, java.math.BigDecimal.valueOf(groundWarmth), chronicleId);
         int after = jdbc.queryForObject(

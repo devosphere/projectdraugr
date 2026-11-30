@@ -103,12 +103,19 @@ class StarvationMendsSlowlyIntegrationTest {
                       double hoursSinceFood, int hoursAgo) {
         // stomach_kcal at 1.58 kcal/ml is what the flat model valued this bulk at (#962), so what these
         // tests measure is unchanged by foods having been given their own worth.
+        // AND THE ACCUMULATED SHORTFALL THAT GOES WITH THAT DAMAGE (#1049). Starvation severity only reaches
+        // a number by expenditure the body could not cover, and uncovered_deficit_points is where that is
+        // now remembered — the grace before fresh tissue damage is a window a FED body has, not one a body
+        // at 99 of 100 is handed afresh. Setting the damage without it describes a body that cannot exist,
+        // and starvationItselfIsWhatKills then found a dying Chronicle still alive. Same rule as V495.s
+        // backfill.
         jdbc.update("UPDATE chronicle_physiology SET stomach_fullness_ml=?, stomach_kcal=ROUND(?*1.58), energy_reserves=?, nutrition=?, " +
-                    " starvation_severity=?, hours_without_food=?, hours_without_water=0, " +
+                    " starvation_severity=?, uncovered_deficit_points=LEAST(100,?::numeric), " +
+                    " hours_without_food=?, hours_without_water=0, " +
                     " core_temperature_c=37.0, illness_severity=0, injury_severity=0, blood_loss_ml=0, " +
                     " sleep_debt_hours=0, energy_level=70, " +
                     " last_metabolic_update = (SELECT simulated_at FROM simulation_clock WHERE id=1) - make_interval(hours => ?) WHERE chronicle_id=?",
-            fullness, fullness, reserves, nutrition, starvation, hoursSinceFood, hoursAgo, me);
+            fullness, fullness, reserves, nutrition, starvation, starvation, hoursSinceFood, hoursAgo, me);
     }
 
     /**
