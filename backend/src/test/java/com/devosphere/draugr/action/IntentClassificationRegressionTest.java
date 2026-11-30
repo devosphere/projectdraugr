@@ -4794,4 +4794,70 @@ class IntentClassificationRegressionTest {
         assertEquals("EXTINGUISH_FIRE", classify("put out the fire"));
         assertEquals("FEED_FIRE", classify("feed the fire"));
     }
+
+    /**
+     * #1052 — A QUANTITY BELONGS TO THE NOUN IT STANDS IN FRONT OF.
+     *
+     * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
+     * resolved as one GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the first
+     * number in the sentence, which belonged to the branches. The player asked for three of one thing and got
+     * four of another, and the narration reported the four as though they had been asked for.
+     *
+     * <p>Reached by reflection like {@code classify}, since {@code howManyAsked} is package-private static
+     * and pure over its text.
+     */
+    private int askedFor(String text, String... resourceWords) throws Exception {
+        java.lang.reflect.Method m = ChronicleActionService.class.getDeclaredMethod(
+            "howManyAsked", String.class, int.class, String[].class);
+        m.setAccessible(true);
+        return (int) m.invoke(null, text, 12, (Object) resourceWords);
+    }
+
+    @Test void eachResourceReadsItsOwnNumber() throws Exception {
+        String said = "gather four fallen dry branches, three loose field stones, "
+                    + "and three bundles of usable plant fibre from the immediate surroundings";
+        assertEquals(4, askedFor(said, "branch", "firewood", "dry wood", "deadwood", "windfall"),
+            "the branches asked for four");
+        assertEquals(3, askedFor(said, "stone", "rock"), "the stones asked for three, not the branches' four");
+        assertEquals(3, askedFor(said, "fibre", "fiber"),
+            "and the fibre asked for three — this is the one that came back with four");
+    }
+
+    /** The ticket's positive control, which already worked, must keep working. */
+    @Test void semicolonSeparatedObjectsStillReadTheirOwn() throws Exception {
+        String said = "gather four dry branches; gather three loose field stones";
+        assertEquals(4, askedFor(said, "branch"), "four branches");
+        assertEquals(3, askedFor(said, "stone", "rock"), "three stones");
+    }
+
+    /** A named object with no count asked for one of it, which is the long-standing default. */
+    @Test void anObjectNamedWithoutACountAsksForOne() throws Exception {
+        assertEquals(1, askedFor("gather six dry branches and some plant fibre", "fibre", "fiber"),
+            "the fibre has no number of its own, so it is one — not the branches' six");
+        assertEquals(6, askedFor("gather six dry branches and some plant fibre", "branch"), "the branches said six");
+    }
+
+    /**
+     * AND A SINGLE-RESOURCE REQUEST IS UNCHANGED, including when it reaches a handler by a word it does not
+     * literally contain. `gather 4 of them` and `collect some firewood` have to keep reading exactly as they
+     * did, which is why the fallback to the whole sentence stays.
+     */
+    @Test void aSingleResourceRequestReadsTheWholeSentence() throws Exception {
+        assertEquals(4, askedFor("gather 4 of them", "branch"), "no resource word present: read the sentence");
+        assertEquals(6, askedFor("gather six of them", "stone", "rock"), "same, spelled out");
+        // And a number with no noun behind it at all has always read as one; that is howManyAsked's own
+        // long-standing rule and not something the resource binding changes.
+        assertEquals(1, askedFor("gather six", "stone", "rock"), "a bare number names nothing to count");
+        assertEquals(2, askedFor("collect two loose field stones", "stone", "rock"), "and the ordinary case");
+        assertEquals(1, askedFor("gather dry branches", "branch"), "no number at all is still one");
+    }
+
+    /** Spelled-out and numeric forms are the same question. */
+    @Test void spelledOutAndNumericAgree() throws Exception {
+        String words = "gather three branches, two field stones and four bundles of plant fibre";
+        String digits = "gather 3 branches, 2 field stones and 4 bundles of plant fibre";
+        for (String[] pair : new String[][]{{"branch"}, {"stone", "rock"}, {"fibre", "fiber"}})
+            assertEquals(askedFor(words, pair), askedFor(digits, pair),
+                () -> "the same request in words and digits: " + java.util.Arrays.toString(pair));
+    }
 }

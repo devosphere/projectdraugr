@@ -813,7 +813,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12,"fibre","fiber"); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -821,9 +821,9 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+            int askedStones=howManyAsked(text,12,"stone","rock"); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12,"branch","firewood","dry wood","deadwood","windfall"); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -9358,6 +9358,43 @@ public class ChronicleActionService {
         String n = m.group(1);
         int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
         return Math.max(1, Math.min(cap, asked));
+    }
+
+    /**
+     * AND THE NUMBER THAT BELONGS TO THIS RESOURCE, not the first one in the sentence (#1052).
+     *
+     * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
+     * resolved as a single GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the
+     * first number in the sentence, which belonged to the branches. The player asked for three of one thing
+     * and got four of another, and the narration reported the four as though they had been asked for.
+     *
+     * <p>A quantity belongs to the noun it stands in front of. The sentence is cut into the segments a person
+     * separates objects with — commas, semicolons, "and" — and the number is read from the segment that names
+     * THIS resource. A segment that names it with no number asked for one of it, which is the same default a
+     * bare `gather plant fibre` has always had.
+     *
+     * <p>Where the sentence names the resource nowhere, this falls back to {@link #howManyAsked(String,int)}
+     * unchanged — a single-resource request like `gather 4 branches` reaches the branch handler through a
+     * resource word it may not literally contain ("gather some firewood"), and those must keep working
+     * exactly as they do.
+     *
+     * <p><b>This is half of #1052.</b> It stops a quantity being transferred between objects. The other half
+     * — a coordinated request becoming SEVERAL resource goals instead of one, so the branches and the stones
+     * are actually gathered too — is a change to how a submission is planned rather than to how a handler
+     * reads it, and is left on the ticket.
+     */
+    static int howManyAsked(String text, int cap, String... resourceWords) {
+        if (text == null) return 1;
+        String v = text.toLowerCase(Locale.ROOT);
+        for (String segment : v.split("\\s*(?:[,;]|\\band\\b)\\s*")) {
+            boolean namesThisOne = false;
+            for (String word : resourceWords)
+                if (segment.contains(word)) { namesThisOne = true; break; }
+            if (!namesThisOne) continue;
+            // Its own segment decides it, number or no number: a named object with no count is one of it.
+            return howManyAsked(segment, cap);
+        }
+        return howManyAsked(v, cap);
     }
 
     /**
