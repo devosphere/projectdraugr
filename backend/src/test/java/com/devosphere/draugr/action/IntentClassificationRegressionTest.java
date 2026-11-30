@@ -4882,4 +4882,58 @@ class IntentClassificationRegressionTest {
         for (String phrase : new String[]{"travel north", "travel south", "travel east", "travel west"})
             assertEquals("MOVE", classify(phrase), phrase);
     }
+
+    /**
+     * #1065 — THE OBJECT OF A BOIL CAN BE QUALIFIED.
+     *
+     * <p>The rule held literal forms — "boil water", "boil the water", "boil some water" — so an ordinary
+     * adjective between the verb and the noun broke all of them. `boil the collected water` resolved UNKNOWN
+     * ("You turn it over and try it two or three ways. Each one stops at the same place") and the drink step
+     * behind it was lost, while the plain `boil water` reached the handler and refused honestly for want of a
+     * fireproof vessel. The game had just narrated filling a bark cup from the river.
+     */
+    @Test void boilingWaterReadsThroughItsQualifiers() throws Exception {
+        for (String phrase : new String[]{
+                "boil water", "boil the water", "boil some water",
+                "boil the collected water", "boil the raw water", "boil the river water",
+                "boil the stored water", "boil the raw water in my cup", "boil the water in my cup",
+                "boil the water i collected", "boil it after collection", "boil it in the cup"})
+            assertEquals("BOIL_WATER", classify(phrase), phrase);
+    }
+
+    /** And a boil that is plainly about something else is left alone. */
+    @Test void boilingSomethingElseIsNotBoilingWater() throws Exception {
+        assertNotEquals("BOIL_WATER", classify("boil the hide to make glue", true));
+        assertNotEquals("BOIL_WATER", classify("boil it", true));
+    }
+
+    /**
+     * #1063 — "fire-heated" IS NOT A REQUEST FOR FIRE.
+     *
+     * <p>`make a fire-heated stone by placing a field stone among the hot coals` resolved LIGHT_FIRE and was
+     * answered with an ember fading for want of dry fuel — to a Chronicle standing at a fire that was already
+     * burning, asking for a stone to be heated in it. The ignition rule reads `make` plus the word "fire",
+     * and {@code word()} treats the hyphen as a boundary, so "fire-heated" satisfied it.
+     *
+     * <p>These assert only that ignition does not claim the sentence; which process DOES claim it is a
+     * question for the catalogue, and is asserted against a live one in
+     * {@code HeatingAStoneIntegrationTest}.
+     */
+    @Test void aFireHyphenCompoundIsNotAnIgnitionRequest() throws Exception {
+        for (String phrase : new String[]{
+                "make a fire-heated stone by placing a field stone among the hot coals",
+                "make a fire-heated stone", "make a fire-hardened spear point",
+                "make a fire-dried fillet"})
+            assertNotEquals("LIGHT_FIRE", classify(phrase), phrase);
+    }
+
+    /** And a sentence that really does ask for a fire still gets one, compound or no compound. */
+    @Test void askingForAFireStillLightsOne() throws Exception {
+        assertEquals("LIGHT_FIRE", classify("make a fire"));
+        assertEquals("LIGHT_FIRE", classify("start a fire with the bow drill"));
+        assertEquals("LIGHT_FIRE", classify("kindle a fire"));
+        assertEquals("LIGHT_FIRE", classify("get a fire going"));
+        // Both acts in one sentence: the ignition half is real and must survive the guard.
+        assertEquals("LIGHT_FIRE", classify("light a fire and make a fire-hardened point"));
+    }
 }
