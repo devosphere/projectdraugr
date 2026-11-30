@@ -534,6 +534,14 @@ public class ChronicleActionService {
         // rain" — so every statement a player hears about the sky, and everything gated on it, now comes from
         // the one reading the body is already charged against. Null-safe: localClimate COALESCEs to CLEAR.
         String beforeWeather = localClimate(chronicle.location()).kind();
+        // THE HEARTH AS IT STOOD BEFORE THE NIGHT (#1020), captured HERE for the same reason beforeWeather is:
+        // the line below runs the whole span, and ticks.advanceBy calls fires.advanceTo, which burns the fire
+        // down by every minute of it. Read after that line — which is where #1029 read it — "the fuel at
+        // bedtime" is really the fuel LEFT, and the sleep narration then subtracted the night from it a second
+        // time. Live: a hearth banked to something over three hours was reported as having had an hour and
+        // thirty-five and burned out twenty-five minutes short, and `check the fire` on the very next action
+        // found it banked with an hour and a half still in it. The arithmetic was sound and the input was not.
+        int hearthFuelBeforeTheNight = intent == Intent.SLEEP ? fire.fuelMinutesHere(chronicle.location()) : 0;
         Instant resolvedAt = ticks.advanceBy(Duration.ofMinutes(minutes)).simulatedAt();
         // A BODY THAT DID NOT LIVE THROUGH THE SPAN DOES NOT DO THE ACT (#884). The clock has just run the whole
         // span, and the physiology tick at its end is where every death lands — and where a dead Chronicle's
@@ -720,11 +728,14 @@ public class ChronicleActionService {
             // the fuel is gone and the shortfall is unrecoverable. And reported as what HAPPENED rather than as
             // a prediction — the fire genuinely goes out partway, so this is the world being described, not a
             // warning bolted onto it.
-            int fuelAtBedtime = fire.fuelMinutesHere(chronicle.location());
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
             perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes),
                 slept.heldBackByHunger(), slept.warmth());
-            perception += theHearthThroughTheNight(fuelAtBedtime, minutes);
+            // Both numbers, and both read at the right moment (#1020): what the hearth had before the night,
+            // captured ahead of the clock, and what is in it now — which is what `check the fire` will say on
+            // the next action, so the two can no longer contradict each other.
+            perception += theHearthThroughTheNight(hearthFuelBeforeTheNight, minutes,
+                fire.fuelMinutesHere(chronicle.location()));
             perception += bittenWhileStill(chronicle, resolvedAt, minutes);
             // Stock left loose overnight are what predators come for (#108). A sleep spans the dark hours, so this
             // is where an unpenned herd is thinned — and waking to a gap in the flock is how a keeper learns of it.
@@ -745,7 +756,7 @@ public class ChronicleActionService {
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
             int askedStones=howManyAsked(text,12); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood","You search the leaf litter for dry wood, then leave with empty hands."); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -2076,6 +2087,40 @@ public class ChronicleActionService {
      * first: when it is the reason, say so (and which limit), because setting something down is then the remedy and
      * searching another tile is not. Otherwise the ground's own line stands.
      */
+    /**
+     * WHY THERE IS NO DRY WOOD, said in terms of what the player actually asked (#1018, reopened).
+     *
+     * <p>The one sentence was "You search the leaf litter for dry wood, then leave with empty hands" — offered
+     * to a Chronicle who had said <i>"Cut small dead willow branches with my stone knife for firewood"</i>,
+     * standing in front of a willow stand with a stone knife in the pack. Three things wrong with it at once:
+     * they did not ask to search the floor, they named a tool, and they named a source.
+     *
+     * <p>The routing was never the fault — measured, that sentence reaches GATHER_BRANCHES — so this is where
+     * the ticket's "no method/tool/source-specific refusal" actually lives. A refusal that describes an act
+     * nobody requested reads as the game ignoring the request, which is exactly how it was reported.
+     *
+     * <p>What the world can honestly say: the loose fallen wood here is used up. If trees are standing and the
+     * Chronicle asked to CUT with a blade they hold, then say that the standing wood is green — because it is,
+     * and green wood is not firewood. That is a fact about the world and not a dodge.
+     */
+    private String noDryWoodLeft(UUID chronicle, UUID location, String text) {
+        String v = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        boolean meantToCut = word(v,"cut")||word(v,"chop")||word(v,"saw")||word(v,"snap")
+            ||word(v,"break")||word(v,"trim")||word(v,"prune")||word(v,"lop");
+        boolean trees = standingTreesHere(location);
+        if (meantToCut && trees) {
+            boolean blade = items.hasCuttingTool(chronicle);
+            return "The fallen wood here is picked clean — you work the ground over and there is nothing dry left "
+                 + "lying on it. " + (blade
+                     ? "The trees around you are standing and alive, and what you could cut from them is green: "
+                     + "sap-heavy, and no use on a fire until it has dried."
+                     : "You have no edge to cut with in any case, and what is standing is green wood.");
+        }
+        if (trees) return "You search the ground beneath the trees for dry wood, and the fallen stuff here is "
+                        + "already picked clean.";
+        return "You search the leaf litter for dry wood, then leave with empty hands.";
+    }
+
     private String emptyHanded(UUID chronicle, String itemKey, String what, String groundLine) {
         String full = items.noRoomToCarry(chronicle, itemKey, what);
         return full != null ? full : groundLine;
@@ -2115,22 +2160,38 @@ public class ChronicleActionService {
      * fire's remaining fuel against. Whole hours still read as hours; only minutes that are really there are added.
      */
     /**
-     * Whether the fire lasted the night, said after the fact (#1000).
+     * Whether the fire lasted the night, said after the fact (#1000) — and said about the RIGHT FUEL (#1020).
      *
-     * <p>Three cases and three sentences. A hearth with the fuel for it is said to have held, because knowing
-     * the fire was there all night is worth as much as knowing it was not. A hearth that ran short names the
-     * gap, so the next evening's banking has a number to aim at. A cold hearth says nothing at all — a
-     * Chronicle sleeping rough has not failed to keep a fire they never lit, and the sleep narration already
-     * reports shelter and bedding.
+     * <p>#1029 read the hearth inside the SLEEP branch, which runs AFTER {@code ticks.advanceBy} has already
+     * called {@code fires.advanceTo} and burned the fire down by every minute of the night. So the number it
+     * called "the fuel at bedtime" was the fuel LEFT, and the shortfall subtracted the night a second time:
+     *
+     * <pre>
+     *   banked to "something over 3 hours"      -> 180-239 minutes before the night
+     *   slept 2 hours                           -> about 95 left, which is what it read
+     *   reported: "had an hour and 35 ... burned out 25 minutes short"
+     *   `check the fire`, the very next action: "banked ... about an hour and a half of fuel in it"
+     * </pre>
+     *
+     * <p>The arithmetic was sound and the input was wrong. Both numbers are passed in now, each read at the
+     * moment it is true of: {@code before} captured ahead of the clock, {@code left} after the night. And the
+     * sentence is settled by {@code left} rather than by a calculation — if there are coals in the pit, the
+     * fire did not go out, whatever the sums say. That is the number {@code check the fire} will report on the
+     * next action, so the two cannot contradict each other again.
      */
-    static String theHearthThroughTheNight(int fuelAtBedtime, int minutesSlept) {
-        if (fuelAtBedtime <= 0) return "";
-        if (fuelAtBedtime >= minutesSlept)
-            return " The hearth was still holding when you woke, with fuel in it yet.";
-        int shortBy = minutesSlept - fuelAtBedtime;
-        return " The hearth had " + exactSpan(fuelAtBedtime) + " of fuel in it against " + exactSpan(minutesSlept)
-             + " of sleep, and it burned out " + exactSpan(shortBy) + " short: you slept the last of the night cold."
-             + (shortBy >= 60 ? " Bank it with a poker, or put more on before you lie down." : "");
+    static String theHearthThroughTheNight(int before, int minutesSlept, int left) {
+        if (before <= 0 && left <= 0) return "";
+        if (left > 0)
+            return " The hearth was still holding when you woke, with " + exactSpan(left) + " of fuel in it yet.";
+        // It really is out. How long it had is what it had, so the gap is only stated where the before-figure
+        // is known and genuinely short of the night; otherwise the fact that it is cold stands on its own.
+        if (before > 0 && before < minutesSlept) {
+            int shortBy = minutesSlept - before;
+            return " The hearth had " + exactSpan(before) + " of fuel in it against " + exactSpan(minutesSlept)
+                 + " of sleep, and it burned out " + exactSpan(shortBy) + " short: you slept the last of the night cold."
+                 + (shortBy >= 60 ? " Bank it with a poker, or put more on before you lie down." : "");
+        }
+        return " The hearth has burned down to cold ash while you slept.";
     }
 
     static String exactSpan(int minutes) {
@@ -4614,7 +4675,17 @@ public class ChronicleActionService {
         // back, and nothing regrows from a dead limb — and once that was corrected it reached nothing at
         // all, because the tree's name sits between the verb and the noun. The wood being dead is the whole
         // point of the sentence, so that is what it is read by rather than by a list of tree names.
-        if(gatherVerb&&(value.contains("deadwood")
+        //
+        // THE CUTTING VERBS READ HERE TOO (#1018, reopened) — as defence, NOT as the cause. I first assumed
+        // the reopened sentence was missing this rule because gatherVerb holds gather/collect/forage/harvest/
+        // get and not "cut". Measured: it reached GATHER_BRANCHES either way, so the routing was never the
+        // defect and the refusal was (see the handler). Kept all the same, because `chop`, `saw`, `snap` and
+        // `lop` are plain ways to ask for firewood and none of them was read.
+        //
+        // Local to this rule: gatherVerb is read by a dozen others and widening it there would move the defect.
+        boolean takesDeadWood = gatherVerb || word(value,"cut")||word(value,"chop")||word(value,"saw")
+            ||word(value,"snap")||word(value,"break")||word(value,"trim")||word(value,"prune")||word(value,"lop");
+        if(takesDeadWood&&(value.contains("deadwood")
             ||((word(value,"dead")||word(value,"dry")||word(value,"fallen")||value.contains("wind-broken"))
                &&(value.contains("branch")||value.contains("branches")||word(value,"wood")
                   ||word(value,"limb")||word(value,"limbs")||word(value,"stick")||word(value,"sticks"))))) return Intent.GATHER_BRANCHES;
