@@ -226,6 +226,8 @@ public class ChronicleActionService {
         StringBuilder told = new StringBuilder(opening);
         ActionResult last = null;
         int done = 0;
+        int failed = 0;              // #988: counted, no longer a reason to abandon what follows
+        String lastFailure = null;   // the first step that would not go, for the report
         String outcome = "SUCCEEDED";
         List<String> undone = List.of();
         String stoppedBecause = null;
@@ -241,6 +243,26 @@ public class ChronicleActionService {
                 if (step.died()) { if (done < attempted.size()) outcome = "PARTIAL"; break; }
                 continue;
             }
+            // A LOOK THAT FAILED CANNOT BLOCK WHAT FOLLOWS (#988).
+            //
+            // Chronicle 53 submitted an eight-paragraph plan: listen, observe, inspect the body, examine
+            // materials, identify food, assess terrain, avoid hazards, judge gathering. Step three asked to
+            // inspect its own body, was misrouted to EXAMINE, and EXAMINE is sight work — so it was refused
+            // for darkness, the loop broke, and SIX INDEPENDENT STEPS WERE SET ASIDE WITH IT. Listening wants
+            // no light. Neither does feeling over your own kit.
+            //
+            // The stop-and-set-aside is NOT wrong in general and is not being removed: a plan whose third step
+            // was "light the fire" should stop, because the cooking after it turns on that fire, and #892's
+            // resume exists so the player can fix the blocker and carry on. What was wrong is applying it to a
+            // failure that cannot be a blocker.
+            //
+            // A SENSING ACT PRODUCES NOTHING, so nothing can depend on it. Failing to look at the ground, hear
+            // the water or feel over your own body leaves the world exactly as it was and leaves every later
+            // step exactly as able to run. Those are noted and passed over; everything else still stops.
+            if (cannotBlockWhatFollows(step.intent())) {
+                failed++;
+                continue;
+            }
             // Stopped. Say so, and say what was left — never let the report imply the rest happened.
             outcome = done > 0 ? "PARTIAL" : "FAILED";
             int remaining = steps.size() - (i + 1);
@@ -249,6 +271,15 @@ public class ChronicleActionService {
             undone = steps.subList(i, steps.size());
             stoppedBecause = "FAILED_STEP";
             break;
+        }
+        // THE LOOKS THAT CAME TO NOTHING, counted and said (#988) — but only where the plan went ON past them,
+        // so a stopped plan still reports as a stopped plan. Nothing is set aside for these: each was
+        // attempted, each refused, and each has already said why in its own sentence.
+        if (failed > 0 && stoppedBecause == null) {
+            outcome = done > 0 ? "PARTIAL" : "FAILED";
+            told.append(failed == 1
+                ? " One part of that came to nothing, and the rest you saw through."
+                : " " + failed + " parts of that came to nothing, and the rest you saw through.");
         }
         if ("SUCCEEDED".equals(outcome) && steps.size() > ActionPlan.MAX_STEPS) {
             outcome = "PARTIAL";
@@ -285,6 +316,31 @@ public class ChronicleActionService {
      * @param done      steps that ran before the failure
      * @param remaining steps written after the one that failed
      */
+    /**
+     * ACTS THAT PRODUCE NOTHING, so a failed one can block nothing that follows (#988).
+     *
+     * <p>Sensing and judging: looking, listening, smelling, feeling over your own body, reading, reckoning,
+     * taking stock. Each leaves the world exactly as it was — which is precisely why a later step is exactly
+     * as able to run after one fails as before it. A plan does not stop for these.
+     *
+     * <p>EVERYTHING ELSE STILL STOPS THE PLAN, and that is deliberate. A failed "light the fire" has to stop
+     * the cooking after it, and #892's set-aside-and-resume exists so the player can put the blocker right and
+     * carry on from there. The defect was never the stopping; it was stopping for a look.
+     *
+     * <p>Held as a set rather than a guess at dependency: whether one step needs another's product is not
+     * knowable from the text, but whether an act HAS a product is knowable from the act.
+     */
+    private static boolean cannotBlockWhatFollows(String intent) {
+        if (intent == null) return false;
+        if (intent.startsWith("JUDGE_") || intent.startsWith("CHECK_") || intent.startsWith("TAKE_STOCK_")) return true;
+        return switch (intent) {
+            case "OBSERVE", "LOOK", "LISTEN", "SMELL", "FEEL", "SENSE_BODY", "EXAMINE", "INSPECT",
+                 "ANALYZE", "INVESTIGATE", "SEARCH", "READ", "MEASURE", "SCOUT", "TRACK",
+                 "WHICH_WAY", "READ_THE_SKY", "BREEDING_PROSPECTS" -> true;
+            default -> false;
+        };
+    }
+
     static String stoppedReport(int done, int remaining) {
         if (done == 0)
             return "The rest of what you set out to do is still ahead of you, and until this part comes right "
