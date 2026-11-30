@@ -72,4 +72,40 @@ class ASpanTheplayerStatedTest {
         assertEquals(5, stated("wait 5 minutes"));
         assertEquals(1440, stated("sleep for 30 hours"), "and the day's cap still holds");
     }
+
+    /**
+     * #1041 — A SPAN THAT IS THE GOAL IS NOT THE SPAN OF THE WORK.
+     *
+     * <p>With a poker in hand and a hearth holding over five hours, a Chronicle asked to "tend and bank the
+     * fire until it holds enough embers for nine hours". The nine hours were read as the duration of the ACT:
+     * the world advanced nine hours, the hearth burned out during them, and the bank then failed with "There
+     * is no fire here to bank down." Morning became afternoon and the body came out Hypothermic, Thirsty and
+     * at a Critical bladder — a whole day spent achieving the opposite of the request.
+     *
+     * <p>The player named a STATE they wanted the fire to reach. Where a span is framed that way the activity
+     * card keeps its own duration; banking is ten minutes.
+     */
+    @Test void aTargetEnduranceIsNotAWorkDuration() {
+        assertNull(stated("Using my fire poker, tend and bank the fire until it holds enough embers for nine "
+            + "hours, repeating the necessary adjustments as one continuous task and reporting if the available "
+            + "fuel cannot support that duration."), "the sentence from the report, verbatim");
+
+        assertNull(stated("bank the fire until the embers will last nine hours"));
+        assertNull(stated("bank it so that it lasts 8 hours"));
+        assertNull(stated("build the fire up enough for 6 hours"));
+        assertNull(stated("get the hearth good for 9 hours"));
+        assertNull(stated("bank the coals to see out 10 hours of dark"));
+    }
+
+    /**
+     * AND AN EXPLICIT WORK DURATION IS STILL CHARGED, which is the contrast #1041 asks to be kept. These say
+     * how long to spend, not what to achieve.
+     */
+    @Test void anExplicitWorkDurationStillCounts() {
+        assertEquals(540, stated("tend the fire for nine hours"));
+        assertEquals(120, stated("Sleep for two hours"));
+        assertEquals(480, stated("sleep for 8 hours"));
+        assertEquals(30, stated("rest for half an hour"));
+        assertEquals(60, stated("tend the fire for an hour"));
+    }
 }

@@ -3327,6 +3327,31 @@ public class ChronicleActionService {
     static Integer requestedMinutes(String action) {
         Matcher match = DURATION.matcher(action);
         if (!match.find()) return null;
+        // A SPAN THAT IS THE GOAL IS NOT THE SPAN OF THE WORK (#1041).
+        //
+        // This was #1008's fix doing harm. A Chronicle asked, with a poker in hand and a banked hearth holding
+        // over five hours:
+        //
+        //   "tend and bank the fire UNTIL IT HOLDS ENOUGH EMBERS FOR NINE HOURS, repeating the necessary
+        //    adjustments as one continuous task and reporting if the available fuel cannot support that
+        //    duration."
+        //
+        // "nine hours" was read as the duration of the ACT. The world advanced nine hours, the hearth burned
+        // out during them, and the bank then failed with "There is no fire here to bank down." Morning became
+        // afternoon and the body came out of it Hypothermic, Thirsty and at a Critical bladder — the whole
+        // day spent to achieve the opposite of what was asked.
+        //
+        // The player named a STATE they wanted the fire to reach, not a stretch of time to spend. Where a span
+        // is framed that way the card's own duration stands, which for banking is ten minutes. Judged by what
+        // sits BEFORE the span, because that is where the framing lives: "until", "enough ... for", "so that
+        // it lasts", "will hold". "tend the fire for nine hours" has none of it and still charges nine hours,
+        // which is the contrast #1041 asks to be kept.
+        // Up to the NUMBER, not to the start of the match: DURATION swallows an optional leading "for", so a
+        // prefix cut at match.start() ends at "good " and loses the "for" that makes "good for 9 hours" a goal.
+        String before = action.substring(0, match.start(1)).toLowerCase(Locale.ROOT);
+        if (before.contains("until") || before.contains("enough") || before.contains("so that")
+            || before.contains("last") || before.contains("hold") || before.contains("endure")
+            || before.contains("sustain") || before.contains("good for") || before.contains("see out")) return null;
         String said = match.group(1).toLowerCase(Locale.ROOT);
         boolean inHours = match.group(2).toLowerCase(Locale.ROOT).startsWith("h");
         // "half an hour" is thirty minutes and "an hour" is sixty, which is how people say them. Said of
