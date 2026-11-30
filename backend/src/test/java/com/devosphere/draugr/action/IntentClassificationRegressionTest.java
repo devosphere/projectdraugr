@@ -930,6 +930,22 @@ class IntentClassificationRegressionTest {
         assertEquals("CHECK_TRAP", classify("inspect the snare"));
     }
 
+    /** #1026: emptying a set is its own act — and it is read by position and whole word, not by substring. */
+    @Test void emptyingATrapIsItsOwnActAndClaimsNothingElse() throws Exception {
+        assertEquals("EMPTY_TRAP", classify("empty the snare"));
+        assertEquals("EMPTY_TRAP", classify("empty my fish trap"));
+        assertEquals("EMPTY_TRAP", classify("clear the traps"));
+        assertEquals("EMPTY_TRAP", classify("take the catch out of the snare"));
+        assertEquals("EMPTY_TRAP", classify("collect from the deadfall"));
+        assertEquals("EMPTY_TRAP", classify("harvest the net"));
+        // The first cut read these by substring: nettles hold "net", a clearing holds "clear", and
+        // `retrieve the snare` is a LIFT phrase (#37) and is not an emptying.
+        assertNotEquals("EMPTY_TRAP", classify("harvest the nettles"));
+        assertEquals("SET_TRAP", classify("set a snare in the clearing"));
+        assertNotEquals("EMPTY_TRAP", classify("retrieve the snare"));
+        assertNotEquals("EMPTY_TRAP", classify("clear the brush and set a snare"));
+    }
+
     /** "split the oak log into planks" is log processing, not felling another tree (#17). */
     @Test void splittingALogIsNotFellingATree() throws Exception {
         // When the two-axis matcher claims the text (split_planks / timber_from_log),

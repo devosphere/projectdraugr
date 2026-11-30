@@ -138,7 +138,7 @@ class LiftingATrapYouSetIntegrationTest {
      * no evidence at all about the one I had just set.
      */
     private void clearTheLine(UUID me) {
-        jdbc.update("UPDATE placed_trap SET sprung=true WHERE set_by=? AND NOT sprung", me);
+        jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE set_by=? AND NOT sprung", me);
     }
 
     private int fibreInHand(UUID me) {

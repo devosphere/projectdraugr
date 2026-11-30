@@ -1944,10 +1944,22 @@ public class WildlifeEncounterService {
     @Transactional
     public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText) {
         String v = actionText.toLowerCase(java.util.Locale.ROOT);
+        // EVERY MEDIUM, NOT TWO (#1026). A net was not a settable trap at all: "net" matched nothing here, so
+        // `set the fishing net across the shallows` fell to the SNARE default and tried to build a snare out of
+        // snare materials. And nothing could be set for birds on the wing, because no kind existed for the air.
+        //
+        // BIRD_NET is tested before NET, because "set a bird net" contains both words and the air is the more
+        // specific claim. FISH_TRAP keeps its place above NET so a named fish trap is still a fish trap.
         String kind = v.contains("deadfall") || v.contains("falling") ? "DEADFALL"
                     : v.contains("pit") ? "PIT"
                     : v.contains("fish") || v.contains("weir") ? "FISH_TRAP"
-                    : v.contains("cage") || v.contains("box") ? "CAGE" : "SNARE";
+                    : v.contains("cage") || v.contains("box") ? "CAGE"
+                    : (v.contains("bird net") || v.contains("mist net") || v.contains("fowl net")
+                       || ((v.contains("net") || v.contains("line")) && (v.contains("bird") || v.contains("fowl")
+                           || v.contains("flyway") || v.contains("overhead") || v.contains("in the air")))) ? "BIRD_NET"
+                    // Whole word: "net" sits inside NETTLE, and a Chronicle setting a snare with nettle cord
+                    // must not find they have staked a net out instead.
+                    : com.devosphere.draugr.narration.Words.names(v, "net") || v.contains(" nets") ? "NET" : "SNARE";
         // What this set actually cost, recorded so the lift can return it (#37, V418). Filled by `spend`,
         // which consumes and remembers in one step — the branches below short-circuit, so whichever recipe
         // succeeds is the only one that writes here.
@@ -1989,6 +2001,13 @@ public class WildlifeEncounterService {
                 || (items.hasAtLeast(chronicle,"cage_trap_frame",1) && spend(chronicle,"cage_trap_frame",at,spent));
             case "PIT" -> items.hasAtLeast(chronicle,"dry_branch",2)
                 && spend(chronicle,"dry_branch",at,spent) && spend(chronicle,"dry_branch",at,spent);
+            // A NET SET AND LEFT (#1026). A net staked across a run or a shallows is a trap and was not one:
+            // the only thing the world did with a fishing net was read it as carried gear for an active FISH.
+            // Any of the three real nets will do — a drag net, a hoop net, or a woven weir panel staked out —
+            // and the net is SPENT INTO the set, which is why lifting one gives it back whole.
+            case "NET", "BIRD_NET" -> (items.hasAtLeast(chronicle,"fishing_net",1) && spend(chronicle,"fishing_net",at,spent))
+                || (items.hasAtLeast(chronicle,"landing_net",1) && spend(chronicle,"landing_net",at,spent))
+                || (items.hasAtLeast(chronicle,"weir_net_panel",1) && spend(chronicle,"weir_net_panel",at,spent));
             // Two lengths of fibre, OR a pre-made running loop, OR a wire cord paired with a trigger (#93 snare components).
             default -> (items.hasAtLeast(chronicle,"plant_fiber",2)
                     && spend(chronicle,"plant_fiber",at,spent) && spend(chronicle,"plant_fiber",at,spent))
@@ -2200,7 +2219,7 @@ public class WildlifeEncounterService {
     @Transactional
     public EncounterResult liftTrap(UUID chronicle, UUID chunk, Instant at) {
         java.util.Map<String,Object> trap = jdbc.query(
-            "SELECT object_id, trap_kind, built_from FROM placed_trap WHERE chunk_id=? AND set_by=? AND NOT sprung "
+            "SELECT object_id, trap_kind, built_from, holding_species FROM placed_trap WHERE chunk_id=? AND set_by=? AND NOT sprung "
             + "ORDER BY set_at LIMIT 1 FOR UPDATE",
             rs -> {
                 if (!rs.next()) return null;
@@ -2209,17 +2228,33 @@ public class WildlifeEncounterService {
                 m.put("id", rs.getObject(1, UUID.class));
                 m.put("kind", rs.getString(2));
                 m.put("built", a == null ? null : (String[]) a.getArray());
+                m.put("held", rs.getString(4));
                 return m;
             }, chunk, chronicle);
         if (trap == null)
             return new EncounterResult("FAILED", "You have nothing of your own standing here to take up.");
 
+        // A SET THAT IS HOLDING SOMETHING IS LIFTED WITH ITS CATCH (#1026). Since V493 a trap can hold a catch
+        // it has not yet given up, and lifting one used to spring it with the hold still written down — which
+        // a_sprung_trap_holds_nothing rightly refuses. Nobody takes up a snare and leaves the hare in the run:
+        // the catch comes out first, exactly as emptying would give it, and then the set comes up.
+        String held = (String) trap.get("held");
+        if (held != null) takeTheCatch(chronicle, chunk, (String) trap.get("kind"), held, at);
+        EncounterResult lifted = liftTheSet(chronicle, at, trap);
+        return held == null ? lifted
+            : new EncounterResult(lifted.outcome(), "You take the " + display(held) + " out of it first. " + lifted.narration());
+    }
+
+    private EncounterResult liftTheSet(UUID chronicle, Instant at, java.util.Map<String,Object> trap) {
         UUID trapId = (UUID) trap.get("id");
         String kind = String.valueOf(trap.get("kind")).toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
         String[] built = (String[]) trap.get("built");
 
         // Take the set out of the world first, so the act is done whether or not anything comes back with it.
-        jdbc.update("UPDATE placed_trap SET sprung=true, checked_at=? WHERE object_id=?", Timestamp.from(at), trapId);
+        // The hold is cleared in the same write (and recorded as what it caught), so the set is never sprung
+        // and holding at once.
+        jdbc.update("UPDATE placed_trap SET sprung=true, checked_at=?, caught_species=COALESCE(holding_species, caught_species), "
+            + "holding_species=NULL, held_since=NULL WHERE object_id=?", Timestamp.from(at), trapId);
         jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED', destroyed_at=?, "
             + "destroyed_location_id=current_location_id, destroyed_cause='TRAP_LIFTED', current_location_id=NULL "
             + "WHERE id=?", Timestamp.from(at), trapId);
@@ -2265,15 +2300,23 @@ public class WildlifeEncounterService {
     @Transactional
     public EncounterResult checkTrap(UUID chronicle, UUID chunk, UUID action, Instant at) {
         java.util.Map<String,Object> trap = jdbc.query(
-            "SELECT object_id,trap_kind,set_at,baited_with,built_from FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at LIMIT 1 FOR UPDATE",
+            "SELECT object_id,trap_kind,set_at,baited_with,built_from,holding_species FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at LIMIT 1 FOR UPDATE",
             rs -> {
                 if (!rs.next()) return null;
                 java.util.Map<String,Object> m = new java.util.HashMap<>();
                 m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2)); m.put("set_at", rs.getTimestamp(3).toInstant());
                 java.sql.Array a = rs.getArray(5);
                 m.put("whole", a == null ? null : wholeTrapIn((String[]) a.getArray()));
+                m.put("held", rs.getString(6));
                 return m;
             }, chunk);
+        // A SET ALREADY HOLDING SOMETHING IS LOOKED AT, NOT RE-ROLLED (#1026). The catch is written down, so a
+        // second look sees the same animal the first did. Re-drawing here would narrate a different species (or
+        // an empty trap) while the record still held the first one — the look and the world disagreeing.
+        if (trap != null && trap.get("held") != null) {
+            jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trap.get("id"));
+            return new EncounterResult("PARTIAL", theTrapIsHolding((String) trap.get("kind"), (String) trap.get("held"), (String) trap.get("whole")));
+        }
         if (trap == null) {
             // "Nothing standing here" is TRUE OF HERE and was being offered as the whole answer, to a trapper
             // whose line might be spread over half a valley. If anything of theirs stands anywhere else, say so
@@ -2291,10 +2334,23 @@ public class WildlifeEncounterService {
         if (hoursOut < 2) return new EncounterResult("PARTIAL","The trap stands as you left it. Not enough time has passed for anything to have found it.");
 
         String kind = (String) trap.get("kind");
-        boolean aquatic = "FISH_TRAP".equals(kind);
+        // THE MEDIUM THE SET WORKS IN (#1026). A staked NET takes from the water where there is water to
+        // stake it in and from the ground where there is not, which is what a net actually does — the same
+        // mesh across a shallows or across a run. BIRD_NET is always the air.
+        boolean aerial = "BIRD_NET".equals(kind);
+        boolean aquatic = "FISH_TRAP".equals(kind)
+            || ("NET".equals(kind) && !aquaticSpeciesAt(chunk).isEmpty());
         String biome = jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?", String.class, chunk);
         java.util.List<String> prey = jdbc.queryForList(
+            // WHAT A TRAP CAN CATCH IS WHAT MOVES THROUGH ITS MEDIUM (#1026). This asked two questions —
+            // water or not-water — so every land set drew from TERRESTRIAL and AERIAL together. That is fair
+            // for a snare or a pit, which a low bird can walk into, but it meant a net rigged overhead had no
+            // way to be a bird net: it would have taken jerboas out of the air.
+            //
+            // Three media now. A BIRD_NET draws only from what flies; a fish trap or staked water net only
+            // from what swims; the ground sets keep the mixed draw they had, which is the honest one for them.
             aquatic ? "SELECT species_key FROM wildlife_species WHERE movement_class='AQUATIC' AND biome_affinity ILIKE ? ORDER BY species_key"
+                    : aerial ? "SELECT species_key FROM wildlife_species WHERE size_tier IN ('TINY','SMALL','MEDIUM') AND movement_class='AERIAL' AND biome_affinity ILIKE ? AND wildlife_abroad(species_key) ORDER BY species_key"
                     : "SELECT species_key FROM wildlife_species WHERE size_tier IN ('TINY','SMALL','MEDIUM') AND movement_class IN ('TERRESTRIAL','AERIAL') AND biome_affinity ILIKE ? AND wildlife_abroad(species_key) ORDER BY species_key",
             String.class, "%"+biome+"%");
         // A MADE TRAP FISHES FOR WHAT IT WAS MADE FOR (#908). A crayfish trap — "a small funnel trap for crayfish
@@ -2348,20 +2404,101 @@ public class WildlifeEncounterService {
         String caught = !quarry.isEmpty() && Math.floorMod(seed >>> 12, 2) == 0
             ? quarry.get(Math.floorMod(seed >>> 14, quarry.size()))
             : prey.get(Math.floorMod(seed >>> 4, prey.size()));
+        // LOOKING IS NOT TAKING (#1026). This harvested on sight: it created the carried yield, marked the
+        // trap sprung and destroyed its object, all inside the act of CHECKING. So there was no such thing as
+        // a trap holding something — you could not look without taking, and you could not take without the
+        // looking having conjured it.
+        //
+        // The catch is WRITTEN DOWN instead. V493 gave placed_trap holding_species and held_since, so the
+        // thing in the trap now exists in the world whether or not anyone is standing over it, and the
+        // harvest below is a separate act against recorded state rather than a fresh roll.
+        jdbc.update("UPDATE placed_trap SET checked_at=?, holding_species=?, held_since=COALESCE(held_since,?) " +
+                    "WHERE object_id=? AND holding_species IS NULL",
+            Timestamp.from(at), caught, Timestamp.from(at), trapId);
+        return new EncounterResult("PARTIAL", theTrapIsHolding(kind, caught, wholeTrap));
+    }
+
+    /** The catch, out of the set and into the pack — the one place a held catch becomes carried goods, for emptying and for lifting alike. */
+    private void takeTheCatch(UUID chronicle, UUID chunk, String kind, String caught, Instant at) {
+        boolean water = "FISH_TRAP".equals(kind) || "NET".equals(kind) && !aquaticSpeciesAt(chunk).isEmpty();
         takeSpeciesDrops(chronicle, caught, at);
-        if (aquatic) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); }
+        if (water) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); }
         else { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); }
-        jdbc.update("UPDATE placed_trap SET sprung=true,checked_at=?,caught_species=? WHERE object_id=?", Timestamp.from(at), caught, trapId);
+    }
+
+    /** What a Chronicle sees when they come up on a trap that has caught something and not yet emptied it. */
+    private String theTrapIsHolding(String kind, String caught, String wholeTrap) {
+        String what = display(caught);
+        return switch (kind) {
+            case "FISH_TRAP" -> "The " + (wholeTrap != null ? key2name(wholeTrap).toLowerCase(java.util.Locale.ROOT) : "trap")
+                + " is down and holding. A " + what + " is in it, turning against the withies. It will keep until you lift it.";
+            case "BIRD_NET" -> "The net hangs where you set it, and a " + what + " is caught in the mesh, still now. "
+                + "It will not come out on its own.";
+            case "NET" -> "The net is holding. A " + what + " is tangled in it and has stopped fighting.";
+            case "PIT" -> "The covering is broken in. A " + what + " is down in the pit and cannot get out of it.";
+            case "DEADFALL" -> "The deadfall has fallen. A " + what + " lies under the weight of it.";
+            case "CAGE" -> "The cage door is down and a " + what + " is shut inside, pressing at the bars.";
+            default -> "The snare has drawn tight on a " + what + ", and it is still.";
+        };
+    }
+
+    /**
+     * EMPTY A TRAP THAT IS HOLDING SOMETHING (#1026) — the act that was folded into checking.
+     *
+     * <p>Against RECORDED STATE and never a fresh roll: the hold is cleared in the same statement that reads
+     * it, so the same catch cannot be collected twice however often the request is retried. That is the
+     * ticket's idempotency requirement enforced by the write rather than by remembering to check.
+     *
+     * <p>A made trap comes back whole to be set again; one woven on the spot is spent. Either way the trap is
+     * done holding, which is what {@code a_sprung_trap_holds_nothing} guarantees can never be half-true.
+     */
+    @Transactional
+    public EncounterResult emptyTrap(UUID chronicle, UUID chunk, Instant at) {
+        java.util.Map<String,Object> held = jdbc.query(
+            "SELECT object_id, trap_kind, holding_species, held_since, built_from FROM placed_trap " +
+            " WHERE chunk_id=? AND holding_species IS NOT NULL AND NOT sprung ORDER BY held_since LIMIT 1 FOR UPDATE",
+            rs -> {
+                if (!rs.next()) return null;
+                java.util.Map<String,Object> m = new java.util.HashMap<>();
+                m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2));
+                m.put("species", rs.getString(3)); m.put("since", rs.getTimestamp(4).toInstant());
+                java.sql.Array a = rs.getArray(5);
+                m.put("whole", a == null ? null : wholeTrapIn((String[]) a.getArray()));
+                return m;
+            }, chunk);
+        if (held == null) {
+            boolean standing = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM placed_trap WHERE chunk_id=? AND NOT sprung)", Boolean.class, chunk));
+            return new EncounterResult("FAILED", standing
+                ? "Your set stands as you left it with nothing in it, so there is nothing to take out of it yet."
+                : "There is nothing of yours standing here to empty.");
+        }
+        UUID trapId = (UUID) held.get("id");
+        String kind = (String) held.get("kind"), caught = (String) held.get("species");
+        String wholeTrap = (String) held.get("whole");
+
+        // CLEARED IN THE SAME STATEMENT THAT READS IT. If this matched nothing, another act took the catch
+        // between the select and here, and nothing is created — a retry collects no second animal.
+        int taken = jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL, " +
+            "caught_species=?, checked_at=? WHERE object_id=? AND holding_species IS NOT NULL",
+            caught, Timestamp.from(at), trapId);
+        if (taken == 0) return new EncounterResult("FAILED",
+            "You reach for it and there is nothing there — the set is already empty.");
+
+        takeTheCatch(chronicle, chunk, kind, caught, at);
         jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED',destroyed_at=?,destroyed_location_id=current_location_id,destroyed_cause='TRAP_SPRUNG',current_location_id=NULL WHERE id=?", Timestamp.from(at), trapId);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'TRAP_SPRUNG',jsonb_build_object('species',?))", trapId, Timestamp.from(at), caught);
-        // A made funnel trap is emptied, not spent (#923): the catch comes out and the trap comes back with it.
+
+        long hours = Duration.between((Instant) held.get("since"), at).toHours();
+        String lain = hours >= 2 ? " It has lain there " + hours + " hours." : "";
         if (wholeTrap != null) {
             String name = key2name(wholeTrap);
             items.createCarriedItem(chronicle, wholeTrap, name, at, "RECOVERED_FROM_TRAP");
-            return new EncounterResult("SUCCEEDED","You haul the " + name.toLowerCase(java.util.Locale.ROOT) + " up. A " + display(caught)
-                + " is inside it. You shake it out and take the trap back, whole, to set again.");
+            return new EncounterResult("SUCCEEDED","You haul the " + name.toLowerCase(java.util.Locale.ROOT)
+                + " up and shake the " + display(caught) + " out of it, and take the trap back whole to set again." + lain);
         }
-        return new EncounterResult("SUCCEEDED","The trap has done its work. A " + display(caught) + " lies in it, long still by the time you reach it.");
+        return new EncounterResult("SUCCEEDED","You take the " + display(caught) + " out of the set." + lain
+            + " What you built it from is spent, and the ground is bare again.");
     }
 
     /** Append a contact to the immutable wildlife-event ledger. */

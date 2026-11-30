@@ -89,7 +89,7 @@ class ACrayfishTrapIsSetNotRebuiltIntegrationTest {
         Assumptions.assumeTrue(water != null, "this world has no water that holds crayfish");
         jdbc.update("UPDATE world_object SET current_location_id=? WHERE id=?", water, me);
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", me);
-        jdbc.update("UPDATE placed_trap SET sprung=true WHERE NOT sprung AND (chunk_id=? OR set_by=?)", water, me);
+        jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE NOT sprung AND (chunk_id=? OR set_by=?)", water, me);
         jdbc.update("DELETE FROM fish_stock WHERE chunk_id=?", water);
         now = ticks.current().simulatedAt();
         return water;
@@ -174,17 +174,21 @@ class ACrayfishTrapIsSetNotRebuiltIntegrationTest {
         java.util.Random rnd = new java.util.Random(9080);
         int catches = 0, crayfish = 0;
         for (int i = 0; i < 60; i++) {
-            jdbc.update("UPDATE placed_trap SET sprung=true WHERE NOT sprung AND chunk_id=?", water);
+            jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE NOT sprung AND chunk_id=?", water);
             var set = wildlife.setTrap(me, water, now, "set a crayfish trap");
             assertEquals("SUCCEEDED", set.outcome(), () -> "the crayfish trap must set again after each check: " + set.narration());
             UUID trap = jdbc.queryForObject("SELECT object_id FROM placed_trap WHERE set_by=? AND NOT sprung", UUID.class, me);
             var checked = wildlife.checkTrap(me, water, new UUID(rnd.nextLong(), rnd.nextLong()), now.plusSeconds(12 * 3600));
-            String caught = jdbc.queryForObject("SELECT caught_species FROM placed_trap WHERE object_id=?", String.class, trap);
+            // Since V493 a look RECORDS the catch and takes nothing, so what the trap took is its hold.
+            String caught = jdbc.queryForObject("SELECT holding_species FROM placed_trap WHERE object_id=?", String.class, trap);
             if (caught == null) {
                 // An empty check leaves the trap standing; take it back so the next round sets the same one.
                 wildlife.liftTrap(me, water, now);
                 continue;
             }
+            // Emptying is the act that takes the catch out and hands the made trap back whole to set again.
+            var emptied = wildlife.emptyTrap(me, water, now.plusSeconds(12 * 3600));
+            assertEquals("SUCCEEDED", emptied.outcome(), () -> "a holding crayfish trap must empty: " + emptied.narration());
             catches++;
             if (caught.equals("crayfish")) crayfish++;
             String tier = jdbc.queryForObject("SELECT size_tier FROM wildlife_species WHERE species_key=?", String.class, caught);
