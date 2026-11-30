@@ -7801,10 +7801,27 @@ public class ChronicleActionService {
         java.util.List<java.util.Map<String,Object>> carried = jdbc.queryForList("WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE') SELECT w.id,w.display_name,i.item_key FROM reachable r JOIN world_object w ON w.id=r.id JOIN item_instance i ON i.object_id=w.id ORDER BY w.display_name", chronicle.id());
         if (carried.isEmpty()) return new String[]{"FAILED","You are not carrying anything to leave behind."};
         String lower = text.toLowerCase(Locale.ROOT);
-        var match = rowsNamedIn(carried, lower).stream().findFirst().orElse(null);
-        if (match == null) return new String[]{"FAILED","You are not carrying anything by that name."};
-        items.drop((UUID)match.get("id"), chronicle.location(), at);
-        return new String[]{"SUCCEEDED","You set the "+match.get("display_name")+" down and leave it where it lies."};
+        // HOW MANY THE PLAYER SAID (#1038). rowsNamedIn already returns EVERY row sharing the chosen name —
+        // it has to, because one thing can be worn in two places — and this took findFirst() and threw the
+        // rest away. So `Drop 3 fish bones` set down one of eleven and reported it in the singular, and the
+        // stocktake afterwards read ten. A player who states a number and is silently given one has been
+        // overruled without being told; #989 and #992 were the same defect in gathering and in feeding a fire.
+        //
+        // The cap is what is actually there, so asking for more than you carry is answered by the shortfall
+        // rather than by a refusal.
+        java.util.List<java.util.Map<String,Object>> named = rowsNamedIn(carried, lower);
+        if (named.isEmpty()) return new String[]{"FAILED","You are not carrying anything by that name."};
+        int asked = howManyAsked(text, named.size());
+        for (int i = 0; i < asked; i++) items.drop((UUID) named.get(i).get("id"), chronicle.location(), at);
+        String what = (String) named.get(0).get("display_name");
+        if (asked == 1) return new String[]{"SUCCEEDED","You set the "+what+" down and leave it where it lies."};
+        String many = "You set " + asked + " " + com.devosphere.draugr.item.PhysicalItemService.pluralOf(what)
+            + " down and leave them where they lie.";
+        // SAY SO WHEN THERE WERE FEWER THAN ASKED FOR, because the alternative is a silent partial again: the
+        // number in the sentence must be the number on the ground.
+        int wanted = howManyAsked(text, Integer.MAX_VALUE);
+        if (wanted > asked) many += " You meant to leave " + wanted + ", and that is all of them you had.";
+        return new String[]{"SUCCEEDED", many};
     }
     /** Improve an existing carried item in place — the organic "Revision II, III" evolution, not a new object. Its identity is kept; only the workmanship and name advance. */
     private String[] refineByName(ActiveChronicle chronicle, String text, Instant at) {
