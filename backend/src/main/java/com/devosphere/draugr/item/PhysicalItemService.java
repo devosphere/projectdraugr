@@ -40,33 +40,43 @@ public class PhysicalItemService {
     @Transactional
     public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherPlantFiber(chronicle, location, occurredAt, extra, 0); }
     /**
-     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
-     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated amount is the target
+     *        AND the ceiling (#1056); it never conjures stock that is not on the ground, nor room in a full pack.
      */
     @Transactional
     public int gatherPlantFiber(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome) || "MOUNTAIN".equals(biome)) return 0; // No suitable fiber here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("WETLAND".equals(biome)?3:2)+extra, asked), capacityHeadroomUnits(chronicle,"plant_fiber"));
+        int desired=Math.min(wanted(("WETLAND".equals(biome)?3:2)+extra, asked), capacityHeadroomUnits(chronicle,"plant_fiber"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"plant_fiber",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Plant fiber bundle',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'plant_fiber','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
         assertCarryCapacity(chronicle);
         return count;
     }
+    /**
+     * HOW MANY THE HANDS REACH FOR (#1056). With nothing said, what this ground usually gives a gatherer of
+     * this skill. With a number said, that number, whether it is above or below the usual. This used to be
+     * {@code max(usual, asked)}, so "gather one loose field stone" carried off two: it spent the ground's
+     * stock and loaded the back with a stone nobody wanted. Skill and tools make the work quicker and surer.
+     * They do not make a careful person take more than they meant to.
+     */
+    static int wanted(int usual, int asked) {
+        return asked > 0 ? asked : usual;
+    }
     @Transactional
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt) { return gatherFieldStones(chronicle, location, occurredAt, 0); }
     @Transactional
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherFieldStones(chronicle, location, occurredAt, extra, 0); }
     /**
-     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
-     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated amount is the target
+     *        AND the ceiling (#1056); it never conjures stock that is not on the ground, nor room in a full pack.
      */
     @Transactional
     public int gatherFieldStones(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No loose stone here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
+        int desired=Math.min(wanted(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"field_stone",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Field stone',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'field_stone','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
@@ -97,14 +107,14 @@ public class PhysicalItemService {
     @Transactional
     public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra) { return gatherDryBranches(chronicle, location, occurredAt, extra, 0); }
     /**
-     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated target raises what
-     *        the hands reach for; it never conjures stock that is not on the ground, nor room in a full pack.
+     * @param asked how many the player SAID, or 0 when they did not say (#989). A stated amount is the target
+     *        AND the ceiling (#1056); it never conjures stock that is not on the ground, nor room in a full pack.
      */
     @Transactional
     public int gatherDryBranches(UUID chronicle, UUID location, Instant occurredAt, int extra, int asked) {
         String biome=jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?",String.class,location);
         if ("OCEAN".equals(biome)) return 0; // No branches here; resolves as a graceful empty-handed attempt.
-        int desired=Math.min(Math.max(("MOUNTAIN".equals(biome)?1:2)+extra, asked), capacityHeadroomUnits(chronicle,"dry_branch"));
+        int desired=Math.min(wanted(("MOUNTAIN".equals(biome)?1:2)+extra, asked), capacityHeadroomUnits(chronicle,"dry_branch"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"dry_branch",desired,occurredAt);
         for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Dry branch',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'dry_branch','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED','{}'::jsonb)",id);} assertCarryCapacity(chronicle); return count;
