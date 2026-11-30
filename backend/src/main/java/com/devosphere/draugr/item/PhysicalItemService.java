@@ -121,16 +121,85 @@ public class PhysicalItemService {
     }
 
     /**
+     * A GROUND SEARCH THAT NAMES FOOD (#1058). Not a list of foods — a list of ways to say "something to
+     * eat", which is a far smaller and more stable set than the catalogue it would otherwise have to track.
+     */
+    private static final java.util.regex.Pattern SOMETHING_TO_EAT_ON_THE_GROUND = java.util.regex.Pattern.compile(
+        "\\b(?:edible|eatable|food|foodstuff|something to eat|anything to eat|nourishment|forage|"
+      + "nuts?|mast|acorns?|tubers?|roots? to eat|edible roots?|berries|berry|greens|fungi|mushrooms?)\\b");
+
+    /**
+     * ...unless the sentence names what it wants off the ground outright. `gather bark and any nuts` is a
+     * bark request with a word about food in it, and the keyword chain below is the right answer to it: the
+     * food branch is for a search whose OBJECT is food, not for any sentence that mentions some.
+     */
+    private static final java.util.regex.Pattern NAMES_ITS_OWN_SCAVENGE = java.util.regex.Pattern.compile(
+        "\\b(?:leaf litter|litter|fallen leaves|tinder|bark|feather|fur|hair|reed|driftwood|deadwood|"
+      + "firewood|dry wood|windfall|branch|twig|kindling|antler|bone)\\b");
+
+    /**
      * Search the ground and natural debris for small ambient survival materials (#133): the forest-floor scavenge
      * that #192 made gatherable. The action text names what is looked for (twigs, tinder/leaf litter, loose bark,
      * shed feather/fur, driftwood, reeds); with no hint it yields the biome's default litter. A low, opportunistic
      * yield — this is combing the ground, not harvesting a stand. Reeds want a wet margin; OCEAN has no ground.
+     *
+     * <p>A search whose OBJECT is food goes to {@code gatherPlant} instead, and comes back empty-handed and
+     * honest where there is nothing in season (#1058) — the biome default below is fuel, and fuel is not an
+     * answer to a request for something to eat.
      */
     @Transactional
     public String[] forageGround(UUID chronicle, UUID location, String text, Instant at) {
         String biome = jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?", String.class, location);
         if (biome == null || "OCEAN".equals(biome)) return new String[]{"FAILED", "There is no ground to comb here — only open water."};
         String v = text.toLowerCase(java.util.Locale.ROOT);
+
+        // A SEARCH FOR SOMETHING TO EAT IS NOT SATISFIED BY FIREWOOD (#1058).
+        //
+        // The keyword chain below names litter, bark, feathers, fur, reeds, wood, twigs, antler and bone, and
+        // then DEFAULTS by biome — forest to dry twig. So
+        // `search the forest floor for edible roots, fallen sound nuts, and food that remains available in
+        // winter` matched none of them, fell to the default, and answered "You comb the ground and gather up
+        // dry twig — 3 to hand", SUCCEEDED. The Chronicle was weak and urgently needed nutrition; it was
+        // handed kindling and told the search had worked.
+        //
+        // What a food-constrained search wants is the edible forage this ground carries in this season, which
+        // is gatherPlant's whole subject — so the question goes there rather than being answered twice. And
+        // when there is nothing, it SAYS there is nothing, naming the season: an honest empty-handed winter
+        // is a true answer and a bundle of twigs is not. gatherPlant prefers a FOOD drop and skips anything
+        // poisonous, which is also the ticket's "do not collect the excluded fungi".
+        if (SOMETHING_TO_EAT_ON_THE_GROUND.matcher(v).find() && !NAMES_ITS_OWN_SCAVENGE.matcher(v).find()) {
+            // The edible thing this ground actually carries NOW, named so that gatherPlant takes that and not
+            // whatever the plant it picks happens to yield first. A stand recorded here comes before the
+            // biome's general growth, and a plant whose only food is out of season does not qualify at all —
+            // which is the difference between "there is nothing to eat" and gatherPlant's own "nothing here
+            // is ready to take", a sentence about a plant the Chronicle never asked for.
+            String edible = jdbc.query(
+                "SELECT i.display_name FROM flora_definition fd " +
+                "  JOIN flora_drop d ON d.flora_key = fd.flora_key " +
+                "  JOIN item_definition i ON i.item_key = d.item_key " +
+                " WHERE i.category = 'FOOD' AND NOT fd.is_poisonous " +
+                "   AND (d.season IS NULL OR d.season = ?) " +
+                "   AND (EXISTS (SELECT 1 FROM chunk_flora cf WHERE cf.chunk_id = ? " +
+                "                 AND cf.flora_key = fd.flora_key AND cf.quantity > 0) " +
+                "        OR fd.biome_affinity ILIKE ?) " +
+                " ORDER BY EXISTS (SELECT 1 FROM chunk_flora cf WHERE cf.chunk_id = ? " +
+                "                   AND cf.flora_key = fd.flora_key AND cf.quantity > 0) DESC, i.display_name " +
+                " LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null,
+                seasonOf(at), location, "%" + biome + "%", location);
+            if (edible == null)
+                return new String[]{"FAILED", "You go over the ground for anything that can be eaten, turning "
+                    + "the litter and the leaf mould, and there is nothing on it in " + seasonOf(at).toLowerCase()
+                    + " — no root worth digging, no sound nut, nothing still holding. This ground has fuel on "
+                    + "it and no food."};
+            String[] gathered = gatherPlant(chronicle, location, text + " " + edible.toLowerCase(), at);
+            if ("SUCCEEDED".equals(gathered[0])) return gathered;
+            // It was there to be found and the gathering still came to nothing — say that about FOOD, rather
+            // than passing out a sentence about a plant the Chronicle did not name.
+            return new String[]{"FAILED", "You go over the ground for something to eat and come up with "
+                + "nothing you would put in your mouth."};
+        }
+
         String key, name;
         if (v.contains("leaf litter") || v.contains("litter") || v.contains("fallen leaves") || v.contains("tinder")) { key = "fallen_leaf_litter"; name = "Fallen leaf litter"; }
         else if (v.contains("bark")) { key = "loose_bark_strip"; name = "Loose bark strip"; }
@@ -2723,11 +2792,19 @@ public class PhysicalItemService {
             if (phrase == null || phrase.length() < 4 || phrase.length() < longest) continue;
             // The plural a person says, including the one that is not an s (#37): the catalogue holds a
             // plantain LEAF and nobody asks for plantain leafs.
-            String irregular = phrase.endsWith("f") ? phrase.substring(0, phrase.length() - 1) + "ves"
-                             : phrase.endsWith("fe") ? phrase.substring(0, phrase.length() - 2) + "ves"
-                             : phrase.endsWith("s") || phrase.endsWith("sh") || phrase.endsWith("ch") ? phrase + "es" : null;
+            //
+            // ASKED OF pluralOf, WHICH IS THE ONE READER OF THIS QUESTION (#1057). The three rules written out
+            // here were a second, poorer copy of it, and the rule they were missing is the one the catalogue
+            // needs most: a consonant and a y turn to IES. "hawthorn berry" pluralised to "hawthorn berrys",
+            // so `gather ripe hawthorn berries` matched the DROP name not at all, fell back to the shorter
+            // "hawthorn" — the flora, which names no drop — and took whatever hawthorn yields in winter.
+            // That is hawthorn THORN. The player asked for food and was handed two thorns, and the eating
+            // step behind it failed for want of berries. Thirteen of the fourteen y-ending item names in this
+            // catalogue are berries, which is the food a player gathers by the handful and so almost always
+            // names in the plural.
+            String plural = pluralOf(phrase);
             if ((" " + lower + " ").contains(" " + phrase + " ") || (" " + lower + " ").contains(" " + phrase + "s ")
-                || (irregular != null && (" " + lower + " ").contains(" " + irregular + " "))) {
+                || (" " + lower + " ").contains(" " + plural + " ")) {
                 if (phrase.length() > longest) { spokenAll.clear(); longest = phrase.length(); }
                 spokenAll.add(word);
             }
@@ -2800,6 +2877,37 @@ public class PhysicalItemService {
 
         if (drops.isEmpty()) {
             return new String[]{"FAILED", "You find the plant but nothing here is ready to take — wrong season or nothing ripe."};
+        }
+
+        // THE PART THAT WAS ASKED FOR IS NOT INTERCHANGEABLE WITH THE PLANT'S OTHER PARTS (#1057).
+        //
+        // A hawthorn yields berries in autumn and thorns all year. Asked for berries in winter, this fell
+        // through the drop preferences below — the named drop is absent, so "a drop carrying the plant's own
+        // name" won — and gathered two hawthorn THORN, reported as a success in the same even voice as a true
+        // answer. The eating step behind it then failed for want of berries, and three further steps were
+        // lost with it. An honest out-of-season refusal would have been fine; replacing food with thorns is
+        // the defect.
+        //
+        // So a named part that this plant cannot give now is a refusal, and the refusal says what the plant
+        // DOES carry — the ticket's "alternative products may be suggested, not silently substituted". Only
+        // when the Chronicle named a part of THIS plant: a drop named off some other flora has nothing to say
+        // about this one.
+        if (wantedDrop != null && floraKey.equals(spokenFlora)
+                && drops.stream().noneMatch(d -> wantedDrop.equals(d.get("item_key")))) {
+            boolean thePlantHasItAtAll = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM flora_drop WHERE flora_key=? AND item_key=?)",
+                Boolean.class, floraKey, wantedDrop));
+            String asked = jdbc.queryForObject(
+                "SELECT lower(display_name) FROM item_definition WHERE item_key=?", String.class, wantedDrop);
+            String instead = jdbc.queryForObject(
+                "SELECT lower(i.display_name) FROM item_definition i WHERE i.item_key=? ", String.class,
+                drops.get(0).get("item_key"));
+            String plant = floraKey.replace("_", " ");
+            return new String[]{"FAILED", thePlantHasItAtAll
+                ? "You look the " + plant + " over, but there is no " + asked + " on it at this season. What it "
+                  + "carries now is " + instead + ", and that is not what you asked for."
+                : "You look the " + plant + " over, but it bears no " + asked + " at all. What it carries is "
+                  + instead + "."};
         }
 
         // The drop the Chronicle NAMED, where they named one (#37). Meadow grass yields dry grass, green grass,
