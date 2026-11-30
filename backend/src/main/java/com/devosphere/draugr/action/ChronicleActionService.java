@@ -609,6 +609,13 @@ public class ChronicleActionService {
         // thirty-five and burned out twenty-five minutes short, and `check the fire` on the very next action
         // found it banked with an hour and a half still in it. The arithmetic was sound and the input was not.
         int hearthFuelBeforeTheNight = intent == Intent.SLEEP ? fire.fuelMinutesHere(chronicle.location()) : 0;
+        // AND THE SLEEP DECLARES ITSELF BEFORE THE SPAN RUNS (#1050), captured here for exactly the reason
+        // the hearth above is: the next line advances the clock by the whole night, and the physiology tick
+        // at its end has no way to know those hours were slept. It charged them as wakefulness and the SLEEP
+        // branch below then paid a night's recovery against that charge — half of every night spent undoing
+        // it, and Chronicle 57 still Sleep deprived at 50.52 hours after three full sheltered nights.
+        // advanceTo reads this window and accrues debt for the AWAKE part of its span only.
+        if (intent == Intent.SLEEP) physiology.sleepingThrough(chronicle.id(), ticks.current().simulatedAt(), minutes);
         Instant resolvedAt = ticks.advanceBy(Duration.ofMinutes(minutes)).simulatedAt();
         // A BODY THAT DID NOT LIVE THROUGH THE SPAN DOES NOT DO THE ACT (#884). The clock has just run the whole
         // span, and the physiology tick at its end is where every death lands — and where a dead Chronicle's
@@ -813,7 +820,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int askedFibre=howManyAsked(text,12,"fibre","fiber"); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=statedCountOf(text,12,FIBRE_WORDS); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -821,9 +828,9 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int askedStones=howManyAsked(text,12,"stone","rock"); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+            int askedStones=statedCountOf(text,12,STONE_WORDS); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
         else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=howManyAsked(text,12,"branch","firewood","dry wood","deadwood","windfall"); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=statedCountOf(text,12,WOOD_WORDS); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
         else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
@@ -3983,8 +3990,14 @@ public class ChronicleActionService {
         //
         // The fire-TOOL crafts run earlier and keep their sentences (a fire kit, a tinder bundle, a fire bow);
         // the pit is excluded by name here because BUILD_FIRE_PIT is claimed later, in the legacy rule.
+        // AND "fire-heated" IS NOT A FIRE (#1063). word() treats the hyphen as a boundary, so
+        // `make a fire-heated stone by placing a field stone among the hot coals` satisfied make + fire and
+        // was answered by crouching to light one — reported as an ember fading for want of dry fuel, to a
+        // Chronicle standing at a fire that was already burning and asking for a stone to be heated in it.
+        // See askedToLightAFireAtAll: a hyphenated fire- compound is attributive, and the sentence has to
+        // name a fire of its own for the ignition reading to be the one meant.
         if(((value.contains("start")||value.contains("make")||value.contains("kindle")||value.contains("set")
-             ||value.contains("get")||value.contains("build"))&&word(value,"fire")
+             ||value.contains("get")||value.contains("build"))&&word(value,"fire")&&askedToLightAFireAtAll(value)
             &&!value.contains("pit")&&!value.contains("firepit")&&!value.contains("hearth")&&!value.contains("ring")
             // "set fire to THEIR store" is arson against a people, which ConductService owns and prices. The
             // conduct pre-pass takes it whenever a community is in reach — but off the isle this rule would have
@@ -5736,7 +5749,18 @@ public class ChronicleActionService {
         // person with a pot and a fire says "heat the water" — which reached nothing, while the canonical form
         // already refuses perfectly ("there is no fire burning here to boil water over"). The work and its
         // refusal were both right; only the words were missing.
-        if(value.contains("boil water")||value.contains("boil the water")||value.contains("boil some water")||value.contains("heat water to a boil")||value.contains("boil it to make it safe")
+        // AND THE OBJECT CAN BE QUALIFIED (#1065). The forms above are literal, so an ordinary adjective
+        // between the verb and the noun broke all of them: `boil the collected water` resolved UNKNOWN —
+        // "You turn it over and try it two or three ways. Each one stops at the same place" — and the drink
+        // step behind it was lost, while the plain `boil water` reached the handler and refused honestly for
+        // want of a fireproof vessel. The Chronicle had just been told, in the game's own words, that it had
+        // filled a bark cup from the river. `boil the raw water in my cup` failed the same way.
+        //
+        // BOILING_WATER reads the verb and its object with whatever stands between them, so collected, raw,
+        // river, stored and in-my-cup water are all the same request. The prerequisite refusals are
+        // untouched: this only decides whether the sentence is understood, never whether it can be done.
+        if(BOILING_WATER.matcher(value).find()||BOILING_WHAT_WAS_JUST_COLLECTED.matcher(value).find()
+           ||value.contains("boil water")||value.contains("boil the water")||value.contains("boil some water")||value.contains("heat water to a boil")||value.contains("boil it to make it safe")
            ||((value.contains("heat")||value.contains("warm"))
               &&(value.contains("the water")||value.contains("some water")||value.contains("water in the")
                  ||value.contains("water up")))
@@ -7883,6 +7907,48 @@ public class ChronicleActionService {
     }
 
     /** The other ways of saying "put on what I have" (#37) — a closed list, and none of them makes anything. */
+    /**
+     * BOILING WATER, HOWEVER THE WATER IS QUALIFIED (#1065).
+     *
+     * <p>Bounded to a single clause and to a short run of words between the verb and its object, so this
+     * reads `boil the collected water` and `boil the raw water in my cup` and does not reach across a
+     * semicolon into a sentence about something else.
+     */
+    private static final Pattern BOILING_WATER = Pattern.compile(
+        "\\b(?:boil|boils|boiled|boiling)\\b[a-z\\s]{0,30}?\\bwater\\b");
+
+    /**
+     * ...and the water just collected, named as "it" (#1065). Only where the clause itself says what the it
+     * was — collected, in a cup, in a vessel — because a bare "boil it" could be anything.
+     */
+    private static final Pattern BOILING_WHAT_WAS_JUST_COLLECTED = Pattern.compile(
+        "\\b(?:boil|boils|boiled|boiling)\\s+(?:it|this|that)\\b[a-z\\s]{0,40}?"
+      + "\\b(?:collect\\w*|cup|vessel|waterskin|skin|gourd|flask|bladder|pot)\\b");
+
+    /**
+     * FIRE USED AS A QUALIFIER IS NOT A REQUEST FOR FIRE (#1063).
+     *
+     * <p>`make a fire-heated stone by placing a field stone among the hot coals` resolved LIGHT_FIRE, and
+     * was answered with an ember fading for want of dry fuel — to a Chronicle standing at a fire that was
+     * already lit, asking for a stone to be heated in it. The ignition rules read `make` plus the word
+     * "fire" anywhere in the sentence, and in "fire-heated" the word is not the object of the verb: it is
+     * describing the stone.
+     *
+     * <p>A hyphenated fire- compound is always attributive — fire-heated, fire-hardened, fire-dried,
+     * fire-cured — so where the sentence uses one and names no fire of its own, the ignition reading is not
+     * what was asked for. Position again rather than a list of compounds: the hyphen is the grammar.
+     */
+    private static final Pattern FIRE_AS_A_QUALIFIER = Pattern.compile("\\bfire-[a-z]+");
+
+    private static boolean askedToLightAFireAtAll(String value) {
+        if (!FIRE_AS_A_QUALIFIER.matcher(value).find()) return true;
+        // Unless the sentence ALSO names a fire in its own right — `light a fire and make a fire-hardened
+        // point` is both acts, and the ignition half is real.
+        String withoutTheCompound = FIRE_AS_A_QUALIFIER.matcher(value).replaceAll(" ");
+        return word(withoutTheCompound, "fire") || withoutTheCompound.contains("flame")
+            || withoutTheCompound.contains("blaze") || withoutTheCompound.contains("tinder");
+    }
+
     private static boolean coveringUpWithWhatIsOnHand(String value) {
         return value.contains("layer up")||value.contains("wrap up warm")
             ||value.contains("wrap myself")||value.contains("cover my head")
@@ -9347,54 +9413,55 @@ public class ChronicleActionService {
      * counting — "2 hours", "3 metres" — since those say how long or how far, not how many.
      */
     static int howManyAsked(String text, int cap) {
-        if (text == null) return 1;
-        String v = text.toLowerCase(Locale.ROOT);
-        java.util.regex.Matcher m = java.util.regex.Pattern
-            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+"
-                   + "(?!hour|hours|minute|minutes|day|days|metre|metres|meter|meters|pace|paces|step|steps|time|times)"
-                   + "([a-z]+)")
-            .matcher(v);
-        if (!m.find()) return 1;
-        String n = m.group(1);
-        int asked = SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
-        return Math.max(1, Math.min(cap, asked));
+        return Math.max(1, statedCount(text, cap));
     }
 
     /**
-     * AND THE NUMBER THAT BELONGS TO THIS RESOURCE, not the first one in the sentence (#1052).
+     * HOW MANY THE SENTENCE SAID, or 0 when it named no number at all (#1056).
      *
-     * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
-     * resolved as a single GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the
-     * first number in the sentence, which belonged to the branches. The player asked for three of one thing
-     * and got four of another, and the narration reported the four as though they had been asked for.
-     *
-     * <p>A quantity belongs to the noun it stands in front of. The sentence is cut into the segments a person
-     * separates objects with — commas, semicolons, "and" — and the number is read from the segment that names
-     * THIS resource. A segment that names it with no number asked for one of it, which is the same default a
-     * bare `gather plant fibre` has always had.
-     *
-     * <p>Where the sentence names the resource nowhere, this falls back to {@link #howManyAsked(String,int)}
-     * unchanged — a single-resource request like `gather 4 branches` reaches the branch handler through a
-     * resource word it may not literally contain ("gather some firewood"), and those must keep working
-     * exactly as they do.
-     *
-     * <p><b>This is half of #1052.</b> It stops a quantity being transferred between objects. The other half
-     * — a coordinated request becoming SEVERAL resource goals instead of one, so the branches and the stones
-     * are actually gathered too — is a change to how a submission is planned rather than to how a handler
-     * reads it, and is left on the ticket.
+     * <p>{@link #howManyAsked} answers 1 both for "gather one loose field stone" and for "gather field
+     * stones", so a gatherer could not tell a player who asked for exactly one from a player who left the
+     * amount to the ground, and it handed the asker of one the default two. A gather needs the difference:
+     * an unsaid amount takes what the ground usually gives, and a said amount is the target and the ceiling.
+     * "A single stone" is a said amount too.
      */
-    static int howManyAsked(String text, int cap, String... resourceWords) {
-        if (text == null) return 1;
+    static int statedCount(String text, int cap) {
+        if (text == null) return 0;
         String v = text.toLowerCase(Locale.ROOT);
-        for (String segment : v.split("\\s*(?:[,;]|\\band\\b)\\s*")) {
-            boolean namesThisOne = false;
-            for (String word : resourceWords)
-                if (segment.contains(word)) { namesThisOne = true; break; }
-            if (!namesThisOne) continue;
-            // Its own segment decides it, number or no number: a named object with no count is one of it.
-            return howManyAsked(segment, cap);
-        }
-        return howManyAsked(v, cap);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|single)\\s+"
+                   + "(?!hour|hours|minute|minutes|day|days|metre|metres|meter|meters|pace|paces|step|steps|time|times)"
+                   + "([a-z]+)")
+            .matcher(v);
+        if (!m.find()) return 0;
+        return countWord(m.group(1), cap);
+    }
+
+    /** The words a gather of each kind is counted in (#1056). Word starts, so plurals come free. */
+    static final String STONE_WORDS = "stone|rock|cobble|pebble|boulder";
+    static final String WOOD_WORDS = "branch|stick|wood|length|log|twig|bough|limb|kindling|deadfall|faggot";
+    static final String FIBRE_WORDS = "fib|bundle|handful|strand|plant|stem|nettle|grass|reed|rush|bark";
+
+    /**
+     * HOW MANY OF <em>THIS</em> THE SENTENCE SAID, or 0 (#1056). Only a number that counts the gathered
+     * thing itself is read, with up to three describing words between ("one loose field stone", "four dry
+     * branches"). Now that a stated amount is a ceiling, "gather stones for one fire pit" must not become
+     * one stone: there the one counts a fire pit, so the amount is unsaid.
+     *
+     * @param nounStems a regex alternation of word starts naming the thing, e.g. {@code "stone|rock"}
+     */
+    static int statedCountOf(String text, int cap, String nounStems) {
+        if (text == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|single)\\s+"
+                   + "(?:[a-z-]+\\s+){0,3}?(?:" + nounStems + ")")
+            .matcher(text.toLowerCase(Locale.ROOT));
+        return m.find() ? countWord(m.group(1), cap) : 0;
+    }
+
+    private static int countWord(String n, int cap) {
+        int asked = "single".equals(n) ? 1 : SPELLED_OUT.containsKey(n) ? SPELLED_OUT.get(n) : Integer.parseInt(n);
+        return Math.max(0, Math.min(cap, asked));
     }
 
     /**

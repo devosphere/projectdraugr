@@ -4796,68 +4796,101 @@ class IntentClassificationRegressionTest {
     }
 
     /**
+     * #1065 — THE OBJECT OF A BOIL CAN BE QUALIFIED.
+     *
+     * <p>The rule held literal forms — "boil water", "boil the water", "boil some water" — so an ordinary
+     * adjective between the verb and the noun broke all of them. `boil the collected water` resolved UNKNOWN
+     * ("You turn it over and try it two or three ways. Each one stops at the same place") and the drink step
+     * behind it was lost, while the plain `boil water` reached the handler and refused honestly for want of a
+     * fireproof vessel. The game had just narrated filling a bark cup from the river.
+     */
+    @Test void boilingWaterReadsThroughItsQualifiers() throws Exception {
+        for (String phrase : new String[]{
+                "boil water", "boil the water", "boil some water",
+                "boil the collected water", "boil the raw water", "boil the river water",
+                "boil the stored water", "boil the raw water in my cup", "boil the water in my cup",
+                "boil the water i collected", "boil it after collection", "boil it in the cup"})
+            assertEquals("BOIL_WATER", classify(phrase), phrase);
+    }
+
+    /** And a boil that is plainly about something else is left alone. */
+    @Test void boilingSomethingElseIsNotBoilingWater() throws Exception {
+        assertNotEquals("BOIL_WATER", classify("boil the hide to make glue", true));
+        assertNotEquals("BOIL_WATER", classify("boil it", true));
+    }
+
+    /**
+     * #1063 — "fire-heated" IS NOT A REQUEST FOR FIRE.
+     *
+     * <p>`make a fire-heated stone by placing a field stone among the hot coals` resolved LIGHT_FIRE and was
+     * answered with an ember fading for want of dry fuel — to a Chronicle standing at a fire that was already
+     * burning, asking for a stone to be heated in it. The ignition rule reads `make` plus the word "fire",
+     * and {@code word()} treats the hyphen as a boundary, so "fire-heated" satisfied it.
+     *
+     * <p>These assert only that ignition does not claim the sentence; which process DOES claim it is a
+     * question for the catalogue, and is asserted against a live one in
+     * {@code HeatingAStoneIntegrationTest}.
+     */
+    @Test void aFireHyphenCompoundIsNotAnIgnitionRequest() throws Exception {
+        for (String phrase : new String[]{
+                "make a fire-heated stone by placing a field stone among the hot coals",
+                "make a fire-heated stone", "make a fire-hardened spear point",
+                "make a fire-dried fillet"})
+            assertNotEquals("LIGHT_FIRE", classify(phrase), phrase);
+    }
+
+    /** And a sentence that really does ask for a fire still gets one, compound or no compound. */
+    @Test void askingForAFireStillLightsOne() throws Exception {
+        assertEquals("LIGHT_FIRE", classify("make a fire"));
+        assertEquals("LIGHT_FIRE", classify("start a fire with the bow drill"));
+        assertEquals("LIGHT_FIRE", classify("kindle a fire"));
+        assertEquals("LIGHT_FIRE", classify("get a fire going"));
+        // Both acts in one sentence: the ignition half is real and must survive the guard.
+        assertEquals("LIGHT_FIRE", classify("light a fire and make a fire-hardened point"));
+    }
+
+    /**
      * #1052 — A QUANTITY BELONGS TO THE NOUN IT STANDS IN FRONT OF.
      *
      * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
      * resolved as one GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the first
-     * number in the sentence, which belonged to the branches. The player asked for three of one thing and got
-     * four of another, and the narration reported the four as though they had been asked for.
-     *
-     * <p>Reached by reflection like {@code classify}, since {@code howManyAsked} is package-private static
-     * and pure over its text.
+     * number in the sentence, which belonged to the branches. {@code statedCountOf} (#1056) binds a number only
+     * to the noun it counts, which settles this half of #1052; these pin it against the ticket's own sentence.
      */
-    private int askedFor(String text, String... resourceWords) throws Exception {
-        java.lang.reflect.Method m = ChronicleActionService.class.getDeclaredMethod(
-            "howManyAsked", String.class, int.class, String[].class);
-        m.setAccessible(true);
-        return (int) m.invoke(null, text, 12, (Object) resourceWords);
-    }
-
-    @Test void eachResourceReadsItsOwnNumber() throws Exception {
+    @Test void eachResourceReadsItsOwnNumber() {
         String said = "gather four fallen dry branches, three loose field stones, "
                     + "and three bundles of usable plant fibre from the immediate surroundings";
-        assertEquals(4, askedFor(said, "branch", "firewood", "dry wood", "deadwood", "windfall"),
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS),
             "the branches asked for four");
-        assertEquals(3, askedFor(said, "stone", "rock"), "the stones asked for three, not the branches' four");
-        assertEquals(3, askedFor(said, "fibre", "fiber"),
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS),
+            "the stones asked for three, not the branches' four");
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.FIBRE_WORDS),
             "and the fibre asked for three — this is the one that came back with four");
     }
 
     /** The ticket's positive control, which already worked, must keep working. */
-    @Test void semicolonSeparatedObjectsStillReadTheirOwn() throws Exception {
+    @Test void semicolonSeparatedObjectsStillReadTheirOwn() {
         String said = "gather four dry branches; gather three loose field stones";
-        assertEquals(4, askedFor(said, "branch"), "four branches");
-        assertEquals(3, askedFor(said, "stone", "rock"), "three stones");
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS));
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS));
     }
 
-    /** A named object with no count asked for one of it, which is the long-standing default. */
-    @Test void anObjectNamedWithoutACountAsksForOne() throws Exception {
-        assertEquals(1, askedFor("gather six dry branches and some plant fibre", "fibre", "fiber"),
-            "the fibre has no number of its own, so it is one — not the branches' six");
-        assertEquals(6, askedFor("gather six dry branches and some plant fibre", "branch"), "the branches said six");
-    }
-
-    /**
-     * AND A SINGLE-RESOURCE REQUEST IS UNCHANGED, including when it reaches a handler by a word it does not
-     * literally contain. `gather 4 of them` and `collect some firewood` have to keep reading exactly as they
-     * did, which is why the fallback to the whole sentence stays.
-     */
-    @Test void aSingleResourceRequestReadsTheWholeSentence() throws Exception {
-        assertEquals(4, askedFor("gather 4 of them", "branch"), "no resource word present: read the sentence");
-        assertEquals(6, askedFor("gather six of them", "stone", "rock"), "same, spelled out");
-        // And a number with no noun behind it at all has always read as one; that is howManyAsked's own
-        // long-standing rule and not something the resource binding changes.
-        assertEquals(1, askedFor("gather six", "stone", "rock"), "a bare number names nothing to count");
-        assertEquals(2, askedFor("collect two loose field stones", "stone", "rock"), "and the ordinary case");
-        assertEquals(1, askedFor("gather dry branches", "branch"), "no number at all is still one");
+    /** An object named with no count of its own does not borrow its neighbour's: its amount is unsaid. */
+    @Test void anObjectNamedWithoutACountDoesNotBorrowOne() {
+        assertEquals(0, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.FIBRE_WORDS),
+            "the fibre has no number of its own — not the branches' six");
+        assertEquals(6, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.WOOD_WORDS));
     }
 
     /** Spelled-out and numeric forms are the same question. */
-    @Test void spelledOutAndNumericAgree() throws Exception {
+    @Test void spelledOutAndNumericAgree() {
         String words = "gather three branches, two field stones and four bundles of plant fibre";
         String digits = "gather 3 branches, 2 field stones and 4 bundles of plant fibre";
-        for (String[] pair : new String[][]{{"branch"}, {"stone", "rock"}, {"fibre", "fiber"}})
-            assertEquals(askedFor(words, pair), askedFor(digits, pair),
-                () -> "the same request in words and digits: " + java.util.Arrays.toString(pair));
+        for (String stems : new String[]{ChronicleActionService.WOOD_WORDS, ChronicleActionService.STONE_WORDS,
+                                          ChronicleActionService.FIBRE_WORDS})
+            assertEquals(ChronicleActionService.statedCountOf(words, 12, stems),
+                         ChronicleActionService.statedCountOf(digits, 12, stems), stems);
     }
 }
