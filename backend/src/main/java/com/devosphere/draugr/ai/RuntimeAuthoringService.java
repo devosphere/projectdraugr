@@ -183,7 +183,7 @@ public class RuntimeAuthoringService {
             "requires_fire, requires_water, duration_minutes, domain_key, keywords, narration, category_key, review_state, discovered_by_chronicle_id) " +
             "VALUES (?, ?, ?, ?, ?, ?, FALSE, FALSE, 30, ?, ?, ?, ?, 'VERIFIED', ?) ON CONFLICT (process_key) DO NOTHING",
             pk, trunc(draft.processKey(), 118), outKey, Math.max(1, draft.outputQty()), Math.max(1, draft.outputQty()),
-            tool, domain, trunc(draft.keywords(), 200), draft.narration() == null ? "You work it into shape." : draft.narration(),
+            tool, domain, trunc(keywordsThatStealNoVerb(draft.keywords()), 200), draft.narration() == null ? "You work it into shape." : draft.narration(),
             draft.category() == null ? "PROCESS" : draft.category(), chronicle);
 
         // Register each new item's acquisition path so the world stays auditor-consistent — every
@@ -211,4 +211,43 @@ public class RuntimeAuthoringService {
     }
 
     private static String trunc(String s, int max) { return s == null ? null : (s.length() <= max ? s : s.substring(0, max)); }
+
+    /**
+     * VERBS THE GAME ALREADY OWNS, which an authored keyword may never claim (#988, found via #1012).
+     *
+     * <p>Everything else this method writes is scoped per Chronicle so it cannot collide with canonical data —
+     * the item keys and the process key all take a {@code _c<8 hex>} suffix. The KEYWORDS were not, and they
+     * are the one field the matcher reads against the player's own words.
+     *
+     * <p>Live: a recipe authored for Chronicle 57 declared a keyword that took the bare request {@code Fish.}
+     * and answered it by asking for bark strips. The suite could never have caught it — it holds the Java
+     * intents against the ASSEMBLY keywords, and audits the 2,157 CATALOGUED ones, and a row written at
+     * runtime by definition did not exist when either ran.
+     *
+     * <p>These are the whole-sentence verbs a person says when they mean the act and nothing else. A mechanic
+     * that cannot be named without taking one of them has not been named clearly enough.
+     */
+    private static final java.util.Set<String> VERBS_THE_GAME_OWNS = java.util.Set.of(
+        "fish", "hunt", "eat", "drink", "sleep", "rest", "wait", "listen", "look", "observe", "build",
+        "make", "craft", "gather", "collect", "dig", "cut", "chop", "light", "bank", "feed", "cook",
+        "boil", "wash", "drop", "equip", "wear", "store", "travel", "walk", "move", "search", "read",
+        "write", "smell", "measure", "repair", "mend", "tame", "milk", "shear", "plant", "sow", "harvest");
+
+    /**
+     * Drop any drafted keyword that is a bare verb the game already owns, keeping the rest.
+     *
+     * <p>Dropped rather than refused: the mechanic itself passed physics and plausibility, and the other
+     * keywords still reach it. Losing one word is a narrower loss than losing the discovery — and a keyword
+     * that would have stolen "eat" was never going to reach this process anyway, only away from another.
+     */
+    static String keywordsThatStealNoVerb(String keywords) {
+        if (keywords == null || keywords.isBlank()) return keywords;
+        java.util.List<String> kept = new java.util.ArrayList<>();
+        for (String k : keywords.split(",")) {
+            String word = k.trim().toLowerCase(java.util.Locale.ROOT);
+            if (word.isEmpty() || VERBS_THE_GAME_OWNS.contains(word)) continue;
+            kept.add(k.trim());
+        }
+        return String.join(",", kept);
+    }
 }
