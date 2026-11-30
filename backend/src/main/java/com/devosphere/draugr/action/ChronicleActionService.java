@@ -500,6 +500,17 @@ public class ChronicleActionService {
                     : mount != null ? Math.max(10, (int) Math.round(travel.distance() * travel.minutesPerChunk()
                                                                     * (RIDDEN_MINUTES_PER_DISTANCE / (double) FLAT_MINUTES_PER_DISTANCE)))
                                     : Math.max(15, travel.distance() * travel.minutesPerChunk()))
+                // ONE TILE IS ONE TILE, WHOEVER ASKS FOR IT (#1042). MOVE took a flat thirty minutes from its
+                // activity card while TRAVEL crossed the same ground by terrain_going, so the two paths
+                // disagreed about the identical journey — and in both directions:
+                //
+                //   grassland   `move west` 30 min   vs  `travel to ...` 15 min   (twice as dear)
+                //   wetland     `move west` 30 min   vs  `travel to ...` 36 min   (cheaper than wading is)
+                //
+                // A player making short out-and-back supply trips by compass paid double over open meadow and
+                // was undercharged for a fen. Both now read the one table, so equivalent journeys cost the
+                // same however they were asked for, which is #1042's second requirement.
+                : intent == Intent.MOVE ? goingOfTheStep(chronicle.location(), text)
                 : durationFor(text, intent));
         // A completed tool shed at the settlement keeps tools and made stock to hand and out of the weather, so a
         // Chronicle no longer opens each fabrication or repair by hunting for what they need — the setting-up is
@@ -1992,6 +2003,37 @@ public class ChronicleActionService {
         if (NOT_A_NAME.contains(raw.toLowerCase(Locale.ROOT))) return null;
         return raw.length() > 60 ? raw.substring(0, 60).trim() : raw;
     }
+    /**
+     * HOW LONG ONE STEP TAKES, read from the country it crosses (#1042).
+     *
+     * <p>MOVE took a flat thirty minutes from its activity card while TRAVEL crossed the same ground by
+     * {@code terrain_going}, so the two paths disagreed about the identical journey — and in both directions:
+     * over grassland a compass step cost twice what travelling cost, and over a fen it cost less than wading
+     * actually does. A player making short out-and-back supply trips by bearing paid the difference.
+     *
+     * <p>THE GOING OF THE GROUND YOU ARE ENTERING, which is where the effort is spent. Where the step leaves
+     * the map, or no bearing was stated, the card's own figure stands — there is no ground to read.
+     *
+     * <p>WHAT A TILE IS (#1042's first requirement). These minutes now carry a stated meaning: <b>one tile is
+     * one kilometre.</b> That is not a number invented to rationalise the table — it is read OUT of it.
+     * Grassland is 15 minutes, and 1 km in 15 minutes is 4 km/h, which is an ordinary walking pace over open
+     * ground. Every other row then falls out as a real speed: temperate forest 22 minutes is 2.7 km/h through
+     * undergrowth, wetland 36 is 1.7 km/h wading, mountain 40 is 1.5 km/h climbing, ocean 60 is 1 km/h in the
+     * water. A kilometre is also the right order for a chunk that holds a whole camp, a stand of willow and a
+     * stretch of river bank without them being on top of one another.
+     */
+    private int goingOfTheStep(UUID from, String action) {
+        Direction direction = Direction.from(action);
+        if (direction == null) return durationFor(action, Intent.MOVE);
+        Integer going = jdbc.query(
+            "SELECT g.minutes_per_chunk FROM world_chunk current " +
+            " JOIN world_chunk next ON next.world_id=current.world_id " +
+            "   AND next.grid_x=current.grid_x+? AND next.grid_y=current.grid_y+? " +
+            " JOIN terrain_going g ON g.biome = next.biome WHERE current.id = ?",
+            rs -> rs.next() ? rs.getInt(1) : null, direction.dx, direction.dy, from);
+        return going == null ? durationFor(action, Intent.MOVE) : Math.max(5, going);
+    }
+
     private String move(ActiveChronicle chronicle, String action, UUID actionId, Instant occurredAt) {
         Direction direction = Direction.from(action);
         String said = action.toLowerCase(Locale.ROOT);
