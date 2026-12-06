@@ -56,7 +56,10 @@ INSERT INTO process_subject (process_key, subject_term) VALUES
     ('cut_green_branches','fresh branch'), ('cut_green_branches','fresh branches'),
     ('cut_green_branches','live branch'), ('cut_green_branches','green wood'),
     ('cut_green_branches','fresh wood'), ('cut_green_branches','withies'),
-    ('cut_green_branches','sappy branch')
+    ('cut_green_branches','sappy branch'), ('cut_green_branches','living branch'),
+    -- The sapling is what this recipe works ON, so the two phrases that name only it ("trim the sapling",
+    -- "cut the sapling into branches") need it as a subject or the gate refuses them (the phrase-keyword guard).
+    ('cut_green_branches','sapling')
 ON CONFLICT DO NOTHING;
 
 -- AND THE GREEN BRANCH HAS SOMEWHERE TO GO, or it would be a token in its turn. Withy rope is plaited from
