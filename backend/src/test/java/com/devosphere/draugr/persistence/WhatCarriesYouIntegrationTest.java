@@ -7,8 +7,10 @@ import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -69,6 +71,24 @@ class WhatCarriesYouIntegrationTest {
     @Autowired PhysicalItemService items;
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
+
+    /**
+     * June midday, held for each test and put back after. The shared clock is seeded from the real date, and in
+     * December the walk out left the rider frozen to death before the horseback leg was measured. The season is
+     * noise here: this class measures the journey, not the weather.
+     */
+    private Timestamp clockBefore;
+
+    @BeforeEach
+    void inSummer() {
+        clockBefore = jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1", Timestamp.class);
+        jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", Timestamp.from(Instant.parse("2031-06-10T12:00:00Z")));
+    }
+
+    @AfterEach
+    void restoreClock() {
+        if (clockBefore != null) jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", clockBefore);
+    }
 
     private void world() {
         if (worldGenesis.current() == null) {
