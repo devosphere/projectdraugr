@@ -461,16 +461,21 @@ public class PhysicalItemService {
      * the infusion, goat milk, maple sap -- could be reached by {@code eat} and by nothing else. The player
      * had brewed the thing and then been told it did not exist.
      *
-     * <p>Read from the declared water content rather than a list of keys, and deliberately NOT matching the
-     * plain waters (nought kilocalories), which have their own path and their own prose about boiling,
-     * filtering and the risk of a careless gulp.
+     * <p>Read from the food's DECLARED FORM rather than a list of keys — and no longer from how wet it is
+     * (#1059). This asked {@code water_percent >= 80 AND kcal_per_100g > 0}, which takes in a bilberry at
+     * 85% and fermented vegetables at 90%, so `drink the bilberry` was a request for a beverage. eatProse
+     * asked the same question twenty lines of SQL away at a threshold of 85, and the two could not agree;
+     * V496 made form a column so there is one answer to it.
+     *
+     * <p>Still deliberately NOT matching the plain waters (nought kilocalories), which have their own path
+     * and their own prose about boiling, filtering and the risk of a careless gulp.
      */
     public String aNamedDrinkInReach(UUID chronicle, String lowerText) {
         String named = namedFoodInReach(chronicle, lowerText);
         if (named == null) return null;
         return Boolean.TRUE.equals(jdbc.queryForObject(
             "SELECT EXISTS (SELECT 1 FROM food_nourishment WHERE item_key = ? "
-            + "  AND water_percent >= 80 AND kcal_per_100g > 0)", Boolean.class, named)) ? named : null;
+            + "  AND physical_form = 'LIQUID' AND kcal_per_100g > 0)", Boolean.class, named)) ? named : null;
     }
 
     public String anyFoodInReach(UUID chronicle) {
