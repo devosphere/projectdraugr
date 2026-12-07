@@ -2300,14 +2300,25 @@ public class WildlifeEncounterService {
     @Transactional
     public EncounterResult checkTrap(UUID chronicle, UUID chunk, UUID action, Instant at) {
         java.util.Map<String,Object> trap = jdbc.query(
-            "SELECT object_id,trap_kind,set_at,baited_with,built_from,holding_species FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at LIMIT 1 FOR UPDATE",
+            // POTENCY IS A NUMBER AND IT WAS ONLY EVER AN ORDER BY (#1026). bait_profile prices every bait it
+            // lists — game meat 25, fish 20, fowl 18, berries 15 — and the only thing any code did with that
+            // column was sort by it to pick the strongest. What a bait is WORTH is now what it is worth.
+            "SELECT object_id,trap_kind,set_at,baited_with,built_from,holding_species, " +
+            " (SELECT bp.potency FROM bait_profile bp WHERE bp.item_key=placed_trap.baited_with) AS bait_potency " +
+            "FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at LIMIT 1 FOR UPDATE",
             rs -> {
                 if (!rs.next()) return null;
                 java.util.Map<String,Object> m = new java.util.HashMap<>();
                 m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2)); m.put("set_at", rs.getTimestamp(3).toInstant());
+                // COLUMN FOUR, WHICH NOTHING READ (#1026). baited_with was selected here and stepped over —
+                // the mapper took 1, 2, 3, 5 and 6 — so setTrap consumed a real worm out of the pack, wrote
+                // it down, told the player the set was "baited", and the bait improved nothing whatever.
+                m.put("bait", rs.getString(4));
                 java.sql.Array a = rs.getArray(5);
                 m.put("whole", a == null ? null : wholeTrapIn((String[]) a.getArray()));
                 m.put("held", rs.getString(6));
+                int potency = rs.getInt(7);
+                m.put("potency", rs.wasNull() ? 0 : potency);
                 return m;
             }, chunk);
         // A SET ALREADY HOLDING SOMETHING IS LOOKED AT, NOT RE-ROLLED (#1026). The catch is written down, so a
@@ -2379,8 +2390,8 @@ public class WildlifeEncounterService {
                     + " is untouched. Nothing in this water is small enough to go into it.");
             }
         }
-        // The longer it has stood, the likelier it has caught — up to a point.
-        int chance = (int) Math.min(70, 15 + hoursOut * 6);
+        boolean baited = trap.get("bait") != null;
+        int chance = chanceOfACatch(hoursOut, baited ? ((Number) trap.getOrDefault("potency", 0)).intValue() : 0);
         // WHETHER IT HAS CAUGHT IS A FACT ABOUT THE TRAP, NOT ABOUT LOOKING AT IT (#1026).
         //
         // This drew on action.hashCode(), and every check is a NEW action — so each look was an independent
@@ -2412,8 +2423,11 @@ public class WildlifeEncounterService {
         // The catch is WRITTEN DOWN instead. V493 gave placed_trap holding_species and held_since, so the
         // thing in the trap now exists in the world whether or not anyone is standing over it, and the
         // harvest below is a separate act against recorded state rather than a fresh roll.
-        jdbc.update("UPDATE placed_trap SET checked_at=?, holding_species=?, held_since=COALESCE(held_since,?) " +
-                    "WHERE object_id=? AND holding_species IS NULL",
+        // AND THE BAIT GOES WITH IT (#1026). Whatever walked in ate it or carried it off, so the set is
+        // unbaited from this moment — which is what gives rebaiting something to do and makes the reset act
+        // more than a cost card. Cleared in the same statement that records the catch.
+        jdbc.update("UPDATE placed_trap SET checked_at=?, holding_species=?, held_since=COALESCE(held_since,?), " +
+                    " baited_with=NULL WHERE object_id=? AND holding_species IS NULL",
             Timestamp.from(at), caught, Timestamp.from(at), trapId);
         return new EncounterResult("PARTIAL", theTrapIsHolding(kind, caught, wholeTrap));
     }
@@ -2486,11 +2500,23 @@ public class WildlifeEncounterService {
             "You reach for it and there is nothing there — the set is already empty.");
 
         takeTheCatch(chronicle, chunk, kind, caught, at);
-        jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED',destroyed_at=?,destroyed_location_id=current_location_id,destroyed_cause='TRAP_SPRUNG',current_location_id=NULL WHERE id=?", Timestamp.from(at), trapId);
+        // A PIT IS DUG GROUND, NOT SPENT MATERIALS (#1026). Every set was destroyed on being emptied, which
+        // is right for a snare — its cord is used up and its sapling sprung — and wrong for a hole. You climb
+        // down, lift the animal out, and the hole is still a hole. #1026 asks for reusable sets to be
+        // preserved and for construction not to be charged twice; a pit is the clearest case of both, and it
+        // is what gives the reset act something that is already sited and built to re-arm.
+        boolean theGroundKeepsIt = "PIT".equals(kind);
+        if (!theGroundKeepsIt)
+            jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED',destroyed_at=?,destroyed_location_id=current_location_id,destroyed_cause='TRAP_SPRUNG',current_location_id=NULL WHERE id=?", Timestamp.from(at), trapId);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'TRAP_SPRUNG',jsonb_build_object('species',?))", trapId, Timestamp.from(at), caught);
 
         long hours = Duration.between((Instant) held.get("since"), at).toHours();
         String lain = hours >= 2 ? " It has lain there " + hours + " hours." : "";
+        if (theGroundKeepsIt)
+            return new EncounterResult("SUCCEEDED","You get down into the pit, lift the " + display(caught)
+                + " out and climb back up with it." + lain + " The hole is still a hole: the cover is spoiled "
+                + "and whatever bait was in it is gone, but the digging stands, and it will take another once "
+                + "it is set over again.");
         if (wholeTrap != null) {
             String name = key2name(wholeTrap);
             items.createCarriedItem(chronicle, wholeTrap, name, at, "RECOVERED_FROM_TRAP");
@@ -2499,6 +2525,110 @@ public class WildlifeEncounterService {
         }
         return new EncounterResult("SUCCEEDED","You take the " + display(caught) + " out of the set." + lain
             + " What you built it from is spent, and the ground is bare again.");
+    }
+
+    /** The ceiling on an unbaited set: standing longer helps, up to a point, and that point is here. */
+    static final int UNBAITED_CEILING = 70;
+    /** And on a baited one, which is genuinely surer however long either has stood. */
+    static final int BAITED_CEILING = 85;
+
+    /**
+     * WHAT A SET LEFT STANDING IS LIKELY TO HAVE TAKEN (#1026).
+     *
+     * <p>Pure, so the arithmetic can be held to account without a world: the live path is a hash against this
+     * number, which makes the number itself the only part worth asserting.
+     *
+     * <p><b>Bait tells, and by what the catalogue says it is worth.</b> {@code bait_profile} prices every bait
+     * it lists — game meat 25, fish 20, fowl 18, berries 15 — and before #1026 the only thing any code did
+     * with that column was sort by it to choose the strongest. Worse, the set's bait was not read at all:
+     * {@code setTrap} consumed a real item, wrote {@code baited_with}, told the player the set was "baited",
+     * and {@code checkTrap} selected that column and stepped over it. So a trapper paid an item for a word in
+     * a sentence. The potency is the magnitude now, and it lifts the ceiling as well as the number.
+     *
+     * @param hoursOut    how long the set has stood since it was set or last reset
+     * @param baitPotency the catalogued potency of what is in it, or 0 for a bare set
+     */
+    static int chanceOfACatch(long hoursOut, int baitPotency) {
+        int standing = (int) Math.min(UNBAITED_CEILING, 15 + Math.max(0, hoursOut) * 6);
+        if (baitPotency <= 0) return standing;
+        return Math.min(BAITED_CEILING, standing + baitPotency);
+    }
+
+    /**
+     * RESETTING AND REBAITING A SET THAT IS ALREADY THERE (#1026 item 5, V502).
+     *
+     * <p>The last act on the ticket: "apply modest, separate costs when actually resetting or rebaiting.
+     * Preserve reusable traps and fixed weirs. Do not charge full construction again to reuse an existing
+     * trap." Nothing here spends material, digs, or chooses a site — all of that is already done and paid
+     * for — so this is the cheap end of the trap line and V502 prices it there.
+     *
+     * <p>Two things it does, and a set can want either or both: <b>re-arming</b> a set that has been sprung
+     * and emptied but is still standing (a pit, which since #1026 the ground keeps), and <b>rebaiting</b> one
+     * whose bait went off with the last thing that came to it. Bait now genuinely tells on what a set takes,
+     * which it did not before — {@code baited_with} was written by the setting and read by nothing.
+     *
+     * <p>Refuses plainly when there is nothing to reset, and distinguishes the three reasons: no set here at
+     * all, a set that is already armed and baited and wants nothing, and a set standing armed but bare with
+     * no bait in the pack to give it.
+     */
+    public EncounterResult resetTrap(UUID chronicle, UUID chunk, Instant at) {
+        java.util.Map<String,Object> set = jdbc.query(
+            "SELECT object_id, trap_kind, sprung, baited_with, holding_species FROM placed_trap pt " +
+            " JOIN world_object w ON w.id=pt.object_id " +
+            " WHERE pt.chunk_id=? AND w.lifecycle_state='ACTIVE' " +
+            // A sprung set wants re-arming before an armed one wants bait, and a set holding something wants
+            // emptying before either — ordered so the answer addresses the set in the most need.
+            " ORDER BY pt.sprung DESC, (pt.baited_with IS NULL) DESC, pt.set_at LIMIT 1 FOR UPDATE",
+            rs -> {
+                if (!rs.next()) return null;
+                java.util.Map<String,Object> m = new java.util.HashMap<>();
+                m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2));
+                m.put("sprung", rs.getBoolean(3)); m.put("bait", rs.getString(4));
+                m.put("held", rs.getString(5));
+                return m;
+            }, chunk);
+        // NOTHING STANDING HERE IS NOT THIS ACT'S QUESTION TO ANSWER (#1026). Null rather than a refusal, so
+        // the caller can fall back — `bait the trap` on ground with no trap on it is a request to put bait
+        // out, which is what #37 decided it meant when there was no such thing as rebaiting a set. That
+        // decision was right for the world it was made in and stays right for the case it was made about.
+        if (set == null) return null;
+
+        UUID id = (UUID) set.get("id");
+        String kind = (String) set.get("kind");
+        boolean sprung = Boolean.TRUE.equals(set.get("sprung"));
+        boolean bare = set.get("bait") == null;
+
+        // A set with something in it is emptied, not reset: re-arming it would throw the catch away.
+        if (set.get("held") != null) return new EncounterResult("FAILED",
+            "There is " + display((String) set.get("held")) + " in it. Take that out before you set it again.");
+
+        // The strongest bait on them, chosen through the same reader the setting uses so the two cannot come
+        // to different answers about what a Chronicle has to put in a trap.
+        String bait = null;
+        if (bare) for (java.util.Map<String,Object> b : jdbc.queryForList(
+                "SELECT item_key FROM bait_profile ORDER BY potency DESC")) {
+            String key = (String) b.get("item_key");
+            if (items.hasAtLeast(chronicle, key, 1) && items.consumeOne(chronicle, key, at)) { bait = key; break; }
+        }
+
+        if (!sprung && bait == null) return new EncounterResult("FAILED", bare
+            ? "The set stands armed as you left it. It wants nothing but bait, and you have none on you to put in it."
+            : "The set stands armed and baited as you left it. There is nothing to do to it but wait.");
+
+        jdbc.update("UPDATE placed_trap SET sprung=false, set_at=?, checked_at=NULL, caught_species=NULL, " +
+            " baited_with=COALESCE(?, baited_with) WHERE object_id=?", Timestamp.from(at), bait, id);
+        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) " +
+            "VALUES (?,?,'TRAP_RESET',jsonb_build_object('kind',?,'baited',?))",
+            id, Timestamp.from(at), kind, bait != null);
+
+        String theSet = "PIT".equals(kind) ? "pit" : "DEADFALL".equals(kind) ? "deadfall"
+                      : "NET".equals(kind) || "BIRD_NET".equals(kind) ? "net" : "set";
+        String laid = bait == null ? "" : " You lay fresh " + key2name(bait).toLowerCase(java.util.Locale.ROOT)
+                      + " in it, where the last of it went off with whatever came.";
+        return new EncounterResult("SUCCEEDED", sprung
+            ? "You set the " + theSet + " over again — the siting is chosen, the work is already in the ground, "
+              + "and it wants only arming." + laid + " It stands ready behind you."
+            : "You go over the " + theSet + " and leave it as it should be." + laid);
     }
 
     // =================================================================================================

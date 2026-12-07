@@ -1416,13 +1416,23 @@ class IntentClassificationRegressionTest {
     }
 
     /**
-     * #37 act eight — bait is worms, and digging for it is what COLLECT_INSECTS does. "bait the trap" belongs to
-     * LURE and must keep it, which it does because none of the gathering verbs appear in it.
+     * #37 act eight — bait is worms, and digging for it is what COLLECT_INSECTS does. "bait the trap" must not
+     * be a dig, which it is not, because none of the gathering verbs appear in it.
+     *
+     * <p><b>Updated by #1026 (V502), and the behaviour it protected is unchanged.</b> This asserted LURE,
+     * because when #37 was written there was no such thing as putting bait into a set — a lure on the ground
+     * was the only thing "bait the trap" could usefully mean, and routing it there was right for that world.
+     * There is a rebaiting act now, so the phrase reaches the set the player actually named; and when no set
+     * of theirs stands on that ground, {@code resetTrap} declines and the act falls back to the lure exactly
+     * as before. The old answer is kept for the case it was made about, rather than overruled.
      */
     @Test void diggingForBaitIsDiggingForWorms() throws Exception {
         assertEquals("COLLECT_INSECTS", classify("dig for bait"));
         assertEquals("COLLECT_INSECTS", classify("dig for worms"));
-        assertEquals("LURE", classify("bait the trap"), "baiting a trap is not a dig");
+        assertEquals("RESET_TRAP", classify("bait the trap"),
+            "baiting a trap is not a dig, and since #1026 it is the set's own bait rather than a lure");
+        // The claim that has not moved: bait with no set named is a lure, and never a dig.
+        assertEquals("LURE", classify("leave bait out to draw them"));
     }
 
     /**
@@ -5090,5 +5100,38 @@ class IntentClassificationRegressionTest {
         // The substring traps this rule had to step over: a weir is named as a WORD, and these name no set.
         assertNotEquals("CHECK_TRAP", classify("harvest the nettles"));
         assertNotEquals("EMPTY_TRAP", classify("harvest the nettles"));
+    }
+
+    /**
+     * RESETTING A SET IS NOT BUILDING ONE (#1026 item 5, V502).
+     *
+     * <p>Two misroutes, both from {@code contains}. The setting rule asks contains("set") and "set" sits
+     * inside RESET, so `reset the snare` was read as building a new one and charged the full 35 minutes, six
+     * energy and a fresh set of materials — the one thing the ticket names: "do not charge full construction
+     * again to reuse an existing trap". And the rule after it claims contains("bait the"), so `bait the trap`
+     * placed a LURE on the open ground instead of putting bait in the set standing on it.
+     */
+    @Test void resettingASetIsNotBuildingOneNorPlacingALure() throws Exception {
+        for (String aReset : new String[]{
+                "reset the snare", "re-set the snare", "resetting the trap", "reset my deadfall",
+                "rebait the trap", "re-bait the pit", "rebaiting the snare",
+                "re-arm the deadfall", "rearm the trap",
+                "set the snare again", "bait the pit again", "arm the trap again",
+                "bait the trap", "bait the snare"})
+            assertEquals("RESET_TRAP", classify(aReset), aReset);
+
+        // AND BUILDING A NEW SET SURVIVES, which is the half that must not change.
+        for (String stillBuilding : new String[]{
+                "set a snare", "build a deadfall", "set a snare in the run", "make a pit trap",
+                "lay a snare across the run"})
+            assertEquals("SET_TRAP", classify(stillBuilding), stillBuilding);
+
+        // And a lure is still a lure: bait left out to draw animals toward a place names no set at all.
+        assertEquals("LURE", classify("leave bait out to draw them"));
+        // `put bait down here` reaches DROP, which it did before this change and still does. Recorded rather
+        // than asserted as LURE: the reset rule only ever RETURNS RESET_TRAP, so anything that comes back as
+        // something else is untouched by it, and pinning a phrase this change does not affect would be
+        // inventing a fix for a sentence nobody has complained about.
+        assertNotEquals("RESET_TRAP", classify("put bait down here"), "bait with no set named is not a reset");
     }
 }
