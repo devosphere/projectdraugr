@@ -7,6 +7,7 @@ import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -94,6 +95,9 @@ class OneEnergyBalanceIntegrationTest {
     /** And what bare open ground repays, which is 0.70/1.85 of it. */
     private static final double BARE = 2.75 * 0.70 / 1.85;
 
+    /** The name this class's own hearths carry, so {@link #putTestHearthsOut()} can find them again. */
+    private static final String TEST_HEARTH = "Stone fire pit (a test's own warmth)";
+
     /**
      * THE ONLY LIVING CHRONICLE IN THE WORLD, which a test that TICKS has to be — {@code advanceTo} takes
      * the first living Chronicle and no others, so a body left alive by an earlier test is the one every
@@ -126,6 +130,50 @@ class OneEnergyBalanceIntegrationTest {
         jdbc.update("UPDATE construction_project SET state='DESTROYED' WHERE object_id IN " +
                     "(SELECT id FROM world_object WHERE current_location_id = " +
                     " (SELECT current_location_id FROM world_object WHERE id=?))", me);
+    }
+
+    /**
+     * A well-fed fire burning where the body stands, so the COLD cannot answer a question about FOOD.
+     *
+     * <p>Needed since #1067, which stopped thermoregulation saturating on the length of the span. The old
+     * per-tick ceiling meant a twelve- or twenty-four-hour span cooled a body by a fraction of what the
+     * same hours cooled it in pieces; integrated honestly, a day outdoors in winter with nothing on is
+     * lethal — which is correct, and is what the cap had been hiding.
+     *
+     * <p>Every other test in this class spans hours rather than a day and survives on {@code body()}'s
+     * 37°C start alone. Call this where the span is long enough that the weather would otherwise be the
+     * thing under test.
+     */
+    private void aFireAtMyFeet(UUID me) {
+        UUID pit = UUID.randomUUID();
+        jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) " +
+                    "SELECT ?,'CONSTRUCTION',?,current_location_id " +
+                    "  FROM world_object WHERE id=?", pit, TEST_HEARTH, me);
+        jdbc.update("INSERT INTO construction_project " +
+                    " (object_id,project_kind,state,progress_percent,completed_at,integrity_percent,built_by) " +
+                    "VALUES (?,'STONE_FIRE_PIT','COMPLETED',100,now(),100,?)", pit, me);
+        // Fuel past the well-fed threshold and far past the span, so it is still burning at the end.
+        jdbc.update("INSERT INTO fire_state (construction_id,active,fuel_minutes,last_updated_at) " +
+                    "VALUES (?,true,6000,now())", pit);
+    }
+
+    /**
+     * AND IT GOES OUT AGAIN, which is not tidiness but correctness.
+     *
+     * <p>A fire belongs to a CHUNK, not to a Chronicle, and the chunk is the one every later test awakens
+     * on — so a hearth left burning is inherited by every class that runs afterwards, and it changes their
+     * thermoregulation completely. Left in, it broke three tests in this very class and would have been
+     * invisible noise in whichever shard ran next. Retiring the Chronicle does not take it away; only this
+     * does.
+     *
+     * <p>Marking the fire out rather than deleting the rows is the domain's own way of saying it: the
+     * physiology tick asks only for {@code fire_state.active}, and a world object that still exists and has
+     * stopped burning is a thing the Auditor already understands.
+     */
+    @AfterEach
+    void putTestHearthsOut() {
+        jdbc.update("UPDATE fire_state SET active=false, fuel_minutes=0 WHERE construction_id IN " +
+                    " (SELECT id FROM world_object WHERE display_name=?)", TEST_HEARTH);
     }
 
     /** And the other end of the scale: something finished and standing at the body's feet. */
@@ -335,9 +383,20 @@ class OneEnergyBalanceIntegrationTest {
                     " stomach_kcal=1400 WHERE chronicle_id=?", me);
         // A covered hour repays one basal hour of the shortfall, so a day of being fed clears the six-hour
         // stretch above outright. Reserves high enough that the span stays covered start to finish.
+        //
+        // AND A FIRE, BECAUSE A DAY IS LONG ENOUGH FOR THE COLD TO ANSWER INSTEAD (#1067). Setting the body
+        // to 37°C only sets where the day STARTS; over twenty-four hours outdoors in December it froze —
+        // Severe Hypothermia at 33.1°C with all sixty reserve points still in store, so the repayment this
+        // test is about never ran and the shortfall came back unchanged rather than paid. That is the right
+        // answer to the question the weather was being asked and the wrong question: this one is about
+        // whether FOOD makes a shortfall good. A body being fed for a day has a fire, so it has one here.
+        aFireAtMyFeet(me);
         spanOf(me, 24);
         physiology.advanceTo(now());
 
+        assertEquals("LIVING", jdbc.queryForObject(
+            "SELECT life_state FROM chronicle WHERE id=?", String.class, me),
+            "the body has to live through the day for the repayment to have happened at all");
         assertEquals(0.0, num(me, "uncovered_deficit_points"), 0.0001,
             () -> "a day of covered hours repays a six-hour shortfall in full: " + owed + " -> "
                 + num(me, "uncovered_deficit_points"));
@@ -498,15 +557,21 @@ class OneEnergyBalanceIntegrationTest {
             "and the nourishment leaves in step with the bulk, however the span is cut");
         assertEquals(oneSpanFed, num(me, "nutrition") + num(me, "nutrition_carry"), 0.0001,
             "and the same diet over the same time is the same nourishment");
-        // THE STORE IS DELIBERATELY NOT COMPARED HERE, and #1067 is why. What is left disagreeing between
-        // the two slicings is the COLD, and how much it disagrees by depends on how cold it is — measured at
-        // 4.8 reserve points under one sky and under 3 beneath another, so any band wide enough to be stable
-        // is too wide to mean anything. The food side above is exact, and the food side is what #1049 is
-        // about; the cold side belongs to #1067 and becomes assertable when thermoregulation stops
-        // saturating on the length of the span.
+        // AND THE STORE TOO, NOW (#1067 — this is the assertion that ticket was filed to make possible).
+        // What used to be left disagreeing between the two slicings was the COLD: thermoregulation applied
+        // each of its three pulls as a capped fraction of the gap, saturating in the LENGTH of the span, so
+        // one long span and twelve short ones were different numbers by construction. It disagreed by 4.8
+        // reserve points under one sky and under 3 beneath another, so no band was both stable and
+        // meaningful, and the comparison had to come out with the reason written in its place.
+        //
+        // The pulls integrate in closed form now and compose exactly, so the cold costs what it costs
+        // however the hour arrives. A tenth of a reserve point is left for the rounding that is genuinely
+        // there — the stomach empties in whole millilitres — and nothing else.
         double twelve = store(me);
-        assertTrue(twelve > 0 && oneSpanStore > 0,
-            () -> "both slicings leave the body with something in store: " + oneSpanStore + " / " + twelve);
+        assertEquals(oneSpanStore, twelve, 0.1,
+            () -> "twelve hours of the same weather must cost the same whether it arrives in one span or "
+                + "twelve: " + oneSpanStore + " against " + twelve);
+        assertTrue(twelve > 0, () -> "and both slicings leave the body with something in store: " + twelve);
         retire(me);
     }
 

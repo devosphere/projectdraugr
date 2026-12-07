@@ -6,6 +6,7 @@ import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,9 @@ class WhatAFoodIsWorthIntegrationTest {
     @Autowired SimulationTickService ticks;
     @Autowired JdbcTemplate jdbc;
 
+    /** The name this class's own hearths carry, so they can be found and put out again. */
+    private static final String TEST_HEARTH = "Stone fire pit (a test's own warmth)";
+
     /**
      * THE ONLY LIVING CHRONICLE IN THE WORLD, which a test that TICKS has to be.
      *
@@ -121,6 +125,50 @@ class WhatAFoodIsWorthIntegrationTest {
                     " sleep_debt_hours=0, " +
                     " last_metabolic_update = (SELECT simulated_at FROM simulation_clock WHERE id=1) " +
                     " WHERE chronicle_id=?", me);
+        aFireAtMyFeet(me);
+    }
+
+    /**
+     * A well-fed fire burning where the body stands, because every measurement in this class is a
+     * COMPARISON BETWEEN TWO FOODS and the cold must not be the thing that separates them.
+     *
+     * <p>Needed since #1067 stopped thermoregulation saturating on the length of the span. Two of these
+     * tests feed one body, tick it twelve hours, feed another and tick it twelve hours, then compare what
+     * is left in store — and {@code ticks.advanceBy} moves the WORLD clock, so the two bodies live their
+     * twelve hours at different points in simulated time and under different weather. Integrated honestly,
+     * the cold over half a day is a large number, and the difference between two skies was enough to close
+     * the whole margin: {@code greens=18 meat=23} against a required gap of five, and
+     * {@code leaves=60 meat=59} the wrong way round entirely. Neither was about food.
+     *
+     * <p>Setting {@code core_temperature_c=37.0} in the fixture only says where the span STARTS. Holding
+     * the body at a fire is what keeps the weather out of the answer for the whole of it.
+     */
+    private void aFireAtMyFeet(UUID me) {
+        UUID pit = UUID.randomUUID();
+        jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) " +
+                    "SELECT ?,'CONSTRUCTION',?,current_location_id " +
+                    "  FROM world_object WHERE id=?", pit, TEST_HEARTH, me);
+        jdbc.update("INSERT INTO construction_project " +
+                    " (object_id,project_kind,state,progress_percent,completed_at,integrity_percent,built_by) " +
+                    "VALUES (?,'STONE_FIRE_PIT','COMPLETED',100,now(),100,?)", pit, me);
+        jdbc.update("INSERT INTO fire_state (construction_id,active,fuel_minutes,last_updated_at) " +
+                    "VALUES (?,true,6000,now())", pit);
+    }
+
+    /**
+     * AND EVERY ONE OF THEM GOES OUT AGAIN, which is correctness and not tidiness: a fire belongs to a
+     * CHUNK, not to a Chronicle, and the chunk here is the one every later test awakens on. A hearth left
+     * burning is inherited by every class that runs after this one and changes its thermoregulation
+     * outright. Retiring the Chronicle does not take it away; only this does.
+     *
+     * <p>Marked out rather than deleted, because the physiology tick asks only for
+     * {@code fire_state.active} and a world object that still exists and has stopped burning is something
+     * the Auditor already understands.
+     */
+    @AfterEach
+    void putTestHearthsOut() {
+        jdbc.update("UPDATE fire_state SET active=false, fuel_minutes=0 WHERE construction_id IN " +
+                    " (SELECT id FROM world_object WHERE display_name=?)", TEST_HEARTH);
     }
 
     private int guts(UUID me, String column) {

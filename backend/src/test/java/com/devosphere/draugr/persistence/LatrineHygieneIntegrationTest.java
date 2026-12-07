@@ -9,6 +9,7 @@ import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -71,6 +72,47 @@ class LatrineHygieneIntegrationTest {
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
 
+    /** The name this class's own hearths carry, so they can be found and put out again. */
+    private static final String TEST_HEARTH = "Stone fire pit (a test's own warmth)";
+
+    /**
+     * A well-fed fire burning at the camp, so the COLD cannot answer a question about HYGIENE.
+     *
+     * <p>This test measures across a FORTY-HOUR span, and since #1067 stopped thermoregulation saturating
+     * on the length of a span, forty hours outdoors in December with nothing on is lethal — which is
+     * correct, and is what the old per-tick ceiling had been hiding. The body froze inside the first
+     * baseline measurement, and the second call then failed with "No living Chronicle exists", which says
+     * nothing about latrines at all.
+     *
+     * <p>Resetting {@code core_temperature_c=37} in {@code hygieneAfter} only sets where the span STARTS.
+     * A camp with a dug latrine has a fire in it, so this one has a fire in it.
+     */
+    private void aFireAtCamp(UUID chunk) {
+        UUID pit = UUID.randomUUID();
+        jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) " +
+                    "VALUES (?,'CONSTRUCTION',?,?)", pit, TEST_HEARTH, chunk);
+        jdbc.update("INSERT INTO construction_project " +
+                    " (object_id,project_kind,state,progress_percent,completed_at,integrity_percent) " +
+                    "VALUES (?,'STONE_FIRE_PIT','COMPLETED',100,now(),100)", pit);
+        jdbc.update("INSERT INTO fire_state (construction_id,active,fuel_minutes,last_updated_at) " +
+                    "VALUES (?,true,9000,now())", pit);
+    }
+
+    /**
+     * AND IT GOES OUT AGAIN, which is correctness and not tidiness. This class picks its chunk as the first
+     * TEMPERATE_FOREST tile in grid order, which is also where other classes awaken — so a hearth left
+     * burning there is inherited by everything that runs afterwards and changes its thermoregulation
+     * outright. Left in, it broke three tests in OneEnergyBalanceIntegrationTest two files away.
+     *
+     * <p>Marked out rather than deleted: the physiology tick asks only for {@code fire_state.active}, and a
+     * world object that still exists and has stopped burning is something the Auditor already understands.
+     */
+    @AfterEach
+    void putTestHearthsOut() {
+        jdbc.update("UPDATE fire_state SET active=false, fuel_minutes=0 WHERE construction_id IN " +
+                    " (SELECT id FROM world_object WHERE display_name=?)", TEST_HEARTH);
+    }
+
     /** From a benign baseline (hygiene 80) at {@code base}, advance {@code hours} and return the hygiene left. */
     private double hygieneAfter(UUID chronicle, Instant base, int hours) {
         jdbc.update("UPDATE chronicle_physiology SET hygiene_level=80, hours_without_food=50, hours_without_water=5, " +
@@ -95,6 +137,7 @@ class LatrineHygieneIntegrationTest {
         jdbc.update("UPDATE world_object SET current_location_id=? WHERE id=?", chunk, chronicle);
         Instant base = ticks.current().simulatedAt();
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
+        aFireAtCamp(chunk);
 
         int hours = 40;
         // No latrine at camp: the baseline hygiene loss over the span.

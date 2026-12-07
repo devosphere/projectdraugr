@@ -34,7 +34,7 @@ public class ChroniclePhysiologyService {
 
     @Transactional
     public void advanceTo(Instant now) {
-        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry, p.asleep_from, p.asleep_until, p.uncovered_deficit_points FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
+        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry, p.asleep_from, p.asleep_until, p.uncovered_deficit_points, p.illness_carry FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
             if (!rs.next()) return null;
             UUID id = rs.getObject(1, UUID.class);
             Timestamp ts = Timestamp.from(now);
@@ -58,6 +58,9 @@ public class ChroniclePhysiologyService {
             double starvationCarry = rs.getDouble(25), reservesCarry = rs.getDouble(26), nutritionCarry = rs.getDouble(27);
             // The shortfall this body has run up and not yet made good (#1049). See DEFICIT_GRACE_POINTS.
             double uncoveredDeficit = rs.getDouble(30);
+            // And the fourth fraction (#1060): illness is a rate per hour like the three above, and it was
+            // the last one being rounded up to a whole point on every tick.
+            double illnessCarry = rs.getDouble(31);
             // Kept so the tick can account for what it changed, rather than only leaving the result (#960).
             final int reservesAtStart = reserves, starvationAtStart = starvation;
 
@@ -156,8 +159,6 @@ public class ChroniclePhysiologyService {
                         result.getBoolean(9), result.getBoolean(10), result.getBoolean(11), result.getBoolean(12));
                 }, id);
             double core = rs.getBigDecimal(6).doubleValue();
-            // The temperature the body came IN at, kept for the cold term below (#1049). See the note there.
-            final double coreAtStart = core;
             // Full shelter cuts the wind most; a bare-hand windbreak (#195) cuts it partly, but it is not shelter.
             double effectiveWind = environment.shelter() ? environment.wind() * .25 : (environment.windbreak() ? environment.wind() * .5 : environment.wind());
             // What the chronicle is wearing finally counts. Summed insulation across worn
@@ -187,11 +188,9 @@ public class ChroniclePhysiologyService {
             // Wet clothing insulates far worse than dry — the classic way people die of
             // cold in weather that is not, in itself, lethal.
             if (wetness >= 60) retained = Math.min(1.0, retained * 1.6);
-            double envExposure = ((environment.ambient() - core) * Math.min(.22, hours * .04) - effectiveWind * hours * .004) * retained;
             // A leaf sunshade (#195) cuts the radiant heat load when the air is hotter than the body — partial
-            // relief from a hot day, not a cool room. It does nothing in the cold (envExposure is then negative).
-            if (environment.sunShade() && environment.ambient() > core) envExposure *= 0.6;
-            double exposure = envExposure;
+            // relief from a hot day, not a cool room. It does nothing in the cold (the air is then a drain).
+            double shadeFactor = environment.sunShade() && environment.ambient() > core ? 0.6 : 1.0;
             // A living body makes its own heat, and that is what actually holds core
             // temperature at 37C in air far colder than 37C. Without this term the model
             // had nothing opposing environmental drain, so core decayed toward ambient
@@ -204,14 +203,18 @@ public class ChroniclePhysiologyService {
             // who had eaten nothing for three weeks but had just had a berry was treated the same. It is the
             // store and the damage that decide whether a body can keep itself warm.
             double metabolicVigour = (reserves <= 2 || starvation >= 55 || energy < 15) ? .35 : 1.0;
-            exposure += (37.0 - core) * Math.min(.40, hours * .07) * metabolicVigour;
-            // Fire warming scales with fuel level: dying embers (1-30 min) = low, steady (31-90) = moderate, well-fed (91+) = good.
-            // A primitive open fire pit is less effective than an enclosed hearth — capped accordingly.
-            if (environment.fuelMinutes() > 0) {
-                double fireRate = environment.fuelMinutes() <= 30 ? 0.6 : environment.fuelMinutes() <= 90 ? 1.4 : 2.0;
-                exposure += (37.0 - core) * Math.min(0.5, hours * fireRate);
-            }
-            core = core + exposure;
+            // Fire warming scales with fuel level: dying embers (1-30 min) = low, steady (31-90) = moderate,
+            // well-fed (91+) = good. How fast it warms is the whole of what a fire's quality means now: the
+            // old per-tick ceiling on how much of the gap one tick could close was the thing that made a
+            // span's LENGTH decide the answer, and it is gone (#1067). A better fire warms you sooner, not
+            // to a different temperature.
+            double fireRate = environment.fuelMinutes() <= 0 ? 0
+                            : environment.fuelMinutes() <= 30 ? 0.6 : environment.fuelMinutes() <= 90 ? 1.4 : 2.0;
+            // AND THE WHOLE SPAN AT ONCE, in closed form, because the air, the body and the fire are all
+            // pulling at one temperature and were being applied as three independent fractions of it (#1067).
+            Thermal warmth = thermoregulate(core, hours, environment.ambient(), effectiveWind,
+                                            retained, shadeFactor, metabolicVigour, fireRate);
+            core = warmth.core();
             // A body cannot be chilled below the air around it. Wind and wet carry heat
             // away faster, but they cannot take a body past equilibrium with its
             // surroundings — without this floor the uncapped wind term drove core
@@ -228,7 +231,7 @@ public class ChroniclePhysiologyService {
             // pressure toward illness. A smoke hood at the hearth vents it away entirely; a worn smoke face wrap
             // only cuts what is breathed, so it eases but does not end the exposure — the real fix is the vent.
             boolean smoke = environment.enclosed() && environment.fuelMinutes() > 0 && !environment.vented();
-            int smokePressure = smoke ? (environment.smokeWrap() ? (int) Math.ceil(hours * .15) : (int) Math.ceil(hours * .4)) : 0;
+            double smokePressure = smoke ? hours * (environment.smokeWrap() ? .15 : .4) : 0;
             // A camp choked with refuse (#218) breeds disease: filth left to pile up where a Chronicle lives is a
             // non-lethal pressure toward illness, like a foul body or a smoky shelter. A built latrine/refuse pit
             // keeps the ground clean (it disposes of refuse in the world tick), so this only bites a neglected camp.
@@ -236,8 +239,20 @@ public class ChroniclePhysiologyService {
             int refuse = jdbc.queryForObject(
                 "SELECT COALESCE((SELECT cr.refuse_level FROM chunk_refuse cr JOIN world_object body ON body.current_location_id=cr.chunk_id WHERE body.id=?),0)",
                 Integer.class, id);
-            int refusePressure = refuse >= 60 ? (int) Math.ceil(hours * .5) : 0;
-            int illnessPressure = (hygiene <= 10 ? (int) Math.ceil(hours * .4) : 0) + (wetness >= 70 && core < 36.0 ? (int) Math.ceil(hours * .6) : 0) + (injury >= 60 ? (int) Math.ceil(hours * .15) : 0) + smokePressure + refusePressure;
+            double refusePressure = refuse >= 60 ? hours * .5 : 0;
+            // ============ AND IT IS CHARGED BY THE HOUR, NOT BY THE ACTION (#1060) ============
+            // Every one of these pressures was rounded UP to a whole point per tick, and every resolved
+            // action ticks the body. So a Chronicle living in a smoky, unvented hut with no water to wash
+            // in paid one whole point for the filth and one for the smoke on EVERY act, however short: ten
+            // five-minute jobs in an hour cost twenty points where the same hour in one piece cost one.
+            // Chronicle 58 was dead of Systemic Illness in a day and seventeen minutes, and the thing
+            // killing it was being asked questions.
+            //
+            // These are rates per hour and they are kept as rates now. The sum goes through integrate()
+            // below with a carry, which is how starvation, reserves and nutrition have always done it —
+            // illness was the last counter still rounding, and the only one that kills at a hundred.
+            double illnessPressure = (hygiene <= 10 ? hours * .4 : 0) + (wetness >= 70 && core < 36.0 ? hours * .6 : 0)
+                                   + (injury >= 60 ? hours * .15 : 0) + smokePressure + refusePressure;
             // AND THE BODY MENDS (#909). Illness only ever rose. Every source of it above is answerable —
             // wash, get dry, get warm, vent the hearth, dig a latrine, dress the wound that is feeding it —
             // and answering every one of them left the Chronicle exactly as sick as before, with illness
@@ -250,17 +265,26 @@ public class ChroniclePhysiologyService {
             // Warm, dry, clean, fed and watered, rested: three of those to mend at all, and all five to mend
             // at the speed the worst single pressure above would have raised it. Deliberately slow. Getting
             // out of this is days of looking after yourself, which is the point.
-            int mending = illnessPressure > 0 || illness <= 0 ? 0
+            double mending = illnessPressure > 0 || illness <= 0 ? 0
                         : illnessMended(hours, howWellKept(core, wetness, hygiene, reserves, nutrition, starvation, water, sleepDebt));
             // WHICH WAY IT IS GOING, written down by the one piece of code that knows (#909). The reading
             // repeats this rather than working it out a second time against a partial view of the world.
-            int illnessTrend = illnessPressure - mending;
+            //
+            // A DIRECTION, SO IT IS A RATE (#1060). Only the sign of this is ever read. Taken as the raw
+            // amount for the span it would say "holding where it is" for every span shorter than two and a
+            // half hours now that the amounts are fractional, which is the same defect in the report that
+            // the carry just took out of the number. Per hour, and never rounded to nothing while something
+            // is still moving: a body being made sicker is told so after five minutes as after five hours.
+            double trendPerHour = hours > 0 ? (illnessPressure - mending) / hours : 0;
+            int illnessTrend = trendPerHour > 0 ? Math.max(1, (int) Math.round(trendPerHour))
+                             : trendPerHour < 0 ? Math.min(-1, (int) Math.round(trendPerHour)) : 0;
             // A tick in which no time passed measured nothing, so it must not overwrite what the last real one
             // measured. Every resolved action ticks the body to the world clock first — including `check
             // myself`, the act that READS this — and a zero-hour tick computes zero pressure and zero mending,
             // so it reported a sickness being fed by filth as "holding where it is" (CI, #909). The update
             // below keeps the stored trend unless hours > 0.
-            illness = clamp(illness + illnessPressure - mending);
+            Carried sickness = integrate(illness, illnessCarry, illnessPressure - mending, 0, 100);
+            illness = sickness.value(); illnessCarry = sickness.carry();
             // ============ WHAT A BODY ACTUALLY DOES WITH FOOD (#959) ============
             // Four things, because there are four things, and one counter was doing all of them. A stomach
             // empties into a store; the store is spent by living; when the store is gone the body begins
@@ -300,13 +324,22 @@ public class ChroniclePhysiologyService {
             // comparable aggregate results", and "account for fire/temperature trajectories during long
             // intervals rather than relying only on endpoint conditions where this affects the result".
             //
-            // The mean of where the body started and where it finished is the trapezoid rule, and it is exact
-            // for a straight-line trajectory and close for the curve this one actually follows: the same body
-            // now comes to 10.5 against the hourly 10.3. A proper sub-stepped integral would cost a query
-            // per step for a correction smaller than the rounding already in the stomach.
-            double coreThroughTheSpan = (coreAtStart + core) / 2.0;
-            double chill = coreThroughTheSpan < 36.5
-                ? hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35) : 0;
+            // #1049 used the mean of where the body started and where it finished — the trapezoid rule,
+            // exact for a straight line — and said a proper integral would cost a query per step. THAT TURNED
+            // OUT TO BE WRONG, and #1067 is where it was paid for, TWICE.
+            //
+            // First because the trajectory is an exponential approach and it is CONVEX, so the trapezoid sits
+            // above the true mean and further above it the longer the span. And then because the price itself
+            // has a CEILING on it — min(1.6, ...) — and a ceiling evaluated at the span's mean temperature is
+            // not the integral of a ceilinged rate: min is concave, so the one sits above the other by an
+            // amount that depends on how the span was cut. Twelve hours of one weather came to 18.79 reserve
+            // points in one piece and 20.00 in twelve, which is what kept
+            // theSameFoodAndTimeInShortOrLongSpansAgree from being able to assert the store at all.
+            //
+            // So the cold is summed ALONG the curve now rather than guessed from its average, in fixed
+            // five-minute steps that any slicing of the same elapsed time visits identically. It costs
+            // arithmetic over a closed form, not a query. See chillAlong.
+            double chill = warmth.chillPoints();
             double fever = illness > 35 ? hours * 0.45 : 0;
             double spent = basal + chill + fever;
 
@@ -487,7 +520,7 @@ public class ChroniclePhysiologyService {
                 jdbc.update("INSERT INTO chronicle_event (chronicle_id, occurred_at, event_type, payload) VALUES (?, ?, 'CHRONICLE_DIED', jsonb_build_object('cause', ?))", id, ts, cause);
                 jdbc.update("INSERT INTO world_event (occurred_at, event_type, aggregate_id, payload) VALUES (?, 'CHRONICLE_DIED', ?, jsonb_build_object('cause', ?))", ts, id, cause);
             } else {
-                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=?, uncovered_deficit_points=?, asleep_from=CASE WHEN ? THEN NULL ELSE asleep_from END, asleep_until=CASE WHEN ? THEN NULL ELSE asleep_until END WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, uncoveredDeficit, windowSpent, windowSpent, id);
+                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=?, illness_carry=?, uncovered_deficit_points=?, asleep_from=CASE WHEN ? THEN NULL ELSE asleep_from END, asleep_until=CASE WHEN ? THEN NULL ELSE asleep_until END WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, illnessCarry, uncoveredDeficit, windowSpent, windowSpent, id);
                 // ONE BODY, ONE READING (#957). These locals are the body as this tick leaves it, so the label and the
                 // death check above are now looking at the same fourteen numbers rather than three and seven.
                 Vitals ticked = new Vitals(injury, illness, bloodLoss, core, food, water, energy, sleepDebt, wetness, hygiene, bladder, bowel, pain, stress, fullness, reserves, nutrition, starvation);
@@ -1381,10 +1414,16 @@ public class ChroniclePhysiologyService {
      * everything right exactly outruns the sickest camp they could have been living in. Deliberately slow:
      * climbing out of illness 99 takes about a day and a half of being properly kept, which is the point.
      *
+     * <p><b>A rate, returned as one (#1060).</b> This rounded UP to a whole point per call, and every
+     * resolved action calls it, so a well-kept body mended a point per act rather than per hour: twelve
+     * five-minute jobs threw off twelve points where the hour in one piece threw off one. That was the
+     * mirror image of the pressures it is weighed against, and it flattered the body exactly as much as
+     * the pressures punished it. The carry on {@code illness_severity} is what accrues it now.
+     *
      * <p>Pure and static so the rate is written once and can be read without a database or a world.
      */
-    static int illnessMended(double hours, int howWellKept) {
-        return howWellKept < 3 ? 0 : (int) Math.ceil(hours * .2 * (howWellKept - 2));
+    static double illnessMended(double hours, int howWellKept) {
+        return howWellKept < 3 ? 0 : hours * .2 * (howWellKept - 2);
     }
 
 
@@ -1461,8 +1500,178 @@ public class ChroniclePhysiologyService {
      */
     record Carried(int value, double carry) { }
 
+    /**
+     * WHAT THE BODY'S TEMPERATURE DOES OVER A SPAN, INTEGRATED RATHER THAN CAPPED (#1067).
+     *
+     * <p>Thermoregulation used to apply each of its three pulls as an independent fraction of the gap,
+     * saturating in the LENGTH of the span:
+     *
+     * <pre>
+     *   envExposure = (ambient - core) * Math.min(.22, hours * .04) - wind * hours * .004
+     *   exposure   += (37 - core) * Math.min(.40, hours * .07) * metabolicVigour
+     *   exposure   += (37 - core) * Math.min(0.5, hours * fireRate)
+     * </pre>
+     *
+     * <p>Those caps are reached at under six hours, at under six hours, and within half an hour of a
+     * well-fed fire. So one long span applied a cap once where a sequence of short spans applied a fraction
+     * of it repeatedly, and the two were different numbers <b>by construction</b> — not approximations of
+     * one another. Twelve hours of an 18°C wind cost a bare body 10.3 reserve points in twelve one-hour
+     * spans and 19.2 in one twelve-hour span. How warm a Chronicle stayed depended on how finely the player
+     * had sliced their play.
+     *
+     * <p>Summing independent fractions of one gap had a second fault in it: the fractions can add past 1.
+     * In warm air, where the environment is not a drain to offset them, a cold body beside a good fire was
+     * carried PAST 37°C — given a fever by the very terms meant to bring it back to 37.
+     *
+     * <p><b>They are one thing, so they are solved as one thing.</b> All three pulls are rates toward a
+     * temperature, which makes this a first-order approach to a weighted equilibrium:
+     *
+     * <pre>
+     *   dcore/dt = kEnv*(ambient - core) + kBody*(37 - core) + kFire*(37 - core) - windDrain
+     *            = k * (equilibrium - core)
+     * </pre>
+     *
+     * <p>and that integrates in closed form. The result <b>composes exactly</b> — {@code exp(-k*h1) *
+     * exp(-k*h2) == exp(-k*(h1+h2))} — so any slicing of the same elapsed time under the same sky gives the
+     * same temperature, which is what #1067 asks for. It cannot overshoot, because the body only ever moves
+     * a fraction of the way toward the equilibrium and never past it. And for a short span it reduces to
+     * the old arithmetic exactly: the derivative at {@code hours = 0} is term for term the sum above, so a
+     * five-minute act comes out where it always did. What changes is only the long spans, where the caps
+     * were the thing answering instead of the weather.
+     *
+     * <p>Pure and static: the environment is read once per tick and everything after it is arithmetic, so
+     * this can be held to account with no database and no world. See
+     * {@code TheColdDoesNotCareHowYouSliceItTest}.
+     *
+     * @param retained   what the clothing does NOT keep in, 0..1 — scales the air and the wind together
+     * @param shadeFactor 0.6 under a sunshade in air hotter than the body, 1.0 otherwise
+     * @param fireRate   the fire's warming rate per hour, or 0 with nothing burning
+     */
+    static double coreAfter(double core, double hours, double ambient, double windKph,
+                            double retained, double shadeFactor, double metabolicVigour, double fireRate) {
+        return thermoregulate(core, hours, ambient, windKph, retained, shadeFactor, metabolicVigour, fireRate).core();
+    }
+
+    /** The per-hour ceiling on what the cold can cost a body, and the temperature it starts biting at. */
+    static final double CHILL_CEILING_PER_HOUR = 1.6;
+    static final double CHILL_BEGINS_BELOW_C = 36.5;
+    static final double CHILL_PER_DEGREE = 0.35;
+
+    /**
+     * Where the span left the body, what its temperature averaged while it was being lived, and what the
+     * cold cost it.
+     *
+     * @param core        the temperature at the end of the span
+     * @param meanCore    the time-weighted mean temperature across it
+     * @param chillPoints the reserve points the cold took over the span, integrated along the trajectory
+     */
+    record Thermal(double core, double meanCore, double chillPoints) { }
+
+    /**
+     * Both answers from one piece of algebra, because they are one question (see {@link #coreAfter}).
+     *
+     * <p><b>Why the mean is wanted and why the trapezoid would not do.</b> #1049 found the cold being
+     * charged at the temperature the span ENDED on, which over a long span is the coldest the body got, and
+     * priced it at the mean of the two endpoints instead — the trapezoid rule, exact for a straight line.
+     * The trajectory is not a straight line: it is an exponential approach, and it is convex, so the
+     * trapezoid sits above the true mean and sits further above it the longer the span. That residue was the
+     * last span-dependent thing in the balance, worth 1.2 reserve points over twelve hours after the pulls
+     * themselves were integrated.
+     *
+     * <p>The true time-average has a closed form, so there is nothing to approximate and nothing to
+     * sub-step. The code comment this replaced said a proper integral would cost a query per step; it costs
+     * one {@code exp} and a division.
+     *
+     * <pre>
+     *   mean = eq + (core0 - eq) * (1 - exp(-k*h)) / (k*h)
+     * </pre>
+     *
+     * <p>which is additive over subintervals, so the cold now costs what it costs however the hour arrives.
+     */
+    static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
+                                  double retained, double shadeFactor, double metabolicVigour, double fireRate) {
+        if (hours <= 0) return new Thermal(core, core, 0);
+        double kEnv  = .04 * retained * shadeFactor;
+        double kBody = .07 * metabolicVigour;
+        double kFire = Math.max(0, fireRate);
+        double windDrain = windKph * .004 * retained * shadeFactor;
+        double k = kEnv + kBody + kFire;
+        // Nothing pulling at all: only the wind's absolute drain is left, and that is linear in the span, so
+        // the trajectory IS a straight line and its mean is the midpoint.
+        if (k <= 0) {
+            double end = core - windDrain * hours;
+            return new Thermal(end, (core + end) / 2.0, chillAlong(core, hours, h -> core - windDrain * h));
+        }
+        final double equilibrium = (kEnv * ambient + (kBody + kFire) * 37.0 - windDrain) / k;
+        final double gap = core - equilibrium;
+        final double rate = k;
+        double decay = k * hours;
+        double end = equilibrium + gap * Math.exp(-decay);
+        // (1 - exp(-x))/x is 1 at x = 0 and is 0/0 to compute there. Below this the two differ by less than
+        // a part in a thousand million, which is far under any temperature anything here can feel.
+        double share = decay < 1e-9 ? 1.0 : (1.0 - Math.exp(-decay)) / decay;
+        return new Thermal(end, equilibrium + gap * share,
+            chillAlong(core, hours, h -> equilibrium + gap * Math.exp(-rate * h)));
+    }
+
+    /** The temperature a body is at, this many hours into a span. */
+    private interface Trajectory { double at(double hours); }
+
+    /**
+     * WHAT THE COLD COSTS OVER THE SPAN, INTEGRATED ALONG THE TRAJECTORY (#1067).
+     *
+     * <p>The price has a ceiling on it:
+     *
+     * <pre>
+     *   chill = hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35)
+     * </pre>
+     *
+     * <p>and that was the FOURTH saturating cap in this method, hiding behind the three in
+     * {@link #thermoregulate}. Those three were about the body's temperature and are now integrated in
+     * closed form; this one is about its price, and a ceiling evaluated at the span's MEAN temperature is
+     * not the integral of a ceilinged rate. {@code min} is concave, so by Jensen the one sits above the
+     * other, and by exactly how much depends on how the span was cut. It bites below
+     * {@code 36.5 - 1.6/0.35 = 31.93°C}: a body that cold in one twelve-hour span was charged the ceiling
+     * for all twelve hours, where the same twelve hours in pieces paid the true rate for the early ones and
+     * the ceiling only for the late. Twelve hours of one weather came to 18.79 reserve points in one piece
+     * and 20.00 in twelve.
+     *
+     * <p><b>So it is summed along the curve instead of guessed from its average.</b> Fixed five-minute
+     * steps, evaluated at the midpoint of each, which makes the sum identical for any slicing of the same
+     * elapsed time: twelve one-hour spans visit the same 144 step-midpoints of the same trajectory as one
+     * twelve-hour span, because each one-hour span starts from exactly the temperature the analytic curve
+     * says it should. No database, no query — the trajectory is a closed form and this is arithmetic over
+     * it, which is what the comment claiming "a query per step" got wrong.
+     */
+    private static double chillAlong(double core, double hours, Trajectory trajectory) {
+        final double fiveMinutes = 1.0 / 12.0;
+        // A body that has not been ticked for months would otherwise run to tens of thousands of steps. The
+        // cap costs resolution only on spans no play produces, and never on one a player could submit.
+        double step = Math.max(fiveMinutes, hours / 2000.0);
+        double chill = 0;
+        for (double t = 0; t < hours - 1e-12; t += step) {
+            double dt = Math.min(step, hours - t);
+            double at = trajectory.at(t + dt / 2.0);
+            if (at < CHILL_BEGINS_BELOW_C)
+                chill += dt * Math.min(CHILL_CEILING_PER_HOUR, (CHILL_BEGINS_BELOW_C - at) * CHILL_PER_DEGREE);
+        }
+        return chill;
+    }
+
+    /** The four decimal places every carry column keeps (NUMERIC(6,4)). */
+    private static final double CARRY_SCALE = 10_000.0;
+
+    /**
+     * Splits a running balance into a whole part and a carry.
+     *
+     * <p><b>Rounded to the column's own scale first.</b> Every carry is stored as NUMERIC(6,4) under a
+     * {@code CHECK (carry >= 0 AND carry < 1)}. A balance of 15.999999999999993 (floating-point residue of a
+     * whole 16) split as 15 and a carry of 0.99999…, which the column rounded to 1.0000 and the check then
+     * refused, failing the whole tick (CampRefuseSanitation, on #1077). Snapping to the four places the column
+     * keeps makes the split here the split that is stored, so a carry can never round up into a whole point.
+     */
     static Carried integrate(int value, double carry, double delta, int floor, int ceiling) {
-        double exact = value + carry + delta;
+        double exact = Math.round((value + carry + delta) * CARRY_SCALE) / CARRY_SCALE;
         if (exact <= floor)   return new Carried(floor, 0);
         if (exact >= ceiling) return new Carried(ceiling, 0);
         int whole = (int) Math.floor(exact);
