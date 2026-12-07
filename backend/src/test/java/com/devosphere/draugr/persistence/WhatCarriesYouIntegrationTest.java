@@ -9,6 +9,7 @@ import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -69,6 +70,47 @@ class WhatCarriesYouIntegrationTest {
     @Autowired PhysicalItemService items;
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
+
+    /**
+     * THE SAME BODY FOR EVERY LEG, because this test measures a HORSE and not exhaustion.
+     *
+     * <p>It pinned nothing. The test walks to Far Meadow — the farthest chunk in the world — and then rides
+     * the same way, and the SECOND leg inherited the body the first one left: hours older, colder and more
+     * tired. Development went red on exactly that: "You set your hands to it, but somewhere within 3 hours
+     * and 48 minutes your body gives out... Snow comes down without any hurry... The cold takes the last of
+     * you." The Chronicle froze on the ride, and the assertion that failed was "the journey must be possible
+     * on horseback".
+     *
+     * <p>It was also a thumb on the scale for as long as it worked: a tired body on the second leg flatters
+     * the horse rather than testing it.
+     *
+     * <p>The simulated clock is seeded from the real {@code now()}, so the season follows the calendar — and
+     * a four-hour exposure that is survivable in June is not survivable in December. That is the documented
+     * shape of this suite going red on a month boundary with no code change at all.
+     *
+     * <p><b>The season is deliberately NOT pinned</b>, because here the season is not noise: it is what
+     * makes the going slow enough to measure. Pinned to June the ground gave up its minimum on both legs —
+     * twenty minutes against twenty — and a horse has nothing to show on ground a walk already crosses at
+     * the floor. So the weather stays as it falls, and the BODY is what the test holds still.
+     */
+    @BeforeEach
+    void aSoundBodyToSetOutWith() {
+        soundBody();
+    }
+
+    /** The same body for every leg, which is the only way two journeys can be compared. */
+    private void soundBody() {
+        // WARM AND WATERED, AND NOTHING MORE. Only what kept the Chronicle ALIVE is restored: the cold is
+        // what killed it, so the cold is what is answered.
+        //
+        // Energy, reserves and sleep are deliberately LEFT ALONE, because #1042 prices a journey against the
+        // body that walks it and a fully rested one travels at the ground's floor — reset to perfect, both
+        // legs came back at twenty minutes and the horse had nothing to show. The resolution this test
+        // measures in lives in a body that is not fresh.
+        jdbc.update("UPDATE chronicle_physiology SET core_temperature_c=37.0, wetness_level=0, " +
+            " illness_severity=0, hours_without_water=0, blood_loss_ml=0 " +
+            " WHERE chronicle_id IN (SELECT id FROM chronicle WHERE life_state='LIVING')");
+    }
 
     private void world() {
         if (worldGenesis.current() == null) {
@@ -135,6 +177,8 @@ class WhatCarriesYouIntegrationTest {
         int onFoot = walked.durationMinutes();
 
         // Now a horse and a harness to guide it by, and the same journey again.
+        // ...from the SAME body the walk set out with, not the one it arrived in (see the fixture above).
+        soundBody();
         standAt(chronicle, home);
         UUID horse = tame(chronicle, home, "horse");
         items.createCarriedItem(chronicle, "rope_harness", "Rope harness", Instant.now(), "TEST_FIXTURE");

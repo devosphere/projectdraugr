@@ -164,6 +164,10 @@ class GatherWhatYouAskedForIntegrationTest {
     @Test
     void mastIsGatheredUnderTheTreeThatDropsItAndNeverByAGenericForage() {
         UUID chronicle = awaken();
+        // Acorns are an AUTUMN drop and the shared clock is seeded from the real now(): from December to August the
+        // oak honestly carries no mast, and this test went red on the calendar. Pin mid-October noon.
+        jdbc.update("UPDATE simulation_clock SET simulated_at=?",
+            java.sql.Timestamp.from(java.time.Instant.parse("2026-10-15T12:00:00Z")));
         jdbc.update("UPDATE world_chunk SET biome='TEMPERATE_FOREST' WHERE id=?", where(chronicle));
         plant(chronicle, "oak", 5);
 
