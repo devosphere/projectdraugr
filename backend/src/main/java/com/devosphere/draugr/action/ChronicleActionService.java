@@ -949,6 +949,16 @@ public class ChronicleActionService {
             if (r == null) r = wildlife.emptyTrap(chronicle.id(),chronicle.location(),resolvedAt);
             outcome=r.outcome(); perception=r.narration();
         }
+        // RESETTING AND REBAITING, the last act on #1026 (V502). Its own card because it is its own work and
+        // a far smaller piece of it than setting: the siting is chosen and the materials are already spent.
+        else if (intent == Intent.RESET_TRAP) {
+            WildlifeEncounterService.EncounterResult r = wildlife.resetTrap(chronicle.id(),chronicle.location(),resolvedAt);
+            // With no set of theirs on this ground there is nothing to reset, and `bait the trap` is then a
+            // request to put bait out — which is what #37 decided it meant before rebaiting existed. That
+            // decision holds for exactly the case it was made about, so it is kept rather than overruled.
+            if (r == null) { r = wildlife.lure(chronicle.id(),chronicle.location(),resolvedAt,text); intent = Intent.LURE; }
+            outcome=r.outcome(); perception=r.narration();
+        }
         else if (intent == Intent.CHECK_TRAP) {
             WildlifeEncounterService.EncounterResult r = nothingOfYoursIsSetHere(chronicle.location())
                 ? wildlife.lookIntoTheWeir(chronicle.location(),resolvedAt) : null;
@@ -4129,6 +4139,17 @@ public class ChronicleActionService {
         // answers for a fish already in hand.
         if((value.contains("what did i catch")||value.contains("what have i caught")||value.contains("what did i take"))
            &&!value.contains("fish")&&!value.contains("cook")) return Intent.CHECK_TRAP;
+        // RESETTING IS NOT BUILDING, AND IT HAD TO BE TESTED FIRST (#1026 item 5, V502).
+        //
+        // The setting rule below asks contains("set"), and "set" sits inside RESET. So `reset the snare` was
+        // read as building a new one and charged the full 35 minutes, six energy and a fresh set of
+        // materials — which is the one thing the ticket names: "do not charge full construction again to
+        // reuse an existing trap". The substring defect, shipped once more.
+        //
+        // And the rule after it claims contains("bait the"), so `bait the trap` placed a LURE on the open
+        // ground instead of putting bait in the set standing on it. A lure is bait left out to draw animals
+        // toward a place; bait in a trap is the trap's own. Both are wanted and they are not the same act.
+        if(RESETTING_A_SET.matcher(value).find()) return Intent.RESET_TRAP;
         if((value.contains("build")||value.contains("set")||value.contains("make")||value.contains("place")||value.contains("construct")||value.contains("lay"))&&(value.contains("deadfall")||value.contains("pit trap")||value.contains("fish trap")||value.contains("cage trap")||value.contains("box trap")||value.contains("snare")||(value.contains("trap")&&!value.contains("check")))) return Intent.SET_TRAP;
         if(value.contains("lure")||value.contains("bait the")||((value.contains("leave")||value.contains("put")||value.contains("place")||value.contains("set"))&&(value.contains("bait")||value.contains("draw them")||value.contains("draw it")))) return Intent.LURE;
         // Taming by offering food, and the one case where the same words are not taming at all (#106). A keeper
@@ -7338,6 +7359,40 @@ public class ChronicleActionService {
       + "(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,4}?\\s+\\bweirs?\\b");
 
     /**
+     * RE-ARMING OR REBAITING A SET THAT IS ALREADY THERE (#1026 item 5, V502).
+     *
+     * <p>Three shapes, because a person says it three ways and only one of them uses the word "reset":
+     *
+     * <pre>
+     *   reset / re-arm / rebait the snare       an explicit prefix, hyphenated or not
+     *   set the snare again, bait the pit again  the plain verb with "again" after the object
+     *   bait the trap                            a baiting verb with a set named
+     * </pre>
+     *
+     * <p>Each requires a set to be NAMED, which is what keeps it clear of everything else: "reset" claims
+     * nothing that is not a trap, and a bare "set the snare" with no "again" is still the building act.
+     *
+     * <p>Not {@code contains}. "Set" sits inside reset, "arm" inside warm and alarm, "bait" inside baited —
+     * and the gap between verb and object is bounded and refuses a conjunction, so {@code bait the hook and
+     * set the snare} is not a reset of anything.
+     */
+    /**
+     * A SET INCLUDING THE PIT, which {@link #A_SET} deliberately leaves out.
+     *
+     * <p>A_SET is read by the EMPTYING rule as well, and this world has refuse pits, manure pits and
+     * latrines in it — so `clear the pit` must not become the emptying of a trap. Nobody rebaits a latrine,
+     * which is why the pit is safe to name here and not there.
+     */
+    private static final String A_SET_OR_A_PIT = "(?:traps?|snares?|deadfalls?|nets?|cages?|weirs?|pit traps?|pits?|sets?)";
+
+    private static final java.util.regex.Pattern RESETTING_A_SET = java.util.regex.Pattern.compile(
+        "\\b(?:re-?set|re-?sets|re-?setting|re-?bait|re-?baits|re-?baiting|re-?arm|re-?arms|re-?arming)\\b"
+      + "(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,3}?\\s+" + A_SET_OR_A_PIT + "\\b"
+      + "|\\b(?:set|sets|setting|bait|baits|baiting|arm|arms|arming)\\b"
+      + "(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,3}?\\s+" + A_SET_OR_A_PIT + "\\b\\s+again\\b"
+      + "|\\b(?:bait|baits|baiting)\\b(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,3}?\\s+" + A_SET_OR_A_PIT + "\\b");
+
+    /**
      * Whether no set of the Chronicle's own stands on this ground (#1026, V501).
      *
      * <p>Which of the two things CHECK_TRAP and EMPTY_TRAP are addressing: a placed snare or funnel takes
@@ -8368,7 +8423,7 @@ public class ChronicleActionService {
             || (word(v, "fix") && !v.contains("memory") && !v.contains("mind"));
     }
 
-    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
+    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
     /**
      * A TOOL YOU WORK WITH IS NOT THE THING YOU ARE MAKING (#1053).
      *

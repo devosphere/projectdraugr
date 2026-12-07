@@ -1588,30 +1588,98 @@ public class ChroniclePhysiologyService {
      *
      * <p>which is additive over subintervals, so the cold now costs what it costs however the hour arrives.
      */
+    /**
+     * THE MOST HEAT A BODY CAN MAKE, in degrees of core per hour against the drain (#1081).
+     *
+     * <p>The one new constant, and it sets how harsh the world is. Chosen so a fed, rested body with nothing
+     * on holds its set point down to about 17 C of still air, which is where an unclothed person actually
+     * begins to lose ground: {@code maxHeat = kEnv * 20 = .04 * 20 = 0.8}. Everything the design already has
+     * — clothing, fire, shelter, wind, wet, metabolic vigour — then decides WHETHER the body holds 37 rather
+     * than nudging a weighted average, which is the whole of #1081.
+     */
+    static final double MAX_HEAT_C_PER_HOUR = 0.8;
+
+    /**
+     * And the most it can shed, by sweating (#1081).
+     *
+     * <p>Not symmetry for its own sake. The old term pulled toward 37 from BOTH directions, so it stood in
+     * for sweating as well as for shivering, and bounding production without bounding loss would have changed
+     * how dangerous heat is — in the lenient direction, which is worse than leaving it alone. So this is
+     * CALIBRATED AGAINST THE OLD MODEL rather than chosen: the old resting equilibrium in 45 C air was
+     * {@code (.04*45 + .07*37)/.11 = 39.9}, and {@code ambient - maxCool/kEnv = 45 - 0.2/.04 = 40} reproduces
+     * it. A hot day costs what it always cost.
+     *
+     * <p>What does change, and should, is the middle: the old term put a body above 37 for ANY air warmer
+     * than 37, where a hydrated person in dry 40 C air holds their core by sweating and really does. Above
+     * about 42 C the body is overwhelmed and climbs, which is where heatstroke belongs.
+     */
+    static final double MAX_COOL_C_PER_HOUR = 0.2;
+
     static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
                                   double retained, double shadeFactor, double metabolicVigour, double fireRate) {
         if (hours <= 0) return new Thermal(core, core, 0);
         double kEnv  = .04 * retained * shadeFactor;
-        double kBody = .07 * metabolicVigour;
         double kFire = Math.max(0, fireRate);
         double windDrain = windKph * .004 * retained * shadeFactor;
-        double k = kEnv + kBody + kFire;
-        // Nothing pulling at all: only the wind's absolute drain is left, and that is linear in the span, so
-        // the trajectory IS a straight line and its mean is the midpoint.
+        // A body with nothing in it cannot make heat, and cannot sweat much either.
+        double maxHeat = MAX_HEAT_C_PER_HOUR * metabolicVigour;
+        double maxCool = MAX_COOL_C_PER_HOUR * metabolicVigour;
+
+        final double k = kEnv + kFire;
+        // NOTHING CONNECTS THE BODY TO ANYTHING: no air exchange and no fire, so only the wind's absolute
+        // drain is left against whatever the body makes, and both are constant in the span. A straight line.
         if (k <= 0) {
-            double end = core - windDrain * hours;
-            return new Thermal(end, (core + end) / 2.0, chillAlong(core, hours, h -> core - windDrain * h));
+            final double slope = (core < 37.0 ? maxHeat : -maxCool) - windDrain;
+            final double from = core;
+            Trajectory line = h -> from + slope * h;
+            double end = from + slope * hours;
+            // The set point is a set point in this direction too: making heat never carries a body past it.
+            if (from <= 37.0 && end > 37.0) { end = 37.0; line = h -> Math.min(37.0, from + slope * h); }
+            if (from >= 37.0 && end < 37.0) { end = 37.0; line = h -> Math.max(37.0, from + slope * h); }
+            return new Thermal(end, meanAlong(hours, line), chillAlong(core, hours, line));
         }
-        final double equilibrium = (kEnv * ambient + (kBody + kFire) * 37.0 - windDrain) / k;
-        final double gap = core - equilibrium;
-        final double rate = k;
-        double decay = k * hours;
-        double end = equilibrium + gap * Math.exp(-decay);
-        // (1 - exp(-x))/x is 1 at x = 0 and is 0/0 to compute there. Below this the two differ by less than
-        // a part in a thousand million, which is far under any temperature anything here can feel.
-        double share = decay < 1e-9 ? 1.0 : (1.0 - Math.exp(-decay)) / decay;
-        return new Thermal(end, equilibrium + gap * share,
-            chillAlong(core, hours, h -> equilibrium + gap * Math.exp(-rate * h)));
+
+        // WHERE THE BODY ENDS UP WHEN IT IS MAKING ALL IT CAN, and where it ends up shedding all it can.
+        // Solved from dcore/dt = 0:  kEnv*(core - ambient) + windDrain - kFire*(37 - core) = +-regulation.
+        final double holdingOut = (maxHeat - windDrain + kEnv * ambient + 37.0 * kFire) / k;
+        final double sweating   = (-maxCool - windDrain + kEnv * ambient + 37.0 * kFire) / k;
+
+        // Below the set point the body makes heat and is capped at 37; above it, it sheds and is floored
+        // there. So the 37 C clamp IS the defence, and the exponential is what happens when the clamp is
+        // not reached — which is exactly the shape #1067 requires, a first-order approach that composes
+        // under any slicing of the span.
+        // WHICH WAY THE BODY IS ALREADY LOSING, not which side of 37 it sits on. Asking `core <= 37` put a
+        // body at exactly 37 — which is where every rested Chronicle starts — on the heat-making branch and
+        // clamped it at 37, so it could not overheat in ANY air however hot. Fifty degrees read as 37.00.
+        // The drain at the present temperature settles it, and 37 is then only the tie-break.
+        final double netLoss = kEnv * (core - ambient) + windDrain - kFire * (37.0 - core);
+        final boolean warming = core < 37.0 || netLoss > 0;
+        final double target = warming ? holdingOut : sweating;
+        final double gap = core - target;
+        final Trajectory curve = h -> {
+            double at = target + gap * Math.exp(-k * h);
+            return warming ? Math.min(37.0, at) : Math.max(37.0, at);
+        };
+        return new Thermal(curve.at(hours), meanAlong(hours, curve), chillAlong(core, hours, curve));
+    }
+
+    /**
+     * The time-weighted mean of a trajectory, by the same stepping the cold's price uses (#1081).
+     *
+     * <p>Numeric rather than closed form, because the trajectory is no longer a bare exponential: it is an
+     * exponential clamped at the set point, and the mean of that is piecewise. One integrator over one
+     * trajectory beats two closed forms that can disagree — which is the defect this file is named for.
+     */
+    private static double meanAlong(double hours, Trajectory trajectory) {
+        if (hours <= 0) return trajectory.at(0);
+        final double fiveMinutes = 1.0 / 12.0;
+        double step = Math.max(fiveMinutes, hours / 2000.0);
+        double sum = 0;
+        for (double t = 0; t < hours - 1e-12; t += step) {
+            double dt = Math.min(step, hours - t);
+            sum += dt * trajectory.at(t + dt / 2.0);
+        }
+        return sum / hours;
     }
 
     /** The temperature a body is at, this many hours into a span. */

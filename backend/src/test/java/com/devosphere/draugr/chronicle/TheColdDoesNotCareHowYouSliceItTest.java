@@ -34,9 +34,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TheColdDoesNotCareHowYouSliceItTest {
 
-    /** A bare body in cool, moving air: no clothing, no shade, full vigour, nothing burning. */
+    /**
+     * A bare body in COLD, moving air: no clothing, no shade, full vigour, nothing burning.
+     *
+     * <p>Was 18 C, and since #1081 a fed body with nothing on holds its set point in air that mild — which is
+     * the point of #1081 and makes this fixture useless for the question THIS class asks. An agreement
+     * between two numbers that never moved is not a pass, so the air is cold enough to move one.
+     */
     private static double bare(double core, double hours) {
-        return ChroniclePhysiologyService.coreAfter(core, hours, 18.0, 8.0, 1.0, 1.0, 1.0, 0);
+        return ChroniclePhysiologyService.coreAfter(core, hours, 0.0, 8.0, 1.0, 1.0, 1.0, 0);
     }
 
     /** The same, beside a well-fed fire. */
@@ -76,7 +82,7 @@ class TheColdDoesNotCareHowYouSliceItTest {
             "and so must a hundred and forty-four five-minute acts");
         // And it must have gone somewhere: an agreement between two numbers that never moved is not a pass.
         assertTrue(inOnePiece < 36.0,
-            () -> "twelve hours bare in 18C wind must cool the body: " + inOnePiece);
+            () -> "twelve hours bare in freezing wind must cool the body: " + inOnePiece);
     }
 
     /** A fire does not change the question, so it must not change the answer either. */
@@ -90,31 +96,50 @@ class TheColdDoesNotCareHowYouSliceItTest {
     }
 
     /**
-     * THE SPANS PLAYERS ACTUALLY SUBMIT COME OUT WHERE THEY DID, which is the constraint on the fix: this is
-     * a change in how long intervals are integrated, not a change in how cold the world is. For a short span
-     * no cap was binding, and the closed form's derivative at zero is the old sum term for term — so the two
-     * agree to the width of the step, and a five-minute act is unaffected.
+     * A SHORT ACT IS STILL A SHORT ACT, and since #1081 it is a slightly WARMER one — deliberately.
+     *
+     * <p>This asserted that a five-minute act landed exactly where the pre-#1067 tick put it, which was the
+     * constraint on #1067: that change was about how long intervals are integrated, not about how cold the
+     * world is. <b>#1081 is about how cold the world is</b>, so that anchor is gone and pretending otherwise
+     * would be the fix hiding from its own consequences.
+     *
+     * <p>What is asserted instead is the shape of the difference, with the old number named: a body that can
+     * defend its set point is warmer than one being dragged toward a weighted average, by a little over a
+     * span this short and by a great deal over a night. Pinned so the change cannot be undone by accident.
      */
-    @Test void aShortActIsExactlyWhereItAlwaysWas() {
+    @Test void aShortActIsAShortActAndSinceTheBodyDefendsItselfASlightlyWarmerOne() {
         for (double minutes : new double[] { 1, 5, 15, 30 }) {
             double h = minutes / 60.0;
             double now = ChroniclePhysiologyService.coreAfter(34.0, h, 18.0, 8.0, 1.0, 1.0, 1.0, 0);
             double then = asItUsedToBe(34.0, h, 18.0, 8.0, 1.0, 1.0, 0);
-            assertEquals(then, now, 0.01,
-                () -> minutes + " minutes must land where it used to: was " + then + ", is " + now);
+            assertTrue(now >= then,
+                () -> minutes + " minutes: a body that defends 37 cannot come out colder than one that does "
+                    + "not. Was " + then + ", is " + now);
+            // Measured: a tenth of a degree at five minutes, 0.29 at half an hour. One act moves by a
+            // fraction of a degree; it is over a NIGHT that the two models part company, which is the test
+            // below. Half a degree is the band, stated from the measurement rather than guessed at.
+            assertEquals(then, now, 0.5,
+                () -> minutes + " minutes: one short act must move by a fraction of a degree, not a stride. "
+                    + "Was " + then + ", is " + now);
         }
     }
 
     /**
-     * And the eight-hour night, which is the other span the simulation really submits. Unfired, the old caps
-     * had very nearly integrated themselves by eight hours, so this one barely moves — which is the evidence
-     * that the rates were right all along and only their composition was wrong.
+     * AND THE EIGHT-HOUR NIGHT IS WHERE #1081 SHOWS, which is the other span the simulation really submits.
+     *
+     * <p>This asserted the night landed within half a degree of the old arithmetic. It no longer does, and
+     * that is the ticket: a fed body with nothing on, in 5 C air, came out at 29.96 — Severe Hypothermia —
+     * because the old term pulled it toward a weighted average of the air and 37 that it could never hold.
+     * It defends itself now, loses ground slowly rather than inevitably, and comes out near 33.7.
      */
-    @Test void andSoIsAnUnfiredNight() {
+    @Test void andAnUnfiredNightIsWhereTheDifferenceTells() {
         double now = ChroniclePhysiologyService.coreAfter(37.0, 8, 5.0, 0, 1.0, 1.0, 1.0, 0);
         double then = asItUsedToBe(37.0, 8, 5.0, 0, 1.0, 1.0, 0);
-        assertEquals(then, now, 0.5,
-            () -> "an eight-hour night in 5C air: was " + then + ", is " + now);
+        assertTrue(now > then + 2.0,
+            () -> "eight hours in 5C air: the old model took a fed body to " + then + ", which is Severe "
+                + "Hypothermia from one cool night. It must do markedly better than that now, and it is at " + now);
+        assertTrue(now < 37.0,
+            () -> "but 5C air with nothing on must still cost something: " + now);
     }
 
     /**
