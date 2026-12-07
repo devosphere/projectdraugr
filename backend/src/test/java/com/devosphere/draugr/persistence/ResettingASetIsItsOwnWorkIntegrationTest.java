@@ -122,6 +122,24 @@ class ResettingASetIsItsOwnWorkIntegrationTest {
         return jdbc.query("SELECT holding_species FROM placed_trap WHERE object_id=?", rs -> rs.next() ? rs.getString(1) : null, pit);
     }
 
+    /**
+     * A pit baited twenty hours ago that HAS caught, so the test owns the catch it goes on to empty.
+     *
+     * <p>Whether a set has caught is drawn from its own id and the hours it has stood — 85% for a baited pit at
+     * twenty hours — and the id is random, so a single pit left this test red about one run in seven
+     * (development went red on 7f697d37 that way). A fresh pit each try, as ATrapKeepsWhatItCaught does for
+     * its snares; twelve misses running is about one in 10^10.
+     */
+    private UUID aBaitedPitThatHasCaught(UUID chronicle, UUID chunk) {
+        String last = null;
+        for (int attempt = 0; attempt < 12; attempt++) {
+            UUID pit = aPit(chronicle, 20, "raw_game_meat");
+            last = wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), NOON).narration();
+            if (holding(pit) != null) return pit;
+        }
+        throw new AssertionError("twelve baited pits out for twenty hours took nothing at all: " + last);
+    }
+
     /** Bait on the Chronicle, counted through the reader the acts themselves ask. */
     private int meatCarried(UUID chronicle) {
         int n = 0;
@@ -137,12 +155,12 @@ class ResettingASetIsItsOwnWorkIntegrationTest {
     @Test
     void aPitIsDugGroundAndSurvivesBeingEmptied() {
         UUID me = awaken();
-        UUID pit = aPit(me, 20, "raw_game_meat");
         UUID chunk = where(me);
 
         // It has stood twenty hours with meat in it, so it has taken something.
+        UUID pit = aBaitedPitThatHasCaught(me, chunk);
         var looked = wildlife.checkTrap(me, chunk, UUID.randomUUID(), NOON);
-        assertNotNull(holding(pit), () -> "a baited pit out for twenty hours must have taken something: " + looked.narration());
+        assertNotNull(holding(pit), () -> "a second look the same hour must see the same catch: " + looked.narration());
         // AND THE BAIT WENT WITH IT. Whatever came ate it or carried it off, which is what gives rebaiting
         // something to do rather than a cost card with nothing behind it.
         assertNull(baitIn(pit), () -> "the bait must go off with the catch: " + looked.narration());
