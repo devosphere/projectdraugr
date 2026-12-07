@@ -4938,6 +4938,51 @@ class IntentClassificationRegressionTest {
     }
 
     /**
+     * #1052 — A QUANTITY BELONGS TO THE NOUN IT STANDS IN FRONT OF.
+     *
+     * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
+     * resolved as one GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the first
+     * number in the sentence, which belonged to the branches. {@code statedCountOf} (#1056) binds a number only
+     * to the noun it counts, which settles this half of #1052; these pin it against the ticket's own sentence.
+     */
+    @Test void eachResourceReadsItsOwnNumber() {
+        String said = "gather four fallen dry branches, three loose field stones, "
+                    + "and three bundles of usable plant fibre from the immediate surroundings";
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS),
+            "the branches asked for four");
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS),
+            "the stones asked for three, not the branches' four");
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.FIBRE_WORDS),
+            "and the fibre asked for three — this is the one that came back with four");
+    }
+
+    /** The ticket's positive control, which already worked, must keep working. */
+    @Test void semicolonSeparatedObjectsStillReadTheirOwn() {
+        String said = "gather four dry branches; gather three loose field stones";
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS));
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS));
+    }
+
+    /** An object named with no count of its own does not borrow its neighbour's: its amount is unsaid. */
+    @Test void anObjectNamedWithoutACountDoesNotBorrowOne() {
+        assertEquals(0, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.FIBRE_WORDS),
+            "the fibre has no number of its own — not the branches' six");
+        assertEquals(6, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.WOOD_WORDS));
+    }
+
+    /** Spelled-out and numeric forms are the same question. */
+    @Test void spelledOutAndNumericAgree() {
+        String words = "gather three branches, two field stones and four bundles of plant fibre";
+        String digits = "gather 3 branches, 2 field stones and 4 bundles of plant fibre";
+        for (String stems : new String[]{ChronicleActionService.WOOD_WORDS, ChronicleActionService.STONE_WORDS,
+                                          ChronicleActionService.FIBRE_WORDS})
+            assertEquals(ChronicleActionService.statedCountOf(words, 12, stems),
+                         ChronicleActionService.statedCountOf(digits, 12, stems), stems);
+    }
+
+    /**
      * #1064 — GREEN WOOD IS NOT DEAD WOOD.
      *
      * <p>`Gather a green branch from the low growth` was answered "You gather dry branches from beneath the
