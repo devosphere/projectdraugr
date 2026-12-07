@@ -4981,4 +4981,35 @@ class IntentClassificationRegressionTest {
             assertEquals(ChronicleActionService.statedCountOf(words, 12, stems),
                          ChronicleActionService.statedCountOf(digits, 12, stems), stems);
     }
+
+    /**
+     * #1064 — GREEN WOOD IS NOT DEAD WOOD.
+     *
+     * <p>`Gather a green branch from the low growth` was answered "You gather dry branches from beneath the
+     * trees. 2 branches in all." — dead wood handed over for fresh, reported as a success, and the hot-stone
+     * recipe behind it still refused because a dry branch is not a green one. The gather rules read the word
+     * "branch" and the word "wood" and had nothing to say about the STATE of the wood, which is the whole of
+     * what the request was about.
+     *
+     * <p>Four rules return GATHER_BRANCHES and the guard has to be on all four. Three took it readily; the
+     * fourth is a legacy rule of the form {@code if ((A) || ((B) && (C)))}, where putting the guard before
+     * the closing paren of the LAST disjunct left the first one — plain gather + branch — wide open. It is on
+     * the head of the condition now, where it covers both.
+     */
+    @Test void freshWoodIsNotTheDryWoodGather() throws Exception {
+        for (String phrase : new String[]{
+                "gather a green branch from the low growth", "gather a green branch", "gather fresh branches",
+                "collect some green wood", "gather living branches", "cut some sappy branches",
+                "gather fresh wood", "lay in green wood", "bring in some fresh sticks"})
+            assertNotEquals("GATHER_BRANCHES", classify(phrase), phrase);
+    }
+
+    /** And the firewood gather keeps every sentence it had, which is the half that must not change. */
+    @Test void theFirewoodGatherKeepsItsOwnSentences() throws Exception {
+        for (String phrase : new String[]{
+                "gather dry branches", "collect firewood", "gather wood for the fire", "gather kindling",
+                "gather more wood", "lay in firewood", "stock up on wood", "gather fallen branches",
+                "collect deadwood", "gather sticks"})
+            assertEquals("GATHER_BRANCHES", classify(phrase), phrase);
+    }
 }
