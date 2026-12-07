@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import manifest from './backdrop-manifest.json';
+
+/**
+ * #222 / #229 — CI CAN SEE THE BACKDROPS NOW, AND THESE ARE THE CHECKS THAT BUYS.
+ *
+ * The full art is 174 files and 455 MB and is deliberately not in the repository: the remote is 27 MB, and
+ * committing the art would take it to roughly 480 MB — paid by every clone and by all nine CI checkouts on
+ * every run, forever, because PNGs do not delta-compress and each regenerated image stores a complete new
+ * blob. One pass over all 174 would add another 455 MB that can never be taken out again.
+ *
+ * So a clean checkout had six of the hundred and fifty-one images, and every gate that needed to look at a
+ * backdrop was either impossible or would have passed vacuously against those six. That is worse than no
+ * gate: a check that cannot fail is a check that lies.
+ *
+ * `scripts/backdrops/make-snapshots.mjs` renders every declared backdrop to a 512px WebP — about 24 KB each
+ * and under 4 MB for the whole set. At that size a reviewer can still see what the scene is and whether a
+ * living creature stands in it, which is all #228's governance needs to look at. The art stays outside git.
+ *
+ * Nothing in the application imports these. They exist so the repository can be checked against itself.
+ */
+
+const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+const SNAPSHOTS = path.join(HERE, 'snapshots');
+
+type Entry = {
+  backdropKey: string;
+  filename: string;
+  lifecycle: string;
+  creatureFree: boolean;
+  review?: { state?: string };
+};
+
+const entries: Entry[] = (Array.isArray(manifest) ? manifest : ((manifest as Record<string, unknown>).backdrops
+  ?? (manifest as Record<string, unknown>).entries)) as Entry[];
+
+const snapshotNameFor = (filename: string) => filename.replace(/\.(png|jpe?g|webp)$/i, '') + '.webp';
+
+const onDisk = () => (fs.existsSync(SNAPSHOTS) ? fs.readdirSync(SNAPSHOTS).filter(f => f.endsWith('.webp')) : []);
+
+describe('the snapshots are the record CI reads', () => {
+  it('has a snapshot for every backdrop the manifest declares', () => {
+    const have = new Set(onDisk());
+    const missing = entries.filter(e => !have.has(snapshotNameFor(e.filename)))
+      .map(e => `${e.lifecycle}  ${e.backdropKey}  ->  ${snapshotNameFor(e.filename)}`);
+    expect(missing, `${missing.length} declared backdrops have no snapshot. Regenerate with:\n`
+      + '  node scripts/backdrops/make-snapshots.mjs\n' + missing.join('\n')).toEqual([]);
+  });
+
+  /**
+   * A snapshot of a backdrop the manifest no longer declares is dead weight, and keeping it quietly is how a
+   * v1 lingers after a v2 replaces it — the reviewer then approves a picture that is not the one being shown.
+   */
+  it('keeps no snapshot of a backdrop the manifest has stopped declaring', () => {
+    const wanted = new Set(entries.map(e => snapshotNameFor(e.filename)));
+    const orphans = onDisk().filter(f => !wanted.has(f));
+    expect(orphans, `${orphans.length} snapshots belong to no manifest entry:\n` + orphans.join('\n')).toEqual([]);
+  });
+
+  /**
+   * THE WHOLE POINT WAS TO STAY SMALL, so the size is a check and not a hope. The budget is roughly double
+   * what the set costs today: room for the registry to grow by half again before anyone has to think about
+   * it, and far too little room for the full art to be committed here by accident.
+   */
+  it('stays small enough that nobody has to think about it', () => {
+    const bytes = onDisk().reduce((n, f) => n + fs.statSync(path.join(SNAPSHOTS, f)).size, 0);
+    const megabytes = bytes / 1048576;
+    expect(megabytes, `the snapshot set is ${megabytes.toFixed(2)} MB`).toBeLessThan(8);
+    // And it must not be empty, which is the failure mode that makes every check above pass for free.
+    expect(onDisk().length).toBeGreaterThan(100);
+  });
+
+  /**
+   * #228's governance, read from the manifest alone: a backdrop that is SHOWN must be neutral ground. The
+   * eighteen the #240 audit quarantined are kept and not shown, which is the design — the record of why an
+   * image was rejected is worth more than the image.
+   */
+  it('shows no backdrop that is not creature-free', () => {
+    const shown = entries.filter(e => e.lifecycle === 'ACTIVE');
+    const offenders = shown.filter(e => e.creatureFree !== true).map(e => e.backdropKey);
+    expect(offenders, 'ACTIVE backdrops must carry the neutral-environment guarantee').toEqual([]);
+    expect(shown.length).toBeGreaterThan(100);
+  });
+
+  /**
+   * And an ACTIVE entry must have been reviewed — APPROVED against #241's checklist, or LEGACY for a key
+   * that went ACTIVE before the contract existed. PENDING is exactly what must not be on show.
+   */
+  it('shows no backdrop whose review has not been settled one way or the other', () => {
+    const unsettled = entries
+      .filter(e => e.lifecycle === 'ACTIVE')
+      .filter(e => !['APPROVED', 'LEGACY'].includes(e.review?.state ?? 'PENDING'))
+      .map(e => `${e.backdropKey} (${e.review?.state ?? 'none'})`);
+    expect(unsettled, 'an ACTIVE backdrop is either reviewed or frozen as pre-contract').toEqual([]);
+  });
+});

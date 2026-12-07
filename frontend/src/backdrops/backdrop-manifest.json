@@ -8389,10 +8389,10 @@
     },
     {
       "backdropKey": "undercut-riverbank-catfish-eel",
-      "filename": "playthrough-undercut-riverbank-catfish-eel-v1.png",
-      "version": 1,
+      "filename": "playthrough-undercut-riverbank-catfish-eel-v2.png",
+      "version": 2,
       "label": "Undercut Riverbank Catfish Eel",
-      "lifecycle": "ACTIVE",
+      "lifecycle": "PENDING_REVIEW",
       "biomes": [
         "WETLAND"
       ],
@@ -8409,30 +8409,28 @@
       "seasons": [],
       "weather": [],
       "showBeforeDiscovery": true,
-      "creatureFree": true,
+      "creatureFree": false,
       "fallbackKey": "wetland",
       "precedenceWeight": 30,
-      "contentHash": "a712bb9416861c97223f18e7b72cabc44f2c33656d39485b6f765f8134dc98fa",
+      "contentHash": "7b29ddd11544cf19db788460b5102035e1428c445e03a7e812e4557a6b81034b",
       "width": 1672,
-      "height": 941,
-      "aspectRatio": 1.777,
-      "bytes": 3344331,
+      "height": 940,
+      "aspectRatio": 1.779,
+      "bytes": 2421915,
       "provenance": {
         "generator": "playthrough-backdrop-gen",
         "family": "FRESHWATER",
-        "supersedes": []
+        "supersedes": [
+          {
+            "version": 1,
+            "contentHash": "a712bb9416861c97223f18e7b72cabc44f2c33656d39485b6f765f8134dc98fa",
+            "retiredAt": "2026-11-10"
+          }
+        ]
       },
       "review": {
-        "state": "LEGACY",
-        "findings": [
-          {
-            "issue": "NONE",
-            "notes": "Known corrected case: undercut bank with exposed roots over dark water and a submerged log; no fish or eels visible. Clean rendering.",
-            "disposition": "HUMAN_APPROVAL",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
-          }
-        ],
+        "state": "PENDING",
+        "findings": [],
         "checklist": {
           "noLivingCreatures": false,
           "onlyNonlivingHabitatEvidence": false,
