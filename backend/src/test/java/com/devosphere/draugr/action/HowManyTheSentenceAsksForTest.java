@@ -76,4 +76,39 @@ class HowManyTheSentenceAsksForTest {
         assertEquals(8, asked("add 40 lengths of wood to the fire"));
         assertEquals(2, ChronicleActionService.howManyAsked("gather 9 stones", 2));
     }
+
+    /**
+     * THE SPLITTER AND THE COUNTER, PUT TOGETHER (#1052).
+     *
+     * <p>#1056 made each gather read a number that counts its own noun, which is why the fibre in Chronicle
+     * 58's sentence would no longer take the branches' four. But the branches and the stones were never asked
+     * for at all: the sentence arrived as one step and one process claimed it. Binding a quantity to its noun
+     * and asking for every noun in the list are two halves of one answer, and only together do they make the
+     * sentence mean what it says.
+     *
+     * <p>So this holds the two of them to it at once: the list becomes three steps, each step carries its own
+     * amount, and NO step carries an amount belonging to another thing. That last one is the part no reading of
+     * the whole sentence can give — {@code IntentClassificationRegressionTest.eachResourceReadsItsOwnNumber}
+     * pins the binding on the sentence as written, and this pins it on the sentence as it is worked.
+     */
+    @Test void everyThingInACoordinatedListKeepsItsOwnAmount() {
+        String stone = ChronicleActionService.STONE_WORDS;
+        String wood = ChronicleActionService.WOOD_WORDS;
+        String fibre = ChronicleActionService.FIBRE_WORDS;
+
+        java.util.List<String> steps = ActionPlan.steps(
+            "Gather four fallen dry branches, three loose field stones, and three bundles of usable plant "
+          + "fibre from the immediate surroundings.");
+        assertEquals(3, steps.size(), "three things were asked for, so three things are asked for: " + steps);
+
+        assertEquals(4, ChronicleActionService.statedCountOf(steps.get(0), 12, wood), "four branches");
+        assertEquals(3, ChronicleActionService.statedCountOf(steps.get(1), 12, stone), "three stones");
+        assertEquals(3, ChronicleActionService.statedCountOf(steps.get(2), 12, fibre), "three bundles of fibre");
+
+        // The defect as it was reported: the fibre came back FOUR, which was the branches' number.
+        assertEquals(0, ChronicleActionService.statedCountOf(steps.get(0), 12, fibre),
+            "the branches' step says nothing about fibre");
+        assertEquals(0, ChronicleActionService.statedCountOf(steps.get(2), 12, wood),
+            "and the fibre's step says nothing about wood, so no number can wander between them");
+    }
 }

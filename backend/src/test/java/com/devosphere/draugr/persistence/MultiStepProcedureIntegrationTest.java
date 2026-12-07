@@ -291,4 +291,74 @@ class MultiStepProcedureIntegrationTest {
 
         assertTrue(auditor.inspect().consistent(), () -> "the world must stay Auditor-consistent: " + auditor.inspect().violations());
     }
+
+    /**
+     * EVERY THING ASKED FOR IN ONE SENTENCE IS REALLY ASKED OF THE WORLD (#1052).
+     *
+     * <p>Chronicle 58 wrote <em>gather four fallen dry branches, three loose field stones, and three bundles of
+     * usable plant fibre from the immediate surroundings</em> and came back with fibre alone. The branches and
+     * the stones did not fail and were not refused: they were never asked for, because a bare comma and a bare
+     * "and" are not separators and the whole sentence went to one process. Nothing in the report said they were
+     * gone.
+     *
+     * <p>The player then wrote the same three things with semicolons between them and got all three. That is
+     * the whole of the evidence, and it is why the equivalence below is the assertion that matters: the ground
+     * had them, the pack would carry them, and the only thing standing between the request and the world was
+     * the punctuation it happened to be written in.
+     */
+    @Test
+    void everyThingInACoordinatedListIsReallyAskedOfTheWorld() {
+        UUID chronicle = awaken();
+        jdbc.update("UPDATE chronicle_plan_remainder SET state='REPLACED' WHERE chronicle_id=? AND state='OPEN'", chronicle);
+
+        // THIS TEST OWNS ITS GROUND, because what it is measuring is the asking and not the yielding. The three
+        // gathers draw on a per-chunk stock that any other test in this suite's one shared world may have drawn
+        // down, and two biomes yield none of some of it at all — so the ground is chosen by the same rule the
+        // gathers themselves use, and the stock is put there rather than hoped for.
+        UUID ground = jdbc.queryForObject("SELECT current_location_id FROM world_object WHERE id=?", UUID.class, chronicle);
+        String biome = jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?", String.class, ground);
+        if ("OCEAN".equals(biome) || "MOUNTAIN".equals(biome)) {
+            ground = jdbc.queryForObject("SELECT id FROM world_chunk WHERE biome NOT IN ('OCEAN','MOUNTAIN') LIMIT 1", UUID.class);
+            assertNotNull(ground, "the world must have somewhere that yields wood, stone and fibre");
+            jdbc.update("UPDATE world_object SET current_location_id=? WHERE id=?", ground, chronicle);
+        }
+        for (String stock : List.of("dry_branch", "field_stone", "plant_fiber"))
+            jdbc.update("INSERT INTO world_chunk_resource (chunk_id,resource_key,available_units,capacity_units,last_regenerated_at) "
+                      + " VALUES (?,?,40,40,?) ON CONFLICT (chunk_id,resource_key) DO UPDATE SET "
+                      + " capacity_units=GREATEST(world_chunk_resource.capacity_units,40::smallint), "
+                      + " available_units=GREATEST(world_chunk_resource.capacity_units,40::smallint)",
+                ground, stock, java.sql.Timestamp.from(Instant.now()));
+
+        String written = "Gather four fallen dry branches, three loose field stones, and three bundles of usable "
+                       + "plant fibre from the immediate surroundings.";
+        ChronicleActionService.ActionResult plan = actions.resolvePlan(written, null);
+        assertNotNull(plan);
+
+        assertEquals(3, (int) jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chronicle_action WHERE chronicle_id=? AND submission_text=?",
+                Integer.class, chronicle, written),
+            () -> "three things were asked for in one sentence, so three actions must stand in the ledger — one "
+                + "match for the whole sentence IS the bug: " + plan.perception());
+        assertEquals(List.of("GATHER_BRANCHES", "GATHER_FIBER", "GATHER_STONE"), jdbc.queryForList(
+                "SELECT intent_type FROM chronicle_action WHERE chronicle_id=? AND submission_text=? "
+              + " ORDER BY intent_type", String.class, chronicle, written),
+            () -> "each thing named must reach its own gather, and not one of them three times: " + plan.perception());
+        assertEquals("SUCCEEDED", plan.outcome(),
+            () -> "the ground was stocked with all three, so all three must come back: " + plan.perception());
+
+        // THE EQUIVALENCE. The same three things, punctuated the way that already worked, must ask the world
+        // for the same three things — a player should not have to know which punctuation this parser respects.
+        jdbc.update("UPDATE chronicle_plan_remainder SET state='REPLACED' WHERE chronicle_id=? AND state='OPEN'", chronicle);
+        String withSemicolons = "Gather four fallen dry branches; gather three loose field stones; "
+                              + "gather three bundles of usable plant fibre";
+        actions.resolvePlan(withSemicolons, null);
+        assertEquals(
+            jdbc.queryForList("SELECT intent_type FROM chronicle_action WHERE chronicle_id=? AND submission_text=?"
+                            + " ORDER BY intent_type", String.class, chronicle, withSemicolons),
+            jdbc.queryForList("SELECT intent_type FROM chronicle_action WHERE chronicle_id=? AND submission_text=?"
+                            + " ORDER BY intent_type", String.class, chronicle, written),
+            "a list is a list however it is punctuated");
+
+        assertTrue(auditor.inspect().consistent(), () -> "the world must stay Auditor-consistent: " + auditor.inspect().violations());
+    }
 }

@@ -72,7 +72,7 @@ public final class ActionPlan {
             while (!step.isEmpty() && ",;.".indexOf(step.charAt(step.length() - 1)) >= 0)
                 step = step.substring(0, step.length() - 1).trim();
             // A fragment too short to name anything is punctuation noise, not a step.
-            if (step.length() >= 3) steps.add(step);
+            if (step.length() >= 3) steps.addAll(sharedVerbOverAList(step));
         }
         // Nothing survived the tidy — hand back what was written, so gibberish still reaches the pre-pass filter
         // that is meant to answer it.
@@ -138,6 +138,93 @@ public final class ActionPlan {
         String v = piece.trim();
         if (v.isEmpty()) return 0;
         return v.split("\\s+").length;
+    }
+
+    /** The numbers a person counts things in — the same vocabulary a gatherer reads a stated amount with. */
+    private static final String QUANTITY = "\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|single";
+
+    /** What a number can qualify while still saying how long or how far rather than how many. */
+    private static final String A_MEASUREMENT = "hours?|minutes?|days?|metres?|meters?|paces?|steps?|times?";
+
+    /**
+     * Verbs that take a list of things to come back with. The rule below is held to these on purpose, and the
+     * reason is the TRAILING PHRASE. "Gather two branches and three stones from the river bank" loses nothing
+     * by being cut, because a gather works the ground the Chronicle is standing on and the place named is
+     * scenery. "Add two branches and three faggots to the fire" is not like that at all: the fire is the
+     * TARGET, it is written once at the end of the list, and cutting would hand the first half to whatever
+     * claims "add two branches" on its own. Acquisition only, until a reading exists that can tell a target
+     * from scenery.
+     */
+    private static final Pattern AN_ACQUISITION = Pattern.compile(
+        "(?i)\\b(?:gathers?|gathering|collects?|collecting|picks?|picking|forages?|foraging"
+      + "|harvests?|harvesting|fetch(?:es)?|fetching|scavenges?|scavenging|salvages?|salvaging"
+      + "|cuts?|cutting|digs?|digging|takes?|taking|gets?|getting|grabs?|grabbing"
+      + "|brings?|bringing)\\b");
+
+    /** Where the verb phrase ends in the first element of a list: at that element's own number. */
+    private static final Pattern OWN_NUMBER = Pattern.compile(
+        "(?i)\\b(?:" + QUANTITY + ")\\s+(?!(?:" + A_MEASUREMENT + ")\\b)");
+
+    /** A later element: an optional "and", then an amount of something, with nothing else in front of it. */
+    private static final Pattern QUANTIFIED_ELEMENT = Pattern.compile(
+        "(?i)^(?:and\\s+)?((?:(?:a|an|the)\\s+)?(?:" + QUANTITY + ")\\s+(?!(?:" + A_MEASUREMENT + ")\\b)\\S.*)$");
+
+    /** An article left at the end of the verb phrase by the number that followed it: "gather a" -> "gather". */
+    private static final Pattern TRAILING_ARTICLE = Pattern.compile("(?i)\\s+(?:a|an|the)$");
+
+    /** Commas and bare "and"s — the elements of a list, and in this method nothing else. */
+    private static final Pattern LIST_SEPARATOR = Pattern.compile("\\s*,\\s*|\\s+and\\s+");
+
+    /**
+     * A COORDINATED LIST OF QUANTIFIED THINGS IS A LIST OF STEPS, AND THEY SHARE THE VERB (#1052).
+     *
+     * <p>Chronicle 58 wrote <em>gather four fallen dry branches, three loose field stones, and three bundles of
+     * usable plant fibre from the immediate surroundings</em>. A bare comma and a bare "and" are not separators,
+     * for the good reasons above, so the whole sentence arrived as one step, one process claimed it, and THE
+     * BRANCHES AND THE STONES CEASED TO EXIST — with nothing in the report to say they were gone. The same
+     * player then wrote the same three things separated by semicolons and got all three. So the ground had
+     * them, the pack would carry them, and the only thing standing between the request and the world was the
+     * punctuation it happened to be written in.
+     *
+     * <p>That is what this answers: a list written with commas must mean what the same list written with
+     * semicolons already means.
+     *
+     * <p><b>The discriminator is that every element carries its own number.</b> That is what keeps the rule
+     * clear of everything a bare "and" protects: "flint and pyrite", "a wattle and daub hut", "grass and willow
+     * fibre", "bow and arrow stock" name one thing each, and not one of them counts its parts. "Four branches,
+     * three stones and three bundles" counts every one of them. So the list is cut only when EVERY element
+     * names an amount — one element that does not, and the sentence stands exactly as written, because a wrong
+     * split is still worse than no split.
+     *
+     * <p>The verb is distributed rather than left behind. The later elements are bare noun phrases, and while
+     * the resolver does route those on their own, a step that says what it is doing cannot be read as anything
+     * else: "cut four withies, three staves" is two cuts, and "three staves" by itself is not obviously one.
+     * The verb phrase is whatever stands in front of the first element's own number.
+     *
+     * <p>Known and accepted: a verb phrase that itself holds a measurement — "spend 2 hours gathering four
+     * branches, three stones" — is repeated onto each step. The measurement is never read as the count, by the
+     * same rule the gatherers use, and three things gathered with the span said three times is a far better
+     * answer than two of them silently dropped.
+     */
+    private static List<String> sharedVerbOverAList(String step) {
+        String[] elements = LIST_SEPARATOR.split(step);
+        if (elements.length < 2) return List.of(step);
+        java.util.regex.Matcher number = OWN_NUMBER.matcher(elements[0]);
+        if (!number.find()) return List.of(step);
+        String verb = TRAILING_ARTICLE.matcher(elements[0].substring(0, number.start()).trim()).replaceFirst("").trim();
+        // Nothing in front of the first number is nothing to give the rest of the list.
+        if (verb.isEmpty()) return List.of(step);
+        // Only a list of things to come back with; see AN_ACQUISITION for why the verb has to be read at all.
+        if (!AN_ACQUISITION.matcher(verb).find()) return List.of(step);
+        List<String> out = new ArrayList<>();
+        out.add(elements[0].trim());
+        for (int i = 1; i < elements.length; i++) {
+            java.util.regex.Matcher element = QUANTIFIED_ELEMENT.matcher(elements[i].trim());
+            // One element that names no amount, and this was never a list of quantified things.
+            if (!element.matches()) return List.of(step);
+            out.add(verb + " " + element.group(1).trim());
+        }
+        return out;
     }
 
     /**

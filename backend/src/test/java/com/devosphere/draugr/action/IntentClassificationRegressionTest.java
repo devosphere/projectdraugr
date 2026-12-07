@@ -5012,4 +5012,32 @@ class IntentClassificationRegressionTest {
                 "collect deadwood", "gather sticks"})
             assertEquals("GATHER_BRANCHES", classify(phrase), phrase);
     }
+
+    /**
+     * EVERY STEP CUT OUT OF A COORDINATED LIST REACHES ITS OWN GATHER (#1052).
+     *
+     * <p>Chronicle 58 asked for branches, stones and fibre in one sentence and got fibre alone — the other two
+     * did not fail, they were never asked for. {@link com.devosphere.draugr.action.ActionPlan} now cuts such a
+     * list into a step for each thing and gives each one the verb, and this is the half that says those steps
+     * are worth cutting: each of them routes somewhere, and to a DIFFERENT somewhere.
+     *
+     * <p>Pure text, no database, so the three readings are held to account for the price of the unit lane
+     * rather than a shard.
+     */
+    @Test void eachThingInACoordinatedListRoutesToItsOwnGather() throws Exception {
+        java.util.List<String> steps = ActionPlan.steps(
+            "Gather four fallen dry branches, three loose field stones, and three bundles of usable plant "
+          + "fibre from the immediate surroundings.");
+        assertEquals(3, steps.size(), "three things asked for, so three steps: " + steps);
+        assertEquals("GATHER_BRANCHES", classify(steps.get(0)), steps.get(0));
+        assertEquals("GATHER_STONE", classify(steps.get(1)), steps.get(1));
+        assertEquals("GATHER_FIBER", classify(steps.get(2)), steps.get(2));
+
+        // AND THE WHOLE SENTENCE STILL ROUTES TO ONE OF THEM, which is why cutting it was the only answer:
+        // nothing about the classifier can tell three things from one, and it was never asked to.
+        assertEquals("GATHER_FIBER",
+            classify("Gather four fallen dry branches, three loose field stones, and three bundles of usable "
+                   + "plant fibre from the immediate surroundings"),
+            "uncut, one process claims the lot and the branches and stones cease to exist");
+    }
 }
