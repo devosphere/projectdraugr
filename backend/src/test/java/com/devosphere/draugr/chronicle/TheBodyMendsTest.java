@@ -36,21 +36,31 @@ class TheBodyMendsTest {
 
     @Test
     void mendingQuickensWithEveryThingPutRight() {
-        int three = ChroniclePhysiologyService.illnessMended(10, 3);
-        int four = ChroniclePhysiologyService.illnessMended(10, 4);
-        int five = ChroniclePhysiologyService.illnessMended(10, 5);
+        double three = ChroniclePhysiologyService.illnessMended(10, 3);
+        double four = ChroniclePhysiologyService.illnessMended(10, 4);
+        double five = ChroniclePhysiologyService.illnessMended(10, 5);
         assertTrue(three < four && four < five, three + " < " + four + " < " + five);
         // At five it throws off .6 an hour — the rate the worst single pressure in advanceTo RAISES it, so a
         // Chronicle doing everything right exactly outruns the sickest camp they could have lived in.
-        assertEquals(6, five, "ten hours of being properly kept must mend six points");
+        assertEquals(6.0, five, 1e-9, "ten hours of being properly kept must mend six points");
     }
 
     @Test
     void aChronicleCanClimbOutOfACriticalIllness() {
         // Chronicle 49's state, with every cause answered: 99 illness, and nothing still driving it.
+        //
+        // Accrued THROUGH THE CARRY, as advanceTo does it (#1060). Taking the rate straight off an int each
+        // hour threw away the fraction every time, and .6 an hour truncated to a flat 1 — which happens to
+        // be close here, but only by accident, and it would have hidden the very defect #1060 is about.
         int illness = 99;
+        double carry = 0;
         int hours = 0;
-        while (illness > 80 && hours < 200) { illness -= ChroniclePhysiologyService.illnessMended(1, 5); hours++; }
+        while (illness > 80 && hours < 200) {
+            var mended = ChroniclePhysiologyService.integrate(
+                illness, carry, -ChroniclePhysiologyService.illnessMended(1, 5), 0, 100);
+            illness = mended.value(); carry = mended.carry();
+            hours++;
+        }
         assertTrue(illness <= 80, "illness must be able to fall out of Critical at all: " + illness);
         assertTrue(hours >= 12 && hours <= 48,
             "and it must take a day or so of being properly kept, not a nap and not a season: " + hours + "h");

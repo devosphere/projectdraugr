@@ -34,7 +34,7 @@ public class ChroniclePhysiologyService {
 
     @Transactional
     public void advanceTo(Instant now) {
-        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry, p.asleep_from, p.asleep_until, p.uncovered_deficit_points FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
+        jdbc.query("SELECT c.id, p.last_metabolic_update, p.hours_without_food, p.hours_without_water, p.energy_level, p.core_temperature_c, p.wetness_level, p.bladder_level, p.bowel_level, p.hygiene_level, b.health, b.condition_summary, p.sleep_debt_hours, p.pain_level, p.stress_level, p.injury_severity, p.illness_severity, p.blood_loss_ml, p.stomach_fullness_ml, p.energy_reserves, p.nutrition, p.starvation_severity, p.stomach_kcal, p.stomach_digest_ml_per_hour, p.starvation_carry, p.reserves_carry, p.nutrition_carry, p.asleep_from, p.asleep_until, p.uncovered_deficit_points, p.illness_carry FROM chronicle c JOIN chronicle_physiology p ON p.chronicle_id = c.id JOIN chronicle_body b ON b.chronicle_id = c.id WHERE c.life_state = 'LIVING' FOR UPDATE", rs -> {
             if (!rs.next()) return null;
             UUID id = rs.getObject(1, UUID.class);
             Timestamp ts = Timestamp.from(now);
@@ -58,6 +58,9 @@ public class ChroniclePhysiologyService {
             double starvationCarry = rs.getDouble(25), reservesCarry = rs.getDouble(26), nutritionCarry = rs.getDouble(27);
             // The shortfall this body has run up and not yet made good (#1049). See DEFICIT_GRACE_POINTS.
             double uncoveredDeficit = rs.getDouble(30);
+            // And the fourth fraction (#1060): illness is a rate per hour like the three above, and it was
+            // the last one being rounded up to a whole point on every tick.
+            double illnessCarry = rs.getDouble(31);
             // Kept so the tick can account for what it changed, rather than only leaving the result (#960).
             final int reservesAtStart = reserves, starvationAtStart = starvation;
 
@@ -228,7 +231,7 @@ public class ChroniclePhysiologyService {
             // pressure toward illness. A smoke hood at the hearth vents it away entirely; a worn smoke face wrap
             // only cuts what is breathed, so it eases but does not end the exposure — the real fix is the vent.
             boolean smoke = environment.enclosed() && environment.fuelMinutes() > 0 && !environment.vented();
-            int smokePressure = smoke ? (environment.smokeWrap() ? (int) Math.ceil(hours * .15) : (int) Math.ceil(hours * .4)) : 0;
+            double smokePressure = smoke ? hours * (environment.smokeWrap() ? .15 : .4) : 0;
             // A camp choked with refuse (#218) breeds disease: filth left to pile up where a Chronicle lives is a
             // non-lethal pressure toward illness, like a foul body or a smoky shelter. A built latrine/refuse pit
             // keeps the ground clean (it disposes of refuse in the world tick), so this only bites a neglected camp.
@@ -236,8 +239,20 @@ public class ChroniclePhysiologyService {
             int refuse = jdbc.queryForObject(
                 "SELECT COALESCE((SELECT cr.refuse_level FROM chunk_refuse cr JOIN world_object body ON body.current_location_id=cr.chunk_id WHERE body.id=?),0)",
                 Integer.class, id);
-            int refusePressure = refuse >= 60 ? (int) Math.ceil(hours * .5) : 0;
-            int illnessPressure = (hygiene <= 10 ? (int) Math.ceil(hours * .4) : 0) + (wetness >= 70 && core < 36.0 ? (int) Math.ceil(hours * .6) : 0) + (injury >= 60 ? (int) Math.ceil(hours * .15) : 0) + smokePressure + refusePressure;
+            double refusePressure = refuse >= 60 ? hours * .5 : 0;
+            // ============ AND IT IS CHARGED BY THE HOUR, NOT BY THE ACTION (#1060) ============
+            // Every one of these pressures was rounded UP to a whole point per tick, and every resolved
+            // action ticks the body. So a Chronicle living in a smoky, unvented hut with no water to wash
+            // in paid one whole point for the filth and one for the smoke on EVERY act, however short: ten
+            // five-minute jobs in an hour cost twenty points where the same hour in one piece cost one.
+            // Chronicle 58 was dead of Systemic Illness in a day and seventeen minutes, and the thing
+            // killing it was being asked questions.
+            //
+            // These are rates per hour and they are kept as rates now. The sum goes through integrate()
+            // below with a carry, which is how starvation, reserves and nutrition have always done it —
+            // illness was the last counter still rounding, and the only one that kills at a hundred.
+            double illnessPressure = (hygiene <= 10 ? hours * .4 : 0) + (wetness >= 70 && core < 36.0 ? hours * .6 : 0)
+                                   + (injury >= 60 ? hours * .15 : 0) + smokePressure + refusePressure;
             // AND THE BODY MENDS (#909). Illness only ever rose. Every source of it above is answerable —
             // wash, get dry, get warm, vent the hearth, dig a latrine, dress the wound that is feeding it —
             // and answering every one of them left the Chronicle exactly as sick as before, with illness
@@ -250,17 +265,26 @@ public class ChroniclePhysiologyService {
             // Warm, dry, clean, fed and watered, rested: three of those to mend at all, and all five to mend
             // at the speed the worst single pressure above would have raised it. Deliberately slow. Getting
             // out of this is days of looking after yourself, which is the point.
-            int mending = illnessPressure > 0 || illness <= 0 ? 0
+            double mending = illnessPressure > 0 || illness <= 0 ? 0
                         : illnessMended(hours, howWellKept(core, wetness, hygiene, reserves, nutrition, starvation, water, sleepDebt));
             // WHICH WAY IT IS GOING, written down by the one piece of code that knows (#909). The reading
             // repeats this rather than working it out a second time against a partial view of the world.
-            int illnessTrend = illnessPressure - mending;
+            //
+            // A DIRECTION, SO IT IS A RATE (#1060). Only the sign of this is ever read. Taken as the raw
+            // amount for the span it would say "holding where it is" for every span shorter than two and a
+            // half hours now that the amounts are fractional, which is the same defect in the report that
+            // the carry just took out of the number. Per hour, and never rounded to nothing while something
+            // is still moving: a body being made sicker is told so after five minutes as after five hours.
+            double trendPerHour = hours > 0 ? (illnessPressure - mending) / hours : 0;
+            int illnessTrend = trendPerHour > 0 ? Math.max(1, (int) Math.round(trendPerHour))
+                             : trendPerHour < 0 ? Math.min(-1, (int) Math.round(trendPerHour)) : 0;
             // A tick in which no time passed measured nothing, so it must not overwrite what the last real one
             // measured. Every resolved action ticks the body to the world clock first — including `check
             // myself`, the act that READS this — and a zero-hour tick computes zero pressure and zero mending,
             // so it reported a sickness being fed by filth as "holding where it is" (CI, #909). The update
             // below keeps the stored trend unless hours > 0.
-            illness = clamp(illness + illnessPressure - mending);
+            Carried sickness = integrate(illness, illnessCarry, illnessPressure - mending, 0, 100);
+            illness = sickness.value(); illnessCarry = sickness.carry();
             // ============ WHAT A BODY ACTUALLY DOES WITH FOOD (#959) ============
             // Four things, because there are four things, and one counter was doing all of them. A stomach
             // empties into a store; the store is spent by living; when the store is gone the body begins
@@ -487,7 +511,7 @@ public class ChroniclePhysiologyService {
                 jdbc.update("INSERT INTO chronicle_event (chronicle_id, occurred_at, event_type, payload) VALUES (?, ?, 'CHRONICLE_DIED', jsonb_build_object('cause', ?))", id, ts, cause);
                 jdbc.update("INSERT INTO world_event (occurred_at, event_type, aggregate_id, payload) VALUES (?, 'CHRONICLE_DIED', ?, jsonb_build_object('cause', ?))", ts, id, cause);
             } else {
-                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=?, uncovered_deficit_points=?, asleep_from=CASE WHEN ? THEN NULL ELSE asleep_from END, asleep_until=CASE WHEN ? THEN NULL ELSE asleep_until END WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, uncoveredDeficit, windowSpent, windowSpent, id);
+                jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = ?, hours_without_food = ?, hours_without_water = ?, energy_level = ?, core_temperature_c=?, wetness_level = ?, bladder_level = ?, bowel_level = ?, hygiene_level = ?, sleep_debt_hours=?, pain_level=?, stress_level=?, injury_severity=?, illness_severity=?, blood_loss_ml=?, illness_trend=CASE WHEN ? THEN ? ELSE illness_trend END, stomach_fullness_ml=?, stomach_kcal=?, energy_reserves=?, nutrition=?, starvation_severity=?, starvation_carry=?, reserves_carry=?, nutrition_carry=?, illness_carry=?, uncovered_deficit_points=?, asleep_from=CASE WHEN ? THEN NULL ELSE asleep_from END, asleep_until=CASE WHEN ? THEN NULL ELSE asleep_until END WHERE chronicle_id = ?", ts, BigDecimal.valueOf(food), BigDecimal.valueOf(water), energy, BigDecimal.valueOf(core), wetness, bladder, bowel, hygiene, BigDecimal.valueOf(sleepDebt), pain, stress, injury, illness, bloodLoss, hours > 0, illnessTrend, fullness, stomachKcal, reserves, nutrition, starvation, starvationCarry, reservesCarry, nutritionCarry, illnessCarry, uncoveredDeficit, windowSpent, windowSpent, id);
                 // ONE BODY, ONE READING (#957). These locals are the body as this tick leaves it, so the label and the
                 // death check above are now looking at the same fourteen numbers rather than three and seven.
                 Vitals ticked = new Vitals(injury, illness, bloodLoss, core, food, water, energy, sleepDebt, wetness, hygiene, bladder, bowel, pain, stress, fullness, reserves, nutrition, starvation);
@@ -1381,10 +1405,16 @@ public class ChroniclePhysiologyService {
      * everything right exactly outruns the sickest camp they could have been living in. Deliberately slow:
      * climbing out of illness 99 takes about a day and a half of being properly kept, which is the point.
      *
+     * <p><b>A rate, returned as one (#1060).</b> This rounded UP to a whole point per call, and every
+     * resolved action calls it, so a well-kept body mended a point per act rather than per hour: twelve
+     * five-minute jobs threw off twelve points where the hour in one piece threw off one. That was the
+     * mirror image of the pressures it is weighed against, and it flattered the body exactly as much as
+     * the pressures punished it. The carry on {@code illness_severity} is what accrues it now.
+     *
      * <p>Pure and static so the rate is written once and can be read without a database or a world.
      */
-    static int illnessMended(double hours, int howWellKept) {
-        return howWellKept < 3 ? 0 : (int) Math.ceil(hours * .2 * (howWellKept - 2));
+    static double illnessMended(double hours, int howWellKept) {
+        return howWellKept < 3 ? 0 : hours * .2 * (howWellKept - 2);
     }
 
 
