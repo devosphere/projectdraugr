@@ -110,6 +110,9 @@ class AskingAboutTheNightIntegrationTest {
     }
 
     private String intentOf(String text) {
+        // Re-awaken before EVERY phrase: each one is a real action on the shared clock, and in midwinter a
+        // Chronicle can die of the cold between two routing checks (December 2026: "No living Chronicle exists").
+        aLivingChronicle();
         var r = actions.resolve(text, UUID.randomUUID());
         assertNotNull(r, () -> "the composer must answer: " + text);
         return r.intent();
