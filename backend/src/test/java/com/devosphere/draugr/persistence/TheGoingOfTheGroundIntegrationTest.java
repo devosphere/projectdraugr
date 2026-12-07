@@ -209,6 +209,9 @@ class TheGoingOfTheGroundIntegrationTest {
         ChronicleService.ChronicleSummary summary = chronicles.awaken();
         assertNotNull(summary, "awakening must produce a living Chronicle");
         UUID chronicle = summary.id();
+        // Two fen wades back to back are survivable in June and fatal in December ("the cold takes the last of you"),
+        // and the shared clock follows the real calendar. This test measures pace, not exposure: pin June noon.
+        jdbc.update("UPDATE simulation_clock SET simulated_at=?", Timestamp.from(Instant.parse("2026-06-18T12:00:00Z")));
         // Unladen enough that the fen never refuses the journey outright (#626): this is about the pace of the
         // crossing, and a Chronicle turned back at the water would be testing the load rule instead.
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, " +
