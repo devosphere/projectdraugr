@@ -62,6 +62,12 @@ class ForagedFoodSpoilsIntegrationTest {
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
 
+    /**
+     * Mushrooms and hazelnuts are AUTUMN drops, and the shared clock is seeded from the real now(), so from December
+     * to August nothing was ripe and this test failed on the calendar with no code change. It owns its season now.
+     */
+    private static final Instant AUTUMN_NOON = Instant.parse("2026-10-15T12:00:00Z");
+
     private String tierOf(String itemKey) {
         return jdbc.query("SELECT f.preparation_kind FROM food_preservation_state f JOIN item_instance i ON i.object_id=f.object_id WHERE i.item_key=? LIMIT 1",
             rs -> rs.next() ? rs.getString(1) : null, itemKey);
@@ -70,7 +76,7 @@ class ForagedFoodSpoilsIntegrationTest {
     private void standOn(UUID chunk, String floraKey) {
         jdbc.update("DELETE FROM chunk_flora WHERE chunk_id=?", chunk);
         jdbc.update("INSERT INTO chunk_flora (id,chunk_id,flora_key,quantity,capacity,established_at) VALUES (?,?,?,20,20,?)",
-            UUID.randomUUID(), chunk, floraKey, Timestamp.from(Instant.now()));
+            UUID.randomUUID(), chunk, floraKey, Timestamp.from(AUTUMN_NOON.minus(java.time.Duration.ofDays(30))));
     }
 
     @Test
@@ -82,6 +88,7 @@ class ForagedFoodSpoilsIntegrationTest {
         ChronicleService.ChronicleSummary summary = chronicles.awaken();
         assertNotNull(summary);
         UUID chronicle = summary.id();
+        jdbc.update("UPDATE simulation_clock SET simulated_at=?", Timestamp.from(AUTUMN_NOON));
         UUID chunk = jdbc.queryForObject("SELECT current_location_id FROM world_object WHERE id=?", UUID.class, chronicle);
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
@@ -99,11 +106,13 @@ class ForagedFoodSpoilsIntegrationTest {
         assertTrue(items.hasAtLeast(chronicle, "hazelnut", 1), "hazelnuts must be in hand");
         assertEquals("DRIED", tierOf("hazelnut"), "nuts keep for weeks, so they take the dried tier");
 
-        // Both have a real, finite life ahead of them — tracked, not immortal.
+        // Both have a real, finite life ahead of them — tracked, not immortal. Judged from the simulated instant they
+        // were picked at, not the wall clock: the safe-life is stamped in world time.
         Boolean finite = jdbc.queryForObject(
-            "SELECT bool_and(f.safe_until > now() AND f.safe_until < now() + interval '200 days') " +
+            "SELECT bool_and(f.safe_until > ? AND f.safe_until < ?::timestamptz + interval '200 days') " +
             "FROM food_preservation_state f JOIN item_instance i ON i.object_id=f.object_id " +
-            "WHERE i.item_key IN ('field_mushroom','hazelnut')", Boolean.class);
+            "WHERE i.item_key IN ('field_mushroom','hazelnut')", Boolean.class,
+            Timestamp.from(AUTUMN_NOON), Timestamp.from(AUTUMN_NOON));
         assertEquals(Boolean.TRUE, finite, "foraged food must carry a real, finite safe-life");
 
         assertTrue(auditor.inspect().consistent(), () -> "the world must stay Auditor-consistent: " + auditor.inspect().violations());

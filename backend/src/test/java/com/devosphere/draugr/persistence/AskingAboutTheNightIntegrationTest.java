@@ -82,6 +82,18 @@ class AskingAboutTheNightIntegrationTest {
     @Autowired ChronicleActionService actions;
     @Autowired JdbcTemplate jdbc;
 
+    /**
+     * A LIVING CHRONICLE, AND A SOUND ONE — which is not the same thing.
+     *
+     * <p>This asked only whether a body was alive, so it inherited whatever state the shared world had left
+     * it: {@code active()} returns a Chronicle one tick from death as readily as a healthy one. Every phrase
+     * below resolves a real action, and a real action ticks the body — so a half-dead inheritance died
+     * partway through the loop and the resolves after it threw "No living Chronicle exists". That is what
+     * development went red on, and the test it broke is about whether `look at my map` is a READING.
+     *
+     * <p>So the body is put in a sound state here. This test asks about WORDS; the body is not its subject
+     * and must not be able to decide the answer.
+     */
     private void aLivingChronicle() {
         if (worldGenesis.current() == null) {
             worldGenesis.generate(WorldGenesisService.GenesisRequest.mvpDefault());
@@ -89,6 +101,12 @@ class AskingAboutTheNightIntegrationTest {
         }
         assertNotNull(chronicles.active() != null ? chronicles.active() : chronicles.awaken(),
             "a living Chronicle is needed");
+        jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = "
+            + " (SELECT simulated_at FROM simulation_clock WHERE id=1), "
+            + " hours_without_food=0, hours_without_water=0, sleep_debt_hours=0, energy_level=100, "
+            + " energy_reserves=80, starvation_severity=0, starvation_carry=0, nutrition=80, "
+            + " core_temperature_c=37.0, wetness_level=0, illness_severity=0, injury_severity=0, "
+            + " blood_loss_ml=0 WHERE chronicle_id IN (SELECT id FROM chronicle WHERE life_state='LIVING')");
     }
 
     private String intentOf(String text) {
