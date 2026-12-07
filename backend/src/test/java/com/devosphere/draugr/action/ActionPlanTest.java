@@ -217,4 +217,115 @@ class ActionPlanTest {
         assertEquals(List.of("what next for the hide"),
             ActionPlan.steps("what next for the hide"));
     }
+
+    /**
+     * A COORDINATED LIST OF QUANTIFIED THINGS IS A LIST OF STEPS (#1052).
+     *
+     * <p>Chronicle 58 asked for three things in one sentence and got one of them. The branches and the stones
+     * did not fail — they ceased to exist, and nothing in the report said so. The same player then wrote the
+     * same three things with semicolons between them and got all three, which is the whole of the evidence:
+     * the ground had them, the pack would carry them, and the only thing in the way was the punctuation.
+     *
+     * <p>So the test that matters is the EQUIVALENCE. A list written with commas must come out as the same
+     * steps as the same list written with semicolons, because a player should not have to know which
+     * punctuation this parser happens to respect.
+     */
+    @Test
+    void aCoordinatedListOfQuantifiedThingsIsAListOfSteps() {
+        assertEquals(
+            List.of("Gather four fallen dry branches",
+                    "Gather three loose field stones",
+                    "Gather three bundles of usable plant fibre from the immediate surroundings"),
+            ActionPlan.steps("Gather four fallen dry branches, three loose field stones, and three bundles of "
+                           + "usable plant fibre from the immediate surroundings."),
+            "the sentence Chronicle 58 wrote: three things asked for, so three steps, and the verb on each");
+
+        // THE EQUIVALENCE, stated as a comparison rather than asserted twice: the comma list and the semicolon
+        // list name the same three things, so they must ask the world for the same three things.
+        List<String> withSemicolons = ActionPlan.steps(
+            "gather four branches; gather three stones; gather two bundles of fibre");
+        List<String> withCommas = ActionPlan.steps(
+            "gather four branches, three stones, and two bundles of fibre");
+        assertEquals(withSemicolons, withCommas,
+            "a list is a list however it is punctuated: " + withSemicolons + " against " + withCommas);
+
+        // A bare "and" between two quantified things is a list too — there need not be a comma anywhere.
+        assertEquals(List.of("gather four branches", "gather three stones"),
+            ActionPlan.steps("gather four branches and three stones"));
+        // Digits and spelled-out numbers are the same thing said two ways.
+        assertEquals(List.of("collect 4 branches", "collect 3 stones"),
+            ActionPlan.steps("collect 4 branches, 3 stones"));
+        // The verb carries its own inflection onto each step, and an article of its own does not double up.
+        assertEquals(List.of("cutting four withies", "cutting three staves"),
+            ActionPlan.steps("cutting four withies and three staves"));
+        assertEquals(List.of("gather a single stone", "gather a single branch"),
+            ActionPlan.steps("gather a single stone and a single branch"));
+        // What each element says about itself stays with that element.
+        assertEquals(List.of("gather four branches for the fire", "gather three stones for the hearth"),
+            ActionPlan.steps("gather four branches for the fire and three stones for the hearth"));
+    }
+
+    /**
+     * EVERY ELEMENT HAS TO NAME AN AMOUNT, and that is what keeps #1052 clear of the bare "and" (#38).
+     *
+     * <p>"Flint and pyrite", "a wattle and daub hut", "grass and willow fibre", "bow and arrow stock" are one
+     * thing each, and not one of them counts its parts. That is the difference the rule reads, so these must
+     * come through whole — a wrong split is still worse than no split, and it would route a fragment.
+     */
+    @Test
+    void aListIsOnlyCutWhenEveryElementNamesAnAmount() {
+        for (String oneThing : new String[]{
+                "build a wattle and daub hut",
+                "strike flint and pyrite together",
+                "twist grass and willow fibre into cordage",
+                "gather bow and arrow stock",
+                "butcher the carcass for bone and hide",
+                "gather mushrooms from the forest floor",
+                // One amount is not a list of amounts, however many things are named.
+                "gather four branches and some fibre",
+                "gather four fallen dry branches, three loose field stones and some plant fibre",
+                // And an amount that says how long rather than how many is not an element at all.
+                "take four stones, 2 hours of rest",
+                "dig a pit two paces across, three paces deep"}) {
+            assertEquals(List.of(oneThing), ActionPlan.steps(oneThing),
+                "not a list of quantified things, so it must arrive whole: " + oneThing);
+        }
+
+        // The number in front of a thing that is not being counted is still not a count (#1056's rule, shared).
+        assertEquals(List.of("gather stones for one fire pit"),
+            ActionPlan.steps("gather stones for one fire pit"));
+    }
+
+    /**
+     * ONLY A LIST OF THINGS TO COME BACK WITH IS CUT, and the reason is the trailing phrase (#1052).
+     *
+     * <p>"Gather two branches and three stones from the river bank" loses nothing by being cut: a gather works
+     * the ground the Chronicle stands on, so the place named is scenery. "Add two branches and three faggots to
+     * the fire" is the opposite — the fire is the TARGET, it is written once at the end of the list, and a cut
+     * would hand the first half to whatever claims "add two branches" on its own. Until a reading can tell a
+     * target from scenery, a list is only cut for the verbs where there is nothing to get wrong.
+     */
+    @Test
+    void onlyAListOfThingsToComeBackWithIsCut() {
+        for (String theTargetIsAtTheEnd : new String[]{
+                "add two branches and three faggots to the fire",
+                "lash the frame with three withies and two cords",
+                "cook two fish and three eggs",
+                "put four stones and three branches in the pit"}) {
+            assertEquals(List.of(theTargetIsAtTheEnd), ActionPlan.steps(theTargetIsAtTheEnd),
+                "the end of this names what the whole list is for, so cutting it would strand the first half: "
+                    + theTargetIsAtTheEnd);
+        }
+    }
+
+    /**
+     * The list rule runs after the separators, not instead of them, so a procedure that uses both reads as both.
+     */
+    @Test
+    void aSequencedProcedureMayAlsoCarryAList() {
+        assertEquals(List.of("gather four branches", "gather three stones", "lay the fire"),
+            ActionPlan.steps("gather four branches and three stones, then lay the fire"));
+        assertEquals(List.of("look around at the ground here", "collect two hides", "collect three sinews"),
+            ActionPlan.steps("look around at the ground here. Then collect two hides and three sinews."));
+    }
 }
