@@ -1601,8 +1601,20 @@ public class ChroniclePhysiologyService {
         return new Thermal(end, equilibrium + (core - equilibrium) * share);
     }
 
+    /** The four decimal places every carry column keeps (NUMERIC(6,4)). */
+    private static final double CARRY_SCALE = 10_000.0;
+
+    /**
+     * Splits a running balance into a whole part and a carry.
+     *
+     * <p><b>Rounded to the column's own scale first.</b> Every carry is stored as NUMERIC(6,4) under a
+     * {@code CHECK (carry >= 0 AND carry < 1)}. A balance of 15.999999999999993 (floating-point residue of a
+     * whole 16) split as 15 and a carry of 0.99999…, which the column rounded to 1.0000 and the check then
+     * refused, failing the whole tick (CampRefuseSanitation, on #1077). Snapping to the four places the column
+     * keeps makes the split here the split that is stored, so a carry can never round up into a whole point.
+     */
     static Carried integrate(int value, double carry, double delta, int floor, int ceiling) {
-        double exact = value + carry + delta;
+        double exact = Math.round((value + carry + delta) * CARRY_SCALE) / CARRY_SCALE;
         if (exact <= floor)   return new Carried(floor, 0);
         if (exact >= ceiling) return new Carried(ceiling, 0);
         int whole = (int) Math.floor(exact);

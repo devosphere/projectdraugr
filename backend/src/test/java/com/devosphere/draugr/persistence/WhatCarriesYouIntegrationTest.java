@@ -129,8 +129,11 @@ class WhatCarriesYouIntegrationTest {
      * journey against the body that walks it, so energy, reserves and sleep stay where they are.
      */
     private void dressed() {
-        UUID me = jdbc.queryForObject("SELECT id FROM chronicle WHERE life_state='LIVING' LIMIT 1", UUID.class);
-        if (me == null) return;
+        // queryForList, not queryForObject: @BeforeEach runs before the first test has awakened anyone, and
+        // queryForObject throws on an empty result rather than returning null.
+        java.util.List<UUID> living = jdbc.queryForList("SELECT id FROM chronicle WHERE life_state='LIVING' LIMIT 1", UUID.class);
+        if (living.isEmpty()) return;
+        UUID me = living.get(0);
         jdbc.update("DELETE FROM equipment_attachment WHERE chronicle_id=?", me);
         Instant at = Instant.now();
         wear(me, "fur_cloak", "BACK", "OUTER", at);
