@@ -112,8 +112,46 @@ class AuthoredInputsMustBeObtainableIntegrationTest {
         return (String) m.invoke(authoring, invented);
     }
 
-    /** The ticket's own case: a recipe that invents an input nobody can get writes NOTHING at all. */
+    /**
+     * A recipe that invents an input nobody can get writes NOTHING at all.
+     *
+     * <p>This used the ticket's own green branch until #1064 (V499) made a green branch something the
+     * world has — cut from a sapling with a blade. The two fixes merged side by side, and this test then
+     * asserted the very gap #1064 closed. The refusal is exercised here with an input the catalogue
+     * genuinely lacks; the ticket's own draft is followed through to its now-honest end below.
+     */
     @Test void aDraftThatInventsAnUnobtainableInputIsRefused() throws Exception {
+        UUID me = awaken();
+        ProcessDraft draft = new ProcessDraft(
+            "lift_hot_stones", "PROCESS", "lift hot stones", "lift hot stones", null,
+            List.of(new ProcessDraft.Ingredient("field_stone", 2),
+                    new ProcessDraft.Ingredient("bone_tongs", 1)),
+            "lifted_stone", 1,
+            "You lift the glowing stones from the coals with a pair of bone tongs.",
+            List.of(new ProcessDraft.NewItem("bone_tongs", "Bone tongs", "TOOL", 300, 200),
+                    new ProcessDraft.NewItem("lifted_stone", "Lifted stone", "MATERIAL", 750, 300)));
+
+        assertEquals(Optional.empty(), write(me, draft),
+            "tongs nobody can get are not an ingredient, and the draft goes no further");
+
+        // And nothing was left behind — not the process, not the items, not a source row.
+        assertEquals(0, (int) jdbc.queryForObject(
+            "SELECT count(*) FROM material_process WHERE process_key LIKE 'lift_hot_stones%'", Integer.class),
+            "no process row");
+        assertEquals(0, (int) jdbc.queryForObject(
+            "SELECT count(*) FROM item_definition WHERE item_key LIKE 'bone_tongs%'", Integer.class),
+            "no item that cannot be got");
+        assertEquals(0, (int) jdbc.queryForObject(
+            "SELECT count(*) FROM item_definition WHERE item_key LIKE 'lifted_stone%'", Integer.class),
+            "and not its output either: a recipe that cannot run leaves no catalogue behind");
+    }
+
+    /**
+     * THE TICKET'S OWN DRAFT, NOW THAT #1064 HAS MADE ITS INPUT REAL. The Architect's invented
+     * {@code green_branch} resolves to the catalogue's own green branch (V499, cut from a sapling), so the
+     * recipe is written against it — and no second, unobtainable green branch is invented beside it.
+     */
+    @Test void theTicketsDraftNowUsesTheCataloguesGreenBranch() throws Exception {
         UUID me = awaken();
         ProcessDraft draft = new ProcessDraft(
             "heat_stones_in_fire", "PROCESS", "heat stones in fire", "heat stones in fire", null,
@@ -124,19 +162,15 @@ class AuthoredInputsMustBeObtainableIntegrationTest {
             List.of(new ProcessDraft.NewItem("green_branch", "Green branch", "MATERIAL", 600, 400),
                     new ProcessDraft.NewItem("hot_stone", "Hot stone", "MATERIAL", 750, 300)));
 
-        assertEquals(Optional.empty(), write(me, draft),
-            "a green branch nobody can get is not an ingredient, and the draft goes no further");
-
-        // And nothing was left behind — not the process, not the items, not a source row.
+        String pk = write(me, draft).orElseThrow(
+            () -> new AssertionError("a green branch can be cut now (#1064), so this recipe has a path"));
+        List<String> inputs = jdbc.queryForList(
+            "SELECT item_key FROM material_process_input WHERE process_key=? ORDER BY item_key", String.class, pk);
+        assertEquals(List.of("field_stone", "green_branch"), inputs,
+            () -> "the inputs are the catalogue's own field stone and green branch: " + inputs);
         assertEquals(0, (int) jdbc.queryForObject(
-            "SELECT count(*) FROM material_process WHERE process_key LIKE 'heat_stones_in_fire%'", Integer.class),
-            "no process row");
-        assertEquals(0, (int) jdbc.queryForObject(
-            "SELECT count(*) FROM item_definition WHERE item_key LIKE 'green_branch%'", Integer.class),
-            "no item that cannot be got");
-        assertEquals(0, (int) jdbc.queryForObject(
-            "SELECT count(*) FROM item_definition WHERE item_key LIKE 'hot_stone%'", Integer.class),
-            "and not its output either: a recipe that cannot run leaves no catalogue behind");
+            "SELECT count(*) FROM item_definition WHERE item_key LIKE 'green_branch_c%'", Integer.class),
+            "and no chronicle-scoped green branch was invented beside the real one");
     }
 
     /**
@@ -232,8 +266,10 @@ class AuthoredInputsMustBeObtainableIntegrationTest {
     /** A thing the world simply does not have stays unresolvable, which is what makes the refusal honest. */
     @Test void theWorldDoesNotPretendToHaveWhatItHasNot() throws Exception {
         awaken();
-        assertNull(canonicalFor("green_branch"), "there is no green branch in this catalogue (#1064)");
+        assertNull(canonicalFor("bone_tongs"), "there are no bone tongs in this catalogue");
         assertNull(canonicalFor("dragon_scale"), "nor anything like this");
+        assertEquals("green_branch", canonicalFor("green_branch"),
+            "but a green branch it has had since #1064 (V499), and it can be cut");
         assertEquals("field_stone", canonicalFor("field_stones"), "but a plural it does have, it finds");
     }
 }
