@@ -2099,7 +2099,13 @@ public class ChronicleActionService {
             "   AND next.grid_x=current.grid_x+? AND next.grid_y=current.grid_y+? " +
             " JOIN terrain_going g ON g.biome = next.biome WHERE current.id = ?",
             rs -> rs.next() ? rs.getInt(1) : null, direction.dx, direction.dy, from);
-        return going == null ? durationFor(action, Intent.MOVE) : Math.max(5, going);
+        if (going == null) return durationFor(action, Intent.MOVE);
+        // AND A DIAGONAL IS LONGER GROUND (#1055). The step crosses a tile corner to corner, √2 of its side,
+        // so it costs that much more of the terrain's own minutes — 1.41 km against 1 km, by the tile this
+        // world actually uses (#1042). Charging a diagonal as one tile would make the cheapest route across
+        // open country a staircase.
+        if (direction.diagonal()) going = (int) Math.round(going * Math.sqrt(2));
+        return Math.max(5, going);
     }
 
     private String move(ActiveChronicle chronicle, String action, UUID actionId, Instant occurredAt) {
@@ -3533,7 +3539,7 @@ public class ChronicleActionService {
         // it, and nothing the entry mentions gets a vote. Opening, not anywhere, so "head east across the
         // grassland and write a note there" is still the walk it begins with.
         if(aWriteOpensTheSentence(value)) return Intent.WRITE;
-        if((value.contains("craft")||value.contains("make"))&&value.contains("spear")) return Intent.CRAFT_SPEAR;
+        if((value.contains("craft")||value.contains("make"))&&value.contains("spear")&&!namedOnlyAsTheToolUsed(value,"spear")) return Intent.CRAFT_SPEAR;
         // DRILLING WITH A WEAPON (#965). Deliberately a VERB-first rule and deliberately above the craft
         // rules, because "practise with my stone knife" is not a request to make one. A weapon word is not
         // required: the act reads what is in the hand, and bare-handed drill is footwork.
@@ -3555,12 +3561,14 @@ public class ChronicleActionService {
              || value.contains("swing at the post"))
             && !value.contains("make ") && !value.contains("craft ") && !value.contains("carve "))
             return Intent.PRACTISE_WEAPON;
-        if((value.contains("craft")||value.contains("make"))&&value.contains("knife")) return Intent.CRAFT_KNIFE;
-        if((value.contains("craft")||value.contains("make"))&&value.contains("hammer")) return Intent.CRAFT_HAMMER;
-        if((value.contains("craft")||value.contains("make"))&&(value.contains("pickaxe")||value.contains("pick axe"))) return Intent.CRAFT_PICKAXE;
+        // THE PRODUCT, NOT THE INSTRUMENT (#1053). See namedOnlyAsTheToolUsed: a tool named only inside
+        // "using…"/"with…" is what the work is done WITH, and the thing being made is elsewhere.
+        if((value.contains("craft")||value.contains("make"))&&value.contains("knife")&&!namedOnlyAsTheToolUsed(value,"knife")) return Intent.CRAFT_KNIFE;
+        if((value.contains("craft")||value.contains("make"))&&value.contains("hammer")&&!namedOnlyAsTheToolUsed(value,"hammer")) return Intent.CRAFT_HAMMER;
+        if((value.contains("craft")||value.contains("make"))&&(value.contains("pickaxe")||value.contains("pick axe"))&&!namedOnlyAsTheToolUsed(value,"pickaxe")&&!namedOnlyAsTheToolUsed(value,"pick axe")) return Intent.CRAFT_PICKAXE;
         // A hatchet is the accessible felling tool: a single hafted stone edge from raw
         // materials, unlike the two-handed stone axe which needs prepared components.
-        if((value.contains("craft")||value.contains("make")||value.contains("knap"))&&value.contains("hatchet")) return Intent.CRAFT_HATCHET;
+        if((value.contains("craft")||value.contains("make")||value.contains("knap"))&&value.contains("hatchet")&&!namedOnlyAsTheToolUsed(value,"hatchet")) return Intent.CRAFT_HATCHET;
         if((value.contains("craft")||value.contains("make")||value.contains("carve")||value.contains("prepare"))&&((value.contains("fire")&&(value.contains("kit")||value.contains("drill")||value.contains("board")))||(value.contains("hearth")&&!value.contains("clay hearth")&&!value.contains("clay-lined"))||value.contains("spindle"))) return Intent.CRAFT_FIRE_KIT;
         // Charred tinder is its own thing (V49) — made by smothering fiber rather than
         // teasing it loose — so it goes to the ignition-kit path, not the tinder nest.
@@ -7764,13 +7772,20 @@ public class ChronicleActionService {
         if (itemKey.contains("honey")) return "The honey is thick and over-sweet, and a brief warmth follows it down.";
         if (itemKey.contains("meat") || itemKey.contains("pemmican")) return "You work the food down slowly, and the immediate emptiness eases.";
         if (itemKey.contains("fish")) return "The fish is soft and faintly sweet, and it goes down easily.";
-        // A DRINK IS NOT CHEWED (#962). The fallback said "there is something in it worth the chewing" of
-        // goat milk and of maple sap, which the player cannot have been chewing. Read from the declared
-        // water content rather than a list of keys, so the next drink added is covered by its own data.
-        if (Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM food_nourishment WHERE item_key=? AND water_percent >= 85)",
-                Boolean.class, itemKey)))
+        // A DRINK IS NOT CHEWED (#962), AND HOW IT IS GOT DOWN IS DECLARED RATHER THAN INFERRED FROM HOW WET
+        // IT IS (#1059). This read `water_percent >= 85`, and moisture is not form: a dandelion leaf is 86%
+        // water and a sow thistle leaf 88%, so eating either was answered "You drink it down steadily" —
+        // reported live, twice, for raw gathered leaves. Fermented vegetables are 90% water and a bilberry
+        // 85%; seventeen GREENS and seventeen BERRY rows sit in that band, and the only reason the rest were
+        // not affected is that the keys tested above happen to catch berries and mushrooms first. V496 gives
+        // every food its form, and PhysicalItemService.aNamedDrinkInReach — which asked the same question at
+        // a different threshold — now reads the same column.
+        String form = jdbc.query("SELECT physical_form FROM food_nourishment WHERE item_key=?",
+            rs -> rs.next() ? rs.getString(1) : null, itemKey);
+        if ("LIQUID".equals(form))
             return "You drink it down steadily; it is thin going but it sits easy and takes the edge off.";
+        if ("SPOONED".equals(form))
+            return "You sup it down while the warmth is still in it, and the worst of the emptiness goes out of you.";
         return "You eat what you foraged. It is plain, but there is something in it worth the chewing.";
     }
     private String[] writeOrDraw(ActiveChronicle chronicle, String text, UUID actionId, Instant at) {
@@ -7917,6 +7932,36 @@ public class ChronicleActionService {
 
     /** The other ways of saying "put on what I have" (#37) — a closed list, and none of them makes anything. */
     /**
+     * PUTTING SOMETHING ON IS NOT MAKING IT (#1054).
+     *
+     * <p>This was a closed list of six phrases — "wrap up warm", "wrap myself", "hood up" and three more —
+     * so `wrap the fibre blanket around my body`, said of a blanket the Chronicle had just finished knotting,
+     * matched none of them and fell to the process matcher, which owns the word "wrap" for bark wraps. The
+     * answer was "You lay out what you have — 1 plant fiber bundle — and it is not enough: this takes 4",
+     * asking for raw fibre to make a thing that was already in the pack, and the sleep step behind it was
+     * lost with it. The Chronicle was hypothermic and exhausted. `Equip the fibre blanket` worked, which is
+     * the whole of the difference.
+     *
+     * <p>The general case is not another phrase: it is a COVERING VERB AIMED AT THE SPEAKER'S OWN BODY. Six
+     * phrases could never cover "wrap the blanket round me", "pull the cloak over my shoulders" or "drape the
+     * hide across my back", and listing those would hold only until the seventh wording.
+     *
+     * <p><b>Clause-initial, which is what keeps it honest.</b> The covering verb has to be the act the clause
+     * opens with, so `craft a bark wrap to go around my shoulders` is still a making — "wrap" there is part
+     * of the thing named, not the work being done. Same positional reading as the fishing fix in #1012: a
+     * word that is both a verb and a noun needs its POSITION read, not a longer list of phrases.
+     *
+     * <p>What is named is left to {@code equipByName}, which already knows how well a sentence names a thing
+     * in reach (#1004) and says so when it names nothing.
+     */
+    private static final Pattern COVERING_MY_OWN_BODY = Pattern.compile(
+        "(?:^|[;,.]\\s*|\\b(?:then|now|and|next|first)\\s+)"
+      + "(?:wrap|wraps|wrapped|wrapping|drape|drapes|draped|draping|throw|throws|throwing|pull|pulls|pulling"
+      + "|bundle|bundles|bundling|tuck|tucks|tucking|swaddle|swaddles|swaddling|cover|covers|covering"
+      + "|settle|settles|settling)\\b[^;.]*?"
+      + "\\b(?:around|round|about|over|across|on|onto|up\\s+in)\\s+(?:me|myself|my\\s+\\w+)\\b");
+
+    /**
      * BOILING WATER, HOWEVER THE WATER IS QUALIFIED (#1065).
      *
      * <p>Bounded to a single clause and to a short run of words between the verb and its object, so this
@@ -7987,7 +8032,8 @@ public class ChronicleActionService {
     private static boolean coveringUpWithWhatIsOnHand(String value) {
         return value.contains("layer up")||value.contains("wrap up warm")
             ||value.contains("wrap myself")||value.contains("cover my head")
-            ||value.contains("cover my hands")||value.contains("hood up");
+            ||value.contains("cover my hands")||value.contains("hood up")
+            ||COVERING_MY_OWN_BODY.matcher(value).find();
     }
 
     /**
@@ -8218,8 +8264,100 @@ public class ChronicleActionService {
     }
 
     private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
-    private enum Direction { NORTH(0,-1,"north"), SOUTH(0,1,"south"), EAST(1,0,"east"), WEST(-1,0,"west"); final int dx; final int dy; final String description; Direction(int dx,int dy,String description){this.dx=dx;this.dy=dy;this.description=description;} static Direction from(String action){String value=action.toLowerCase(Locale.ROOT); for(Direction direction:values()) if(value.matches(".*\\b"+direction.description+"\\b.*")) return direction; return null;}
-        /** The cardinal for a grid offset, for when the WORLD names the direction rather than the player (#37). */
+    /**
+     * A TOOL YOU WORK WITH IS NOT THE THING YOU ARE MAKING (#1053).
+     *
+     * <p>`craft a fire kit from dry wood using my stone knife` was answered with a second stone knife. The
+     * tool-craft rules test `(craft|make) AND <tool noun>` anywhere in the sentence, and CRAFT_KNIFE sits
+     * above CRAFT_FIRE_KIT, so naming the knife you intend to work WITH asked for another one. Live: the
+     * Chronicle already had a knife, the duplicate ate the stone and the binding, and the stone fire pit in
+     * the next step then failed with one stone against the four it needed — which blocked the rest of the
+     * plan, in winter, hypothermic.
+     *
+     * <p>This asks WHERE the noun sits rather than whether it is present. A noun that appears only inside an
+     * instrumental clause — "using my stone knife", "with the hammer stone" — names the instrument, and the
+     * product is elsewhere in the sentence. The clause runs to the next clause boundary, so
+     * `craft a knife, then split wood with the hatchet` keeps both halves honest.
+     *
+     * <p>Applied to the tool nouns only, which is what makes it safe in both word orders: in
+     * `using my knife craft a fire kit` the knife is inside the clause and skipped, while "fire kit" carries
+     * no such guard and claims the sentence as it should. A product named after "using" is still a product.
+     *
+     * <p>Position, not a phrase list — the same lesson as #1012. Enumerating "using my stone knife" and its
+     * variants would hold until the next phrasing.
+     */
+    private static final Pattern WORKED_WITH = Pattern.compile(
+        "\\b(?:using|used|use|with|wielding|by means of|by way of|by use of|via)\\b[^;,.]*");
+
+    private static boolean namedOnlyAsTheToolUsed(String value, String noun) {
+        Matcher where = Pattern.compile("\\b" + Pattern.quote(noun) + "\\b").matcher(value);
+        boolean found = false;
+        while (where.find()) {
+            found = true;
+            Matcher clause = WORKED_WITH.matcher(value);
+            boolean inside = false;
+            while (clause.find())
+                if (clause.start() <= where.start() && where.end() <= clause.end()) { inside = true; break; }
+            if (!inside) return false;          // named somewhere it is the product: the sentence means it
+        }
+        return found;
+    }
+
+    /**
+     * THE EIGHT WAYS OFF A TILE (#1055).
+     *
+     * <p>There were four. {@code from} matches each name as a whole word, and {@code \bnorth\b} cannot match
+     * inside "northwest" — so `travel northwest` matched nothing at all, resolved UNKNOWN, cost five minutes
+     * and blocked the step after it. Live, during an urgent return to heat, with the Chronicle hypothermic
+     * and gravely ill. The spaced form was worse than useless: "north west" matched {@code \bnorth\b} and
+     * would have walked the Chronicle due north, which is a different tile from the one they asked for, and
+     * nothing in the answer said so.
+     *
+     * <p>Every tile already has eight neighbours — the destination is read as {@code grid_x+dx, grid_y+dy},
+     * the world-edge refusal and the MOVED record are written from the same offsets, and the prose is the
+     * direction's own description — so the four that were missing were missing from the parser and from
+     * nowhere else. {@code Compass.of} has composed the eight-point names all along, which means the world
+     * could NAME a diagonal while the move could not take one, and {@code of(dx,dy)} returned null for every
+     * diagonal offset a neighbour query produced.
+     *
+     * <p><b>A diagonal step is longer ground.</b> It crosses the diagonal of a tile, √2 of its side, so it
+     * costs that much more time and effort than a cardinal one; {@code goingOfTheStep} applies it to the
+     * terrain's own minutes. One tile is one kilometre, so a diagonal is 1.41 km. There is no corner-blocking
+     * rule because nothing in this world blocks a corner: passage is decided by the DESTINATION's own ground
+     * — rock, water, a crossing — exactly as it is for a cardinal step, and those checks run unchanged.
+     */
+    private enum Direction {
+        NORTH(0,-1,"north",null), SOUTH(0,1,"south",null), EAST(1,0,"east",null), WEST(-1,0,"west",null),
+        NORTHEAST(1,-1,"northeast","ne"), NORTHWEST(-1,-1,"northwest","nw"),
+        SOUTHEAST(1,1,"southeast","se"), SOUTHWEST(-1,1,"southwest","sw");
+        final int dx; final int dy; final String description; final String abbreviation;
+        Direction(int dx,int dy,String description,String abbreviation){
+            this.dx=dx; this.dy=dy; this.description=description; this.abbreviation=abbreviation; }
+
+        /** Two tiles' worth of edge in one step, so √2 of a cardinal's ground. */
+        boolean diagonal() { return dx != 0 && dy != 0; }
+
+        /** Longest name first, so no cardinal can claim a sentence a diagonal has already answered. */
+        private static final java.util.List<Direction> BY_LONGEST_NAME = java.util.Arrays.stream(values())
+            .sorted(java.util.Comparator.comparingInt((Direction d) -> -d.description.length())).toList();
+
+        /**
+         * Joined, spaced, hyphenated and the standard two-letter abbreviations are one direction said four
+         * ways. Only the diagonals carry abbreviations: a bare "n" or "e" is not something a player types,
+         * and this predicate GATES several intents, so a stray single letter claiming a sentence would cost
+         * more than it bought.
+         */
+        static Direction from(String action){
+            String value=action.toLowerCase(Locale.ROOT)
+                .replaceAll("\\b(north|south)[\\s-]+(east|west)\\b","$1$2");
+            for(Direction direction:BY_LONGEST_NAME){
+                if(value.matches(".*\\b"+direction.description+"\\b.*")) return direction;
+                if(direction.abbreviation!=null && value.matches(".*\\b"+direction.abbreviation+"\\b.*"))
+                    return direction;
+            }
+            return null;
+        }
+        /** The direction for a grid offset, for when the WORLD names it rather than the player (#37). */
         static Direction of(int dx,int dy){ for(Direction d:values()) if(d.dx==dx&&d.dy==dy) return d; return null; } }    /**     * The structured perception frame — the seam every future Simulation Agent reads
      * from. Where {@code perception} is the finished player-facing prose, this frame
      * is the machine-legible truth behind it: the raw intent and outcome, where the
