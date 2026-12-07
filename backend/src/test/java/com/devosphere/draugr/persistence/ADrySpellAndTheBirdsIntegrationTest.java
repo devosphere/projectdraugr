@@ -6,8 +6,10 @@ import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.sql.Timestamp;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -69,6 +72,34 @@ class ADrySpellAndTheBirdsIntegrationTest {
     @Autowired ChronicleActionService actions;
     @Autowired PersistentStateAuditor auditor;
     @Autowired JdbcTemplate jdbc;
+
+    /**
+     * Summer, held for each test and put back after, and the bodies brought along with it.
+     *
+     * <p>The harvest reads the SEASON through pollination, because bees do not fly in winter, and the shared clock
+     * is seeded from the real date: four reaps in a row could straddle a season boundary and leave the "far too
+     * late" stand a thinner base than the "late" one, so the test was measuring the calendar instead of the
+     * shattering (PR #1072 CI, December 2026: expected 3, was 2).
+     *
+     * <p><b>The rebase on the line after the pin is not optional.</b> Moving the clock without moving the bodies
+     * charges every living Chronicle the whole jump on its next tick, and at this distance that is lethal: that is
+     * precisely how {@code ForagedFoodSpoilsIntegrationTest} came to die of thirst inside a mushroom gather.
+     */
+    private Timestamp clockWas;
+
+    @BeforeEach
+    void inSummer() {
+        clockWas = jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1", Timestamp.class);
+        jdbc.update("UPDATE simulation_clock SET simulated_at = TIMESTAMPTZ '2031-06-10T12:00:00Z' WHERE id=1");
+        jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update = (SELECT simulated_at FROM simulation_clock WHERE id=1), " +
+            "hours_without_food=0, hours_without_water=0, sleep_debt_hours=0, energy_level=100, energy_reserves=60, " +
+            "starvation_severity=0, core_temperature_c=37.0, wetness_level=0");
+    }
+
+    @AfterEach
+    void restoreTheClock() {
+        if (clockWas != null) jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", clockWas);
+    }
 
     private UUID awaken() {
         if (worldGenesis.current() == null) {
