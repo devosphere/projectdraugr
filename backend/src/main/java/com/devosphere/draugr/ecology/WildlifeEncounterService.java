@@ -2657,9 +2657,13 @@ public class WildlifeEncounterService {
             // act took that fish between the select and here, and nothing is created for it.
             if (jdbc.update("DELETE FROM weir_catch WHERE id=?", fish.get("id")) == 0) continue;
             String species = (String) fish.get("species_key");
-            takeSpeciesDrops(chronicle, species, at);
-            UUID raw = items.createCarriedItem(chronicle, "raw_fish", "Raw fish", at, "TAKEN_FROM_WEIR");
-            food.registerRaw(raw, at);
+            // THE CATALOGUE'S YIELD IS THE FISH. A catfish's drops already say "raw_fish, one or two", so
+            // adding one more on top counted every fish twice; active fishing takes the drops and nothing
+            // else. A fish only gets the plain raw_fish here when its own drops gave none at all.
+            if (takeSpeciesDrops(chronicle, species, at, "raw_fish") == 0) {
+                UUID raw = items.createCarriedItem(chronicle, "raw_fish", "Raw fish", at, "TAKEN_FROM_WEIR");
+                food.registerRaw(raw, at);
+            }
             taken.add(species);
         }
         if (taken.isEmpty())
@@ -2696,6 +2700,11 @@ public class WildlifeEncounterService {
 
     /** Take a species' catalogued yields from a carcass. Returns how many items came away. */
     private int takeSpeciesDrops(UUID chronicle, String species, Instant at) {
+        return takeSpeciesDrops(chronicle, species, at, null);
+    }
+
+    /** As above, but counts only the items of {@code countingKey} that came away (every item when null). */
+    private int takeSpeciesDrops(UUID chronicle, String species, Instant at, String countingKey) {
         java.util.List<java.util.Map<String,Object>> drops = jdbc.queryForList("SELECT item_key,yield_min,yield_max,rarity FROM wildlife_drop WHERE species_key=? AND in_season(available_months) ORDER BY rarity DESC", species); // an egg only in the nesting season (#161, V323)
         int taken = 0;
         for (java.util.Map<String,Object> d : drops) {
@@ -2704,7 +2713,7 @@ public class WildlifeEncounterService {
             int lo = ((Number)d.get("yield_min")).intValue(), hi = ((Number)d.get("yield_max")).intValue();
             int want = lo + (hi > lo ? (int)(Math.random()*(hi-lo+1)) : 0);
             String name = jdbc.queryForObject("SELECT display_name FROM item_definition WHERE item_key=?", String.class, itemKey);
-            for (int i = 0; i < want; i++) { UUID got = items.createCarriedItem(chronicle, itemKey, name, at, "HARVESTED_FROM_CARCASS"); food.registerTaking(got, itemKey, at); taken++; }
+            for (int i = 0; i < want; i++) { UUID got = items.createCarriedItem(chronicle, itemKey, name, at, "HARVESTED_FROM_CARCASS"); food.registerTaking(got, itemKey, at); if (countingKey == null || countingKey.equals(itemKey)) taken++; }
         }
         return taken;
     }

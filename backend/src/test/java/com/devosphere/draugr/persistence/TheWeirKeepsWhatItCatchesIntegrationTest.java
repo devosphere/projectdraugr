@@ -218,17 +218,28 @@ class TheWeirKeepsWhatItCatchesIntegrationTest {
         int waiting = held(weir);
         assertTrue(waiting > 0, "the weir must be holding something for this to measure anything");
 
+        // WHAT A HELD FISH YIELDS IS THE CATALOGUE'S WORD, not a fixed one: a catfish's drops are "raw_fish,
+        // one or two", so the pack gains at least one per fish held and at most what the drops allow, and
+        // never the drops PLUS another, which is the double count this once shipped with.
+        int most = jdbc.queryForObject(
+            "SELECT COALESCE(SUM(GREATEST(1, COALESCE((SELECT SUM(d.yield_max) FROM wildlife_drop d "
+          + "  WHERE d.species_key=c.species_key AND d.item_key='raw_fish' AND in_season(d.available_months)),0))),0)::int "
+          + "FROM weir_catch c WHERE c.construction_id=?", Integer.class, weir);
+
         int before = carriedFish(me);
         var emptied = wildlife.emptyTheWeir(me, chunk, NOON);
         assertEquals("SUCCEEDED", emptied.outcome(), () -> "the catch is there to be taken: " + emptied.narration());
-        assertEquals(before + waiting, carriedFish(me),
-            () -> "every fish the weir held must come away in the pack: " + emptied.narration());
+        int gained = carriedFish(me) - before;
+        assertTrue(gained >= waiting,
+            () -> "every fish the weir held must come away in the pack (" + gained + " for " + waiting + "): " + emptied.narration());
+        assertTrue(gained <= most,
+            () -> "and no fish may be counted twice (" + gained + ", the catalogue allows " + most + "): " + emptied.narration());
         assertEquals(0, held(weir), "and the throat is clear afterwards");
 
         // IDEMPOTENT, which the acceptance criteria ask for by name: a catch is a ROW, and the row is gone.
         var again = wildlife.emptyTheWeir(me, chunk, NOON);
         assertEquals("FAILED", again.outcome(), () -> "there is nothing left to take: " + again.narration());
-        assertEquals(before + waiting, carriedFish(me), "and a retry must not produce a second catch");
+        assertEquals(before + gained, carriedFish(me), "and a retry must not produce a second catch");
 
         // THE WEIR IS NOT SPENT. A trap is built from materials and giving up its catch ends it; a weir is a
         // fence across a channel and emptying it is a morning's errand.
