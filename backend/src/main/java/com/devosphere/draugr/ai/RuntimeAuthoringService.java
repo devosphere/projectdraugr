@@ -144,8 +144,15 @@ public class RuntimeAuthoringService {
             return Optional.empty();
         }
 
-        // Passed physics AND plausibility — write the scoped mechanic, log the discovery, and run it.
-        String processKey = insertScopedProcess(chronicle, draft);
+        // Passed physics AND plausibility — but one thing is left, and it is the thing that cannot be judged
+        // from the draft alone: whether what the recipe EATS can actually be got in this world (#1062).
+        Optional<String> written = writeScopedProcess(chronicle, draft);
+        if (written.isEmpty()) {
+            record(chronicle, text, draft.processKey(), "PASS", "no obtainable path to an invented input",
+                architect.modelName());
+            return Optional.empty();
+        }
+        String processKey = written.get();
         record(chronicle, text, processKey, "PASS", "PASS", architect.modelName());
         return Optional.of(items.executeProcess(chronicle, location, processKey, text, at));
     }
@@ -156,20 +163,57 @@ public class RuntimeAuthoringService {
      * input/output that names a new item is rewritten to the suffixed key. Marked VERIFIED so the
      * chronicle can use (and re-match) it immediately; the human canon gate is a separate promotion.
      */
-    private String insertScopedProcess(UUID chronicle, ProcessDraft draft) {
+    private Optional<String> writeScopedProcess(UUID chronicle, ProcessDraft draft) {
         String sfx = "_c" + chronicle.toString().replace("-", "").substring(0, 8);
         String domain = jdbc.query(
             "SELECT domain_key FROM domain_registry ORDER BY (domain_key='items') DESC, domain_key LIMIT 1",
             rs -> rs.next() ? rs.getString(1) : null);
 
+        // WHAT THIS RECIPE MAKES, AND WHAT IT ONLY EATS (#1062).
+        //
+        // Every invented item used to be created and then given an item_source row of kind TECHNIQUE
+        // pointing at THIS process — including items the process only consumes. So
+        // green_branch_ca9e42cbf was recorded as "obtained by running heat_stones_in_fire_ca9e42cbf",
+        // the very process that eats it. The Auditor's rule is that each item_definition must declare a
+        // source, and that row satisfied it while describing a circle: to get the branch, run the recipe
+        // that needs the branch. The Chronicle had fire, field stone and a knife, asked for stones to be
+        // heated, and was told it wanted a green branch that gathering answered with dry branches and
+        // cutting a sapling answered with a sapling. There was no path, and nothing in the world said so.
+        //
+        // A process may source only what it PRODUCES. An invented input must therefore resolve to
+        // something that already exists and can already be got — which is also the ticket's "reuse
+        // canonical existing ingredients where equivalent", and is how earthworms_ca9e42cbf should have
+        // become the catalogue's own earthworm. Where it cannot, the whole draft is refused: a refusal
+        // costs the player one action, and an unobtainable dependency written VERIFIED into the catalogue
+        // costs them every attempt afterwards.
+        java.util.Set<String> invented = new java.util.LinkedHashSet<>();
+        if (draft.newItems() != null) for (ProcessDraft.NewItem n : draft.newItems())
+            if (n.itemKey() != null) invented.add(n.itemKey());
+
+        String declaredOutput = draft.outputItemKey();
         Map<String, String> remap = new HashMap<>();
+        if (draft.inputs() != null) for (ProcessDraft.Ingredient in : draft.inputs()) {
+            String key = in.itemKey();
+            if (key == null || !invented.contains(key) || key.equals(declaredOutput)) continue;
+            String canonical = somethingThatAlreadyExistsAndCanBeGot(key);
+            if (canonical == null) return Optional.empty();
+            remap.put(key, canonical);
+        }
+        // A recipe that eats its own output is the other shape of the same circle.
+        if (declaredOutput != null && draft.inputs() != null)
+            for (ProcessDraft.Ingredient in : draft.inputs())
+                if (declaredOutput.equals(in.itemKey())) return Optional.empty();
+
+        // Only the output is created, and only it is sourced from the process below.
+        String scopedOutput = null;
         if (draft.newItems() != null) for (ProcessDraft.NewItem n : draft.newItems()) {
-            String nk = trunc(n.itemKey(), 100 - sfx.length()) + sfx;
-            remap.put(n.itemKey(), nk);
+            if (n.itemKey() == null || !n.itemKey().equals(declaredOutput)) continue;
+            scopedOutput = trunc(n.itemKey(), 100 - sfx.length()) + sfx;
+            remap.put(n.itemKey(), scopedOutput);
             jdbc.update(
                 "INSERT INTO item_definition (item_key, display_name, category, unit_mass_grams, unit_volume_ml, stackable, equippable, discovered_by_chronicle_id) " +
                 "VALUES (?, ?, ?, ?, ?, FALSE, FALSE, ?) ON CONFLICT (item_key) DO NOTHING",
-                nk, n.displayName(), n.category() == null ? "MATERIAL" : n.category(),
+                scopedOutput, n.displayName(), n.category() == null ? "MATERIAL" : n.category(),
                 Math.max(0, n.unitMassGrams()), Math.max(0, n.unitVolumeMl()), chronicle);
         }
 
@@ -178,19 +222,26 @@ public class RuntimeAuthoringService {
         String tool = draft.toolClass();
         if (tool != null && !tool.equals("CUTTING") && !tool.equals("STRIKING") && !tool.equals("AXE")) tool = null;
 
+        // AND WHAT THE WORK NEEDS AROUND IT, read off the draft's own account of itself (#1062). These two
+        // were written FALSE for every authored process, so a recipe whose narration lifts glowing stones
+        // from the coals could be run with no fire at all: PhysicalItemService enforces fire only when
+        // requires_fire is true, so the saved false disabled the environmental gate outright.
+        boolean wantsFire = theWorkNeedsFire(draft);
+        boolean wantsWater = theWorkNeedsWater(draft);
+
         jdbc.update(
             "INSERT INTO material_process (process_key, display_name, output_item_key, output_min, output_max, tool_class, " +
             "requires_fire, requires_water, duration_minutes, domain_key, keywords, narration, category_key, review_state, discovered_by_chronicle_id) " +
-            "VALUES (?, ?, ?, ?, ?, ?, FALSE, FALSE, 30, ?, ?, ?, ?, 'VERIFIED', ?) ON CONFLICT (process_key) DO NOTHING",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 30, ?, ?, ?, ?, 'VERIFIED', ?) ON CONFLICT (process_key) DO NOTHING",
             pk, trunc(draft.processKey(), 118), outKey, Math.max(1, draft.outputQty()), Math.max(1, draft.outputQty()),
-            tool, domain, trunc(keywordsThatStealNoVerb(draft.keywords()), 200), draft.narration() == null ? "You work it into shape." : draft.narration(),
+            tool, wantsFire, wantsWater, domain, trunc(keywordsThatStealNoVerb(draft.keywords()), 200),
+            draft.narration() == null ? "You work it into shape." : draft.narration(),
             draft.category() == null ? "PROCESS" : draft.category(), chronicle);
 
-        // Register each new item's acquisition path so the world stays auditor-consistent — every
-        // item_definition needs an item_source row, and a runtime-authored item is obtained by running
-        // its process (source_kind TECHNIQUE, detail = the process key).
-        for (String scopedItem : remap.values())
-            jdbc.update("INSERT INTO item_source (item_key, source_kind, detail) VALUES (?, 'TECHNIQUE', ?) ON CONFLICT DO NOTHING", scopedItem, pk);
+        // The output's acquisition path, and only the output's: it is obtained by running this process,
+        // which is true of it and was never true of the things the process consumes.
+        if (scopedOutput != null)
+            jdbc.update("INSERT INTO item_source (item_key, source_kind, detail) VALUES (?, 'TECHNIQUE', ?) ON CONFLICT DO NOTHING", scopedOutput, pk);
 
         if (draft.inputs() != null) for (ProcessDraft.Ingredient in : draft.inputs())
             jdbc.update("INSERT INTO material_process_input (process_key, item_key, quantity) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
@@ -201,8 +252,84 @@ public class RuntimeAuthoringService {
                 jdbc.update("INSERT INTO process_subject (process_key, subject_term) VALUES (?, ?) ON CONFLICT DO NOTHING",
                     pk, trunc(subject.trim().toLowerCase(), 40));
 
-        return pk;
+        return Optional.of(pk);
     }
+
+    /**
+     * THE CATALOGUE'S OWN NAME FOR WHAT THE DRAFT INVENTED, where it already has one (#1062).
+     *
+     * <p>The Architect wrote {@code earthworms} alongside a catalogue that already holds {@code earthworm},
+     * and {@code green_branch} alongside a catalogue that holds no such thing. The first is a name for
+     * something the world has and should be reused; the second is a dependency with no way to satisfy it
+     * and must stop the draft.
+     *
+     * <p>Matched on the key, on its singular and plural, and on the display name with its spaces as
+     * underscores — the three ways the same thing gets written down. {@code pluralOf} is the project's one
+     * reader of that question, so it is the one asked here too. And the candidate has to be OBTAINABLE: an
+     * item nobody can get is no better an input for being canonical, so it must carry an acquisition path
+     * of its own, or be the output of some other verified process.
+     *
+     * @return the canonical key, or null when the world has no obtainable equivalent
+     */
+    private String somethingThatAlreadyExistsAndCanBeGot(String invented) {
+        String key = invented.toLowerCase(java.util.Locale.ROOT).trim();
+        if (key.isEmpty()) return null;
+        String spoken = key.replace('_', ' ');
+        String singular = key.endsWith("s") && key.length() > 3 ? key.substring(0, key.length() - 1) : key;
+        String plural = com.devosphere.draugr.item.PhysicalItemService.pluralOf(spoken).replace(' ', '_');
+        return jdbc.query(
+            "SELECT d.item_key FROM item_definition d " +
+            " WHERE (d.item_key = ? OR d.item_key = ? OR d.item_key = ? " +
+            "        OR lower(replace(d.display_name,' ','_')) = ? OR lower(d.display_name) = ?) " +
+            "   AND d.discovered_by_chronicle_id IS NULL " +
+            "   AND (EXISTS (SELECT 1 FROM item_source s WHERE s.item_key = d.item_key) " +
+            "        OR EXISTS (SELECT 1 FROM material_process p WHERE p.output_item_key = d.item_key " +
+            "                    AND p.review_state = 'VERIFIED')) " +
+            " ORDER BY (d.item_key = ?) DESC, length(d.item_key) LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null,
+            key, singular, plural, key, spoken, key);
+    }
+
+    /**
+     * WHETHER THE WORK NEEDS A FIRE, read off the draft's own account of itself (#1062).
+     *
+     * <p>Authored processes were all written {@code requires_fire=FALSE}, and
+     * {@code PhysicalItemService} enforces fire only when that is true — so a recipe whose narration
+     * explicitly lifts glowing stones out of the coals could be run on bare ground with no fire anywhere.
+     * {@code heat_stones_in_fire_ca9e42cbf} and {@code roast_earthworms_over_fire_ca9e42cbf} were both
+     * written that way.
+     *
+     * <p>The draft says what it is: the process key, its keywords and its narration are all the Architect's
+     * own words for the work. If any of them is about heat, the work wants a heat source. Erring toward
+     * requiring one is the safe direction — a recipe that asks for a fire it does not strictly need refuses
+     * an action; a roast that needs no fire is an exploit.
+     */
+    static boolean theWorkNeedsFire(ProcessDraft draft) {
+        return HEAT_WORDS.matcher(whatTheDraftCallsItself(draft)).find();
+    }
+
+    /** And whether it needs water, by the same reading. */
+    static boolean theWorkNeedsWater(ProcessDraft draft) {
+        return WATER_WORDS.matcher(whatTheDraftCallsItself(draft)).find();
+    }
+
+    private static String whatTheDraftCallsItself(ProcessDraft draft) {
+        StringBuilder said = new StringBuilder();
+        for (String part : new String[]{draft.processKey(), draft.keywords(), draft.narration(), draft.subjects()})
+            if (part != null) said.append(' ').append(part.toLowerCase(java.util.Locale.ROOT).replace('_', ' '));
+        return said.toString();
+    }
+
+    private static final java.util.regex.Pattern HEAT_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:fire|fires|flame|flames|ember|embers|coal|coals|hearth|kiln|forge|heat|heated|heating|hot|"
+      + "roast|roasted|roasting|bake|baked|baking|boil|boiled|boiling|simmer|simmered|simmering|"
+      + "smoke|smoked|smoking|scorch|scorched|char|charred|sear|seared|smelt|smelted|smelting|"
+      + "fired|firing|toast|toasted|render|rendered|rendering|parch|parched|singe|singed)\\b");
+
+    private static final java.util.regex.Pattern WATER_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:water|watered|boil|boiled|boiling|simmer|simmered|simmering|soak|soaked|soaking|"
+      + "steep|steeped|steeping|rinse|rinsed|rinsing|wash|washed|washing|brew|brewed|brewing|"
+      + "ret|retted|retting|slake|slaked|dilute|diluted|brine|brined|infuse|infused)\\b");
 
     private void record(UUID chronicle, String text, String processKey, String gateResult, String qaVerdict, String model) {
         jdbc.update(

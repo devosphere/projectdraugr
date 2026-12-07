@@ -4936,4 +4936,80 @@ class IntentClassificationRegressionTest {
         // Both acts in one sentence: the ignition half is real and must survive the guard.
         assertEquals("LIGHT_FIRE", classify("light a fire and make a fire-hardened point"));
     }
+
+    /**
+     * #1052 — A QUANTITY BELONGS TO THE NOUN IT STANDS IN FRONT OF.
+     *
+     * <p>`Gather four fallen dry branches, three loose field stones, and three bundles of usable plant fibre`
+     * resolved as one GATHER_FIBER and came back with FOUR bundles of fibre: the fibre handler read the first
+     * number in the sentence, which belonged to the branches. {@code statedCountOf} (#1056) binds a number only
+     * to the noun it counts, which settles this half of #1052; these pin it against the ticket's own sentence.
+     */
+    @Test void eachResourceReadsItsOwnNumber() {
+        String said = "gather four fallen dry branches, three loose field stones, "
+                    + "and three bundles of usable plant fibre from the immediate surroundings";
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS),
+            "the branches asked for four");
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS),
+            "the stones asked for three, not the branches' four");
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.FIBRE_WORDS),
+            "and the fibre asked for three — this is the one that came back with four");
+    }
+
+    /** The ticket's positive control, which already worked, must keep working. */
+    @Test void semicolonSeparatedObjectsStillReadTheirOwn() {
+        String said = "gather four dry branches; gather three loose field stones";
+        assertEquals(4, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.WOOD_WORDS));
+        assertEquals(3, ChronicleActionService.statedCountOf(said, 12, ChronicleActionService.STONE_WORDS));
+    }
+
+    /** An object named with no count of its own does not borrow its neighbour's: its amount is unsaid. */
+    @Test void anObjectNamedWithoutACountDoesNotBorrowOne() {
+        assertEquals(0, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.FIBRE_WORDS),
+            "the fibre has no number of its own — not the branches' six");
+        assertEquals(6, ChronicleActionService.statedCountOf(
+            "gather six dry branches and some plant fibre", 12, ChronicleActionService.WOOD_WORDS));
+    }
+
+    /** Spelled-out and numeric forms are the same question. */
+    @Test void spelledOutAndNumericAgree() {
+        String words = "gather three branches, two field stones and four bundles of plant fibre";
+        String digits = "gather 3 branches, 2 field stones and 4 bundles of plant fibre";
+        for (String stems : new String[]{ChronicleActionService.WOOD_WORDS, ChronicleActionService.STONE_WORDS,
+                                          ChronicleActionService.FIBRE_WORDS})
+            assertEquals(ChronicleActionService.statedCountOf(words, 12, stems),
+                         ChronicleActionService.statedCountOf(digits, 12, stems), stems);
+    }
+
+    /**
+     * #1064 — GREEN WOOD IS NOT DEAD WOOD.
+     *
+     * <p>`Gather a green branch from the low growth` was answered "You gather dry branches from beneath the
+     * trees. 2 branches in all." — dead wood handed over for fresh, reported as a success, and the hot-stone
+     * recipe behind it still refused because a dry branch is not a green one. The gather rules read the word
+     * "branch" and the word "wood" and had nothing to say about the STATE of the wood, which is the whole of
+     * what the request was about.
+     *
+     * <p>Four rules return GATHER_BRANCHES and the guard has to be on all four. Three took it readily; the
+     * fourth is a legacy rule of the form {@code if ((A) || ((B) && (C)))}, where putting the guard before
+     * the closing paren of the LAST disjunct left the first one — plain gather + branch — wide open. It is on
+     * the head of the condition now, where it covers both.
+     */
+    @Test void freshWoodIsNotTheDryWoodGather() throws Exception {
+        for (String phrase : new String[]{
+                "gather a green branch from the low growth", "gather a green branch", "gather fresh branches",
+                "collect some green wood", "gather living branches", "cut some sappy branches",
+                "gather fresh wood", "lay in green wood", "bring in some fresh sticks"})
+            assertNotEquals("GATHER_BRANCHES", classify(phrase), phrase);
+    }
+
+    /** And the firewood gather keeps every sentence it had, which is the half that must not change. */
+    @Test void theFirewoodGatherKeepsItsOwnSentences() throws Exception {
+        for (String phrase : new String[]{
+                "gather dry branches", "collect firewood", "gather wood for the fire", "gather kindling",
+                "gather more wood", "lay in firewood", "stock up on wood", "gather fallen branches",
+                "collect deadwood", "gather sticks"})
+            assertEquals("GATHER_BRANCHES", classify(phrase), phrase);
+    }
 }
