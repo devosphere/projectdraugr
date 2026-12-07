@@ -134,6 +134,20 @@ public class SkillProgressionService {
      */
     @Transactional
     public Practice practise(UUID chronicle, UUID action, String skill, int minutes, double difficulty, Instant at) {
+        return practise(chronicle, action, skill, minutes, difficulty, null, at);
+    }
+
+    /**
+     * The same, told what the act asked of the body (#954 item 3, V503).
+     *
+     * <p>{@code exercisedDomain} tilts the supporting aptitudes' shares of this one gain toward the faculty
+     * the work actually used, so the same skill credits strength for heavy work and dexterity for fine.
+     * It never changes how much the SKILL gains, and never widens the aptitudes' pot — only how that pot is
+     * divided. Null leaves the catalogued split exactly as V472 wrote it.
+     */
+    @Transactional
+    public Practice practise(UUID chronicle, UUID action, String skill, int minutes, double difficulty,
+                             String exercisedDomain, Instant at) {
         if (skill == null || skill.isBlank() || minutes <= 0) return null;
         Double weightTotal = jdbc.query("SELECT sum(weight) FROM skill_aptitude_support WHERE skill_key = ?",
             rs -> rs.next() ? (Double) (rs.getObject(1) == null ? null : rs.getDouble(1)) : null, skill);
@@ -159,23 +173,34 @@ public class SkillProgressionService {
 
         // The supporting aptitudes take a fixed share of THIS gain, split by their catalogued weights.
         // Normalised by the weights' own total, so a drift in the data cannot widen the share.
-        Map<String, Double> shares = new LinkedHashMap<>();
-        Map<String, Double> creditByMetric = new LinkedHashMap<>();
-        StringBuilder sharesJson = new StringBuilder("{");
+        // The catalogued weights, and each aptitude's faculty and metric, read in one pass.
+        Map<String, Double> weightByAptitude = new LinkedHashMap<>();
+        Map<String, String> domainByAptitude = new LinkedHashMap<>();
+        Map<String, String> metricByAptitude = new LinkedHashMap<>();
         // Each aptitude's column is one of metric_subject's tracked numbers (#953), so the credit is a
         // metric move like any other and lands in the causal ledger with this action as its cause.
-        jdbc.query("SELECT a.aptitude_key, m.metric_key, s.weight FROM skill_aptitude_support s " +
+        jdbc.query("SELECT a.aptitude_key, m.metric_key, s.weight, a.evidence_domain FROM skill_aptitude_support s " +
                    "JOIN aptitude a ON a.aptitude_key = s.aptitude_key " +
                    "JOIN metric_subject m ON m.source_table = 'chronicle_capability_adaptation' " +
                    "                     AND m.source_column = a.adaptation_column " +
                    "WHERE s.skill_key = ? ORDER BY s.weight DESC",
             rs -> {
-                double credit = APTITUDE_SHARE_OF_GAIN * gain * (rs.getDouble(3) / weightTotal);
-                creditByMetric.put(rs.getString(2), credit);
-                shares.put(rs.getString(1), credit);
-                if (sharesJson.length() > 1) sharesJson.append(',');
-                sharesJson.append('"').append(rs.getString(1)).append("\":").append(credit);
+                weightByAptitude.put(rs.getString(1), rs.getDouble(3));
+                metricByAptitude.put(rs.getString(1), rs.getString(2));
+                domainByAptitude.put(rs.getString(1), rs.getString(4));
             }, skill);
+
+        // TILTED TOWARD WHAT THE WORK ASKED FOR (#954 item 3). The pot is the same either way — only its
+        // division moves — so nothing here can inflate what one act is worth.
+        Map<String, Double> shares =
+            tiltedShares(weightByAptitude, domainByAptitude, exercisedDomain, APTITUDE_SHARE_OF_GAIN * gain);
+        Map<String, Double> creditByMetric = new LinkedHashMap<>();
+        StringBuilder sharesJson = new StringBuilder("{");
+        for (Map.Entry<String, Double> e : shares.entrySet()) {
+            creditByMetric.put(metricByAptitude.get(e.getKey()), e.getValue());
+            if (sharesJson.length() > 1) sharesJson.append(',');
+            sharesJson.append('"').append(e.getKey()).append("\":").append(e.getValue());
+        }
         sharesJson.append('}');
 
         // THE AWARD AND ITS EVIDENCE, in that order: if the evidence row conflicts, this action has
@@ -284,6 +309,79 @@ public class SkillProgressionService {
      * and a half of it. The harder of the two answers stands, because a hard process done under an easy
      * intent is still hard work.
      */
+    /**
+     * WHAT THE WORK ACTUALLY ASKED OF THE BODY (#954 item 3, V503) — a faculty, or null.
+     *
+     * <p>#954: "heavy hammering credits more strength than fine finishing". The catalogued weights in
+     * {@code skill_aptitude_support} are per-SKILL and therefore identical every time a skill is practised,
+     * so FORGING split its credit the same way whether the act was sledging a billet flat or chasing a line
+     * into finished bronze. This is the per-ACT half of the question.
+     *
+     * <p>Read from the catalogue, never guessed: the tool class of the process that ran ({@code STRIKING}
+     * and {@code AXE} are the back, {@code CUTTING} is the hand), else the intent's own
+     * {@code capability_domain}. The process beats the intent for the same reason it does in
+     * {@link #difficultyOf} — PROCESS_MATERIAL alone stands behind a hundred and ninety-three processes and
+     * its card cannot tell any of them apart.
+     *
+     * <p>Deliberately NOT {@code labor_energy}, which {@link #difficultyOf} already spends as difficulty.
+     * Its own reasoning applies: a figure counted twice pays twice for the same thing.
+     */
+    @Transactional(readOnly = true)
+    public String exercisedDomainOf(String intentKey, String processKey) {
+        if (processKey != null && !processKey.isBlank()) {
+            String fromTool = jdbc.query(
+                "SELECT t.evidence_domain FROM material_process mp " +
+                " JOIN tool_class_exertion t ON t.tool_class = mp.tool_class WHERE mp.process_key = ?",
+                rs -> rs.next() ? rs.getString(1) : null, processKey);
+            if (fromTool != null) return fromTool;
+        }
+        return jdbc.query("SELECT capability_domain FROM activity_impact WHERE intent_key = ?",
+            rs -> rs.next() ? rs.getString(1) : null, intentKey);
+    }
+
+    /** How far the exercised faculty's share is lifted, and the others' lowered, before renormalising. */
+    static final double EXERCISED_FACULTY_TILT = 0.6;
+
+    /**
+     * THE SHARE EACH APTITUDE TAKES OF ONE PRACTICE GAIN, tilted toward the faculty the act exercised.
+     *
+     * <p>Pure, so the arithmetic is testable without a world — and the arithmetic is the whole of the claim.
+     *
+     * <p><b>The total is preserved exactly.</b> The tilt redistributes a fixed pot and never widens it:
+     * {@code APTITUDE_SHARE_OF_GAIN * gain} is what the supporting aptitudes get between them before and
+     * after. That matters more than the tilt itself — #954 asks for no recursive gain loops, and a
+     * weighting that could inflate the pot would be one.
+     *
+     * @param weightByAptitude the catalogued per-skill weights, by aptitude key
+     * @param domainByAptitude each aptitude's evidence domain, by aptitude key
+     * @param exercised        the faculty this act asked of the body, or null when nothing says
+     * @param pot              the total credit to divide
+     */
+    static Map<String, Double> tiltedShares(Map<String, Double> weightByAptitude,
+                                            Map<String, String> domainByAptitude,
+                                            String exercised, double pot) {
+        Map<String, Double> tilted = new LinkedHashMap<>();
+        double total = 0;
+        for (Map.Entry<String, Double> e : weightByAptitude.entrySet()) {
+            double w = e.getValue();
+            if (exercised != null) {
+                boolean itIsThisOne = exercised.equals(domainByAptitude.get(e.getKey()));
+                // One faculty up, the rest down, by the same fraction — so a skill supported by one
+                // aptitude alone is unchanged, which it must be: there is nothing to tilt between.
+                w *= itIsThisOne ? 1.0 + EXERCISED_FACULTY_TILT : 1.0 - EXERCISED_FACULTY_TILT;
+            }
+            w = Math.max(0, w);
+            tilted.put(e.getKey(), w);
+            total += w;
+        }
+        // Everything tilted away to nothing: fall back to the catalogued split rather than lose the credit.
+        if (total <= 0) return tiltedShares(weightByAptitude, domainByAptitude, null, pot);
+        Map<String, Double> shares = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> e : tilted.entrySet())
+            shares.put(e.getKey(), pot * e.getValue() / total);
+        return shares;
+    }
+
     @Transactional(readOnly = true)
     public double difficultyOf(String intentKey, String processKey) {
         Double fromIntent = jdbc.query("SELECT labor_energy / 12.0 FROM activity_impact WHERE intent_key = ?",
