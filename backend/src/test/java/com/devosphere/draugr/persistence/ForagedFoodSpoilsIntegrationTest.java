@@ -89,6 +89,15 @@ class ForagedFoodSpoilsIntegrationTest {
         assertNotNull(summary);
         UUID chronicle = summary.id();
         jdbc.update("UPDATE simulation_clock SET simulated_at=?", Timestamp.from(AUTUMN_NOON));
+        // AND THE BODY TRAVELS WITH THE CLOCK. The chronicle above was awakened at wherever the shared clock
+        // stood, and a neighbouring class leaves it in June, so moving the clock on to October without moving
+        // the body charges the body four months in its very first tick: it died inside the gather, and the
+        // failure read "The thirst takes the last of you" rather than anything about mushrooms. Rebasing the
+        // metabolic marker alongside the clock is the convention the other clock-moving tests here follow.
+        jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update=?, hours_without_food=0, " +
+            " hours_without_water=0, sleep_debt_hours=0, energy_level=100, energy_reserves=60, " +
+            " starvation_severity=0, core_temperature_c=37.0, wetness_level=0 WHERE chronicle_id=?",
+            Timestamp.from(AUTUMN_NOON), chronicle);
         UUID chunk = jdbc.queryForObject("SELECT current_location_id FROM world_object WHERE id=?", UUID.class, chronicle);
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
