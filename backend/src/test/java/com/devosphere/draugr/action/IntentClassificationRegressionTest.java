@@ -5040,4 +5040,55 @@ class IntentClassificationRegressionTest {
                    + "plant fibre from the immediate surroundings"),
             "uncut, one process claims the lot and the branches and stones cease to exist");
     }
+
+    /**
+     * LOOKING INTO A WEIR IS NOT FISHING IT (#1026, V501).
+     *
+     * <p>The ticket asks for this in item 7 — "inspection requests must not become active fishing" — and the
+     * weir reached no inspection rule at all, so every one of these became an active FISH with its 45 minutes
+     * and six energy. The one structure in the world built expressly to hold a catch was the one thing the
+     * catch-taking vocabulary did not name.
+     *
+     * <p><b>The verb decides, and that is why it cannot be a phrase list.</b> "Fish" is both the verb of
+     * fishing and the name of the thing in the weir: {@code look for fish in the weir} carries the fishing
+     * word while asking for nothing of the kind, and {@code fish at the weir} carries the looking preposition
+     * while asking for exactly it.
+     */
+    @Test void lookingIntoAWeirIsNotFishingIt() throws Exception {
+        for (String aLook : new String[]{
+                "check the weir", "check my weir", "inspect the weir", "look in the weir",
+                "look at the weir", "look for fish in the weir", "checking the weir now",
+                "peer into the weir", "go and see the weir"})
+            assertEquals("CHECK_TRAP", classify(aLook), aLook);
+
+        for (String anEmptying : new String[]{
+                "empty the weir", "empty out the weir", "clear the weir", "harvest the weir",
+                "collect the catch from the weir", "take the catch out of the weir"})
+            assertEquals("EMPTY_TRAP", classify(anEmptying), anEmptying);
+
+        // AND DELIBERATE ACTIVE FISHING SURVIVES, which #1026 item 6 requires as a distinct choice. These
+        // are the assertions that keep the fix from becoming the defect it replaced.
+        for (String stillFishing : new String[]{
+                "fish at the weir", "fish in the weir", "fish from the weir", "fish with my spear"})
+            assertEquals("FISH", classify(stillFishing), stillFishing);
+
+        // THE WORD GAP IS BOUNDED, and this is what that buys. "see if i can fish at the weir" puts six words
+        // between the looking verb and the weir, so the look does not claim it — it reaches whatever it always
+        // reached, which is nothing in particular. Asserted as "not a look" rather than as FISH, because this
+        // phrasing never routed to fishing either and pinning it to FISH would be inventing a fix for a
+        // sentence nobody has complained about.
+        assertNotEquals("CHECK_TRAP", classify("see if i can fish at the weir"),
+            "a looking verb six words from the weir is not a look at the weir");
+    }
+
+    /** And the sets that are not weirs keep every sentence they had, which is the half that must not change. */
+    @Test void theOtherSetsKeepTheirOwnSentences() throws Exception {
+        assertEquals("CHECK_TRAP", classify("check my crayfish trap"));
+        assertEquals("CHECK_TRAP", classify("check the snare"));
+        assertEquals("EMPTY_TRAP", classify("empty the trap"));
+        assertEquals("EMPTY_TRAP", classify("collect the catch from the snare"));
+        // The substring traps this rule had to step over: a weir is named as a WORD, and these name no set.
+        assertNotEquals("CHECK_TRAP", classify("harvest the nettles"));
+        assertNotEquals("EMPTY_TRAP", classify("harvest the nettles"));
+    }
 }

@@ -938,8 +938,23 @@ public class ChronicleActionService {
         // trap, destroy its object — so looking and taking were one thing and neither could happen alone.
         // Taking the catch out is work: lifting an animal from a pit, shaking a fish out of a funnel. It has
         // its own card (V494), dearer than a look and cheaper than building the set.
-        else if (intent == Intent.EMPTY_TRAP) { WildlifeEncounterService.EncounterResult r=wildlife.emptyTrap(chronicle.id(),chronicle.location(),resolvedAt); outcome=r.outcome(); perception=r.narration(); }
-        else if (intent == Intent.CHECK_TRAP) { WildlifeEncounterService.EncounterResult r=wildlife.checkTrap(chronicle.id(),chronicle.location(),actionId,resolvedAt); outcome=r.outcome(); perception=r.narration(); }
+        // THE WEIR IS EMPTIED AND LOOKED INTO BY THE SAME TWO ACTS (#1026, V501), rather than by two more
+        // intents of its own. One act per thing DONE, not one per thing it is done to — and it means the costs
+        // V309, V310 and V494 already settled apply to the weir without being written a second time and
+        // drifting from them. A placed set on the ground is answered first, because a Chronicle who has set a
+        // snare beside their weir and says "check the trap" means the snare.
+        else if (intent == Intent.EMPTY_TRAP) {
+            WildlifeEncounterService.EncounterResult r = nothingOfYoursIsSetHere(chronicle.location())
+                ? wildlife.emptyTheWeir(chronicle.id(),chronicle.location(),resolvedAt) : null;
+            if (r == null) r = wildlife.emptyTrap(chronicle.id(),chronicle.location(),resolvedAt);
+            outcome=r.outcome(); perception=r.narration();
+        }
+        else if (intent == Intent.CHECK_TRAP) {
+            WildlifeEncounterService.EncounterResult r = nothingOfYoursIsSetHere(chronicle.location())
+                ? wildlife.lookIntoTheWeir(chronicle.location(),resolvedAt) : null;
+            if (r == null) r = wildlife.checkTrap(chronicle.id(),chronicle.location(),actionId,resolvedAt);
+            outcome=r.outcome(); perception=r.narration();
+        }
         else if (intent == Intent.TAME) { WildlifeEncounterService.EncounterResult r=wildlife.tame(chronicle.id(),chronicle.location(),actionId,resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.TRACK) { WildlifeEncounterService.EncounterResult r=wildlife.track(chronicle.id(),chronicle.location(),actionId,resolvedAt,attentionLevel(text,intent),capability.familiarity(chronicle.id(),"ATTENTION")); outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.SCOUT) { WildlifeEncounterService.EncounterResult r=wildlife.scoutBoundary(chronicle.id(),chronicle.location(),attentionLevel(text,intent),capability.familiarity(chronicle.id(),"ATTENTION")); outcome=r.outcome(); perception=r.narration(); }
@@ -4050,6 +4065,19 @@ public class ChronicleActionService {
         // phrase (#37) and must reach liftTrap with its components, not emptyTrap.
         if(emptyingASet(value)) return Intent.EMPTY_TRAP;
         if((value.contains("check")||value.contains("inspect")||value.contains("look at")||value.contains("collect from")||value.contains("return to"))&&(value.contains("trap")||value.contains("snare")||value.contains("deadfall"))) return Intent.CHECK_TRAP;
+        // LOOKING INTO A WEIR IS NOT FISHING IT (#1026, V501).
+        //
+        // The ticket asks for this by name — "inspection requests must not become active fishing" — and
+        // `check the weir`, `look in the weir` and `look for fish in the weir` all became active fishing,
+        // because the weir reached no inspection rule at all and the fishing rule claimed the ground.
+        //
+        // THE VERB DECIDES, which is why this cannot be a phrase list. "Fish" is both the verb of fishing
+        // and the name of the thing in the weir, so `look for fish in the weir` carries the fishing word
+        // while asking for nothing of the kind, and `fish at the weir` carries the looking preposition
+        // while asking for exactly it. A looking verb with a weir named is a look; anything else beside a
+        // weir is left to the fishing rule below, which keeps deliberate active fishing available as the
+        // distinct choice #1026 item 6 requires.
+        if(LOOKING_INTO_A_WEIR.matcher(value).find()) return Intent.CHECK_TRAP;
         // Placing a trap and working a snare by hand both mention "snare", so the
         // deciding signal is whether the chronicle is LEAVING something behind. A
         // setting/building verb means a persistent placed trap (V46); a bare
@@ -7275,7 +7303,10 @@ public class ChronicleActionService {
      * <p>Held to the verbs that mean removal and nothing else. "check", "look at" and "is there anything in it"
      * all leave the set standing and keep their own answer; these take it up.
      */
-    private static final String A_SET = "(?:traps?|snares?|deadfalls?|nets?|cages?|sets?)";
+    // THE WEIR IS A SET TOO (#1026, V501). It was absent from all three of these, so `empty the weir` and
+    // `collect the catch from the weir` could not reach the emptying at all — the one structure in the world
+    // built expressly to hold a catch was the one thing the catch-taking vocabulary did not name.
+    private static final String A_SET = "(?:traps?|snares?|deadfalls?|nets?|cages?|weirs?|sets?)";
     /** The verb and its object: "empty the old snare", "clear my traps", "harvest the fish trap". At most two
      *  words between them, and never a conjunction, so `clear the brush and set a snare` is not an emptying. */
     private static final java.util.regex.Pattern EMPTY_THE_SET = java.util.regex.Pattern.compile(
@@ -7283,7 +7314,35 @@ public class ChronicleActionService {
     /** Taking the CATCH, with a set named anywhere: "take the catch out of the snare", "collect from the trap". */
     private static final java.util.regex.Pattern TAKE_THE_CATCH = java.util.regex.Pattern.compile(
         "\\b(?:(?:collect|take|get)\\s+(?:the|my|its)\\s+catch|(?:take|get)\\s+what(?:'s|\\s+is|\\s+it)?|collect\\s+from)\\b");
-    private static final java.util.regex.Pattern NAMES_A_SET = java.util.regex.Pattern.compile("\\b(?:traps?|snares?|deadfalls?|nets?|cages?)\\b");
+    private static final java.util.regex.Pattern NAMES_A_SET = java.util.regex.Pattern.compile("\\b(?:traps?|snares?|deadfalls?|nets?|cages?|weirs?)\\b");
+
+    /**
+     * A LOOKING VERB WITH A WEIR NAMED (#1026, V501) — the inspection the ticket asks not to become fishing.
+     *
+     * <p>The verb has to come FIRST, and that is the whole of the rule. {@code look for fish in the weir} is a
+     * look that happens to contain the word "fish"; {@code fish at the weir} is fishing that happens to contain
+     * a preposition. A list of phrases cannot tell them apart, and position can.
+     *
+     * <p>"Whole word" is not optional here either: this project has shipped the substring defect repeatedly, and
+     * "weir" sits inside nothing, but "see" sits inside "seen" and "check" inside "checked" — which is wanted —
+     * while a bare {@code contains} on the verbs would also claim {@code I have checked the weirs already, fish
+     * it}. The verb is anchored to a word boundary and the weir is required by name.
+     */
+    private static final java.util.regex.Pattern LOOKING_INTO_A_WEIR = java.util.regex.Pattern.compile(
+        "\\b(?:check|checks|checking|inspect|inspects|inspecting|look|looks|looking|see|peer|peers|peering)\\b"
+      + "(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,4}?\\s+\\bweirs?\\b");
+
+    /**
+     * Whether no set of the Chronicle's own stands on this ground (#1026, V501).
+     *
+     * <p>Which of the two things CHECK_TRAP and EMPTY_TRAP are addressing: a placed snare or funnel takes
+     * precedence over the weir standing in the same water, because a Chronicle who set a snare this morning
+     * and says "check the trap" means the snare. The weir answers only when nothing else is set.
+     */
+    private boolean nothingOfYoursIsSetHere(UUID location) {
+        return !Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM placed_trap WHERE chunk_id=? AND NOT sprung)", Boolean.class, location));
+    }
 
     /** EMPTYING A SET (#1026): taking the held catch out, as distinct from looking at it or lifting it. */
     static boolean emptyingASet(String value) {
