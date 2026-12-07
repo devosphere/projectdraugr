@@ -2501,6 +2501,191 @@ public class WildlifeEncounterService {
             + " What you built it from is spent, and the ground is bare again.");
     }
 
+    // =================================================================================================
+    // THE WEIR'S OWN LIFECYCLE (#1026, V501).
+    //
+    // The last functional item on the ticket, and the one the playthrough actually complained about: a
+    // Chronicle who had BUILT a fishing weir still had to perform an ordinary active FISH action to get
+    // anything out of it — 45 minutes and six energy paid to a fence that is supposed to do the catching
+    // while they sleep. The narration described infrastructure working unattended; the mechanics had a
+    // fishing rod with better odds.
+    //
+    // A weir is a construction_project rather than a placed_trap, so it could not share V493's retained
+    // catch. It has its own now, and the three acts are the same three: the weir catches on its own, a
+    // look reports what is in it and changes nothing, and emptying takes what was recorded.
+    // =================================================================================================
+
+    /**
+     * How many fish the throat of a weir will hold before the rest find the gap and go through (#1026).
+     *
+     * <p>Public because the capacity is the thing being asserted: a test that writes 4 of its own is testing
+     * its own arithmetic, and would go on passing if this number changed underneath it.
+     */
+    public static final int WEIR_HOLDS = 4;
+
+    /** One standing interval of a weir: roughly how long a fence across a channel takes to gather a fish. */
+    private static final int HOURS_PER_WEIR_FISH = 6;
+
+    /**
+     * The completed, intact weir on this ground, or null.
+     *
+     * <p>The ONE reader of that question. {@link #fish} asked it inline and this asks it for the look and
+     * the harvest; three spellings of "is there a weir here" is exactly how a structure comes to be a weir
+     * to one act and nothing to another.
+     */
+    public UUID weirHere(UUID chunk) {
+        return jdbc.query(
+            "SELECT w.id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+            "WHERE w.current_location_id=? AND cp.project_kind='FISHING_WEIR' AND cp.state='COMPLETED' " +
+            "AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' LIMIT 1",
+            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chunk);
+    }
+
+    /**
+     * WHAT THE WEIR TOOK WHILE NOBODY WAS WATCHING (#1026).
+     *
+     * <p>Resolved lazily, which the ticket permits by name — "lazy resolution on access is acceptable if
+     * equivalent to elapsed-time simulation and cannot be exploited by repeatedly checking". The second
+     * half of that sentence is the hard half, and it is what {@code last_resolved_at} is for.
+     *
+     * <p><b>The mark advances by the time it SPENDS, not to the moment of looking.</b> A weir that has
+     * stood thirteen hours has two fish in it and an hour's credit left standing; looking at it ten times
+     * in that hour adds nothing, because each look consumes the same whole intervals and leaves the same
+     * remainder. Advancing the mark to "now" instead would have made frequent checking PREVENT catching,
+     * which is the same exploit wearing the other face.
+     *
+     * <p>A full weir is the one case where time is genuinely lost: the mark goes to the present, because
+     * fish that arrive at a throat already blocked find the gap and go through. That is the capacity
+     * #1026 asks to be accounted for, and it is the honest reason a weir wants emptying.
+     */
+    private void resolveWeir(UUID weirId, UUID chunk, Instant at) {
+        Instant since = jdbc.query("SELECT last_resolved_at FROM weir_state WHERE construction_id=?",
+            rs -> rs.next() ? rs.getTimestamp(1).toInstant() : null, weirId);
+        if (since == null) {
+            // A weir finished before this table existed starts its reckoning at its own completion, so one
+            // that has stood a week is not treated as though it were built this morning.
+            since = jdbc.query("SELECT completed_at FROM construction_project WHERE object_id=?",
+                rs -> rs.next() && rs.getTimestamp(1) != null ? rs.getTimestamp(1).toInstant() : at, weirId);
+            jdbc.update("INSERT INTO weir_state (construction_id,last_resolved_at) VALUES (?,?) " +
+                "ON CONFLICT (construction_id) DO NOTHING", weirId, Timestamp.from(since));
+        }
+        int held = heldInWeir(weirId);
+        if (held >= WEIR_HOLDS) {
+            jdbc.update("UPDATE weir_state SET last_resolved_at=? WHERE construction_id=?", Timestamp.from(at), weirId);
+            return;
+        }
+        long hours = Duration.between(since, at).toHours();
+        if (hours < HOURS_PER_WEIR_FISH) return;
+
+        java.util.List<String> swimming = aquaticSpeciesAt(chunk);
+        // No fish in this water is no catch, and the mark still moves: an empty reach does not bank a debt
+        // that a stocked one would later pay out.
+        if (swimming.isEmpty()) {
+            jdbc.update("UPDATE weir_state SET last_resolved_at=? WHERE construction_id=?", Timestamp.from(at), weirId);
+            return;
+        }
+        int room = WEIR_HOLDS - held;
+        int gathered = (int) Math.min(room, hours / HOURS_PER_WEIR_FISH);
+        for (int i = 0; i < gathered; i++) {
+            Instant came = since.plus(Duration.ofHours((long) HOURS_PER_WEIR_FISH * (i + 1)));
+            // WHAT swam in is a fact about the weir and the interval, never about the act of looking: two
+            // looks at one weir see the same fish, for the same reason as the traps above.
+            int seed = (weirId + ":" + came.getEpochSecond()).hashCode();
+            jdbc.update("INSERT INTO weir_catch (construction_id,species_key,held_since) VALUES (?,?,?)",
+                weirId, swimming.get(Math.floorMod(seed, swimming.size())), Timestamp.from(came));
+        }
+        jdbc.update("UPDATE weir_state SET last_resolved_at=? WHERE construction_id=?",
+            Timestamp.from(since.plus(Duration.ofHours((long) HOURS_PER_WEIR_FISH * gathered))), weirId);
+    }
+
+    private int heldInWeir(UUID weirId) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM weir_catch WHERE construction_id=?", Integer.class, weirId);
+        return n == null ? 0 : n;
+    }
+
+    /** What the weir is holding, oldest first, as species keys. */
+    private java.util.List<String> weirHolds(UUID weirId) {
+        return jdbc.queryForList("SELECT species_key FROM weir_catch WHERE construction_id=? ORDER BY held_since, id",
+            String.class, weirId);
+    }
+
+    /**
+     * LOOKING INTO THE WEIR, WHICH IS NOT FISHING IT (#1026).
+     *
+     * <p>Reports the weir's actual state and changes nothing about it. The passive resolution runs first,
+     * because what the weir has caught is true before anybody arrives — the look is what makes it KNOWN,
+     * not what makes it so.
+     */
+    public EncounterResult lookIntoTheWeir(UUID chunk, Instant at) {
+        UUID weirId = weirHere(chunk);
+        if (weirId == null) return null;
+        resolveWeir(weirId, chunk, at);
+        java.util.List<String> holds = weirHolds(weirId);
+        if (holds.isEmpty())
+            return new EncounterResult("PARTIAL", "The weir stands sound across the shallows with the water "
+                + "running through it, and nothing in the throat of it yet.");
+        boolean full = holds.size() >= WEIR_HOLDS;
+        return new EncounterResult("PARTIAL", "The weir is holding " + theCatchInWords(holds) + " against the "
+            + "throat of it, alive and crowding"
+            + (full ? ". It will take no more until it is emptied — whatever comes now goes through." : "."));
+    }
+
+    /**
+     * TAKING WHAT THE WEIR HAS HELD (#1026).
+     *
+     * <p>Against recorded state, never a fresh roll: the fish were caught before this act began. Each is a
+     * row, so the DELETE that takes them is what makes the harvest idempotent — a retry collects nothing a
+     * second time — and a load that will not carry them all leaves the rest in the weir and says so.
+     */
+    public EncounterResult emptyTheWeir(UUID chronicle, UUID chunk, Instant at) {
+        UUID weirId = weirHere(chunk);
+        if (weirId == null) return null;
+        resolveWeir(weirId, chunk, at);
+        java.util.List<java.util.Map<String,Object>> held = jdbc.queryForList(
+            "SELECT id, species_key FROM weir_catch WHERE construction_id=? ORDER BY held_since, id FOR UPDATE", weirId);
+        if (held.isEmpty())
+            return new EncounterResult("FAILED", "The weir stands as you built it with nothing in the throat of "
+                + "it, so there is nothing to take out of it yet.");
+
+        java.util.List<String> taken = new java.util.ArrayList<>();
+        int left = 0;
+        for (java.util.Map<String,Object> fish : held) {
+            // Room for it, asked the way every other carried thing asks (#989): a weir full of fish and a
+            // pack with no room in it is a real situation, and the ticket asks for it to be said.
+            if (items.packIsFullOf(chronicle, "raw_fish")) { left++; continue; }
+            // CLEARED IN THE SAME STATEMENT THAT READS IT, as the traps are: if this deletes nothing another
+            // act took that fish between the select and here, and nothing is created for it.
+            if (jdbc.update("DELETE FROM weir_catch WHERE id=?", fish.get("id")) == 0) continue;
+            String species = (String) fish.get("species_key");
+            takeSpeciesDrops(chronicle, species, at);
+            UUID raw = items.createCarriedItem(chronicle, "raw_fish", "Raw fish", at, "TAKEN_FROM_WEIR");
+            food.registerRaw(raw, at);
+            taken.add(species);
+        }
+        if (taken.isEmpty())
+            return new EncounterResult("FAILED", "There are fish against the throat of the weir and no room on "
+                + "you for any of them. They stay where they are until you have hands or room for them.");
+
+        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) " +
+            "VALUES (?,?,'WEIR_EMPTIED',jsonb_build_object('taken',?))", weirId, Timestamp.from(at), taken.size());
+        return new EncounterResult("SUCCEEDED", "You wade out to the throat of the weir and lift "
+            + theCatchInWords(taken) + " out of it. The fence stands as it was, and begins filling again behind you."
+            + (left > 0 ? " " + (left == 1 ? "One more is still in there" : left + " more are still in there")
+                        + ", with no room on you to carry it." : ""));
+    }
+
+    /** The catch said as a person would say it: "two grayling and a pike", never a list of keys. */
+    private String theCatchInWords(java.util.List<String> species) {
+        java.util.LinkedHashMap<String,Integer> byKind = new java.util.LinkedHashMap<>();
+        for (String s : species) byKind.merge(s, 1, Integer::sum);
+        java.util.List<String> said = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String,Integer> e : byKind.entrySet())
+            said.add(e.getValue() == 1 ? "a " + display(e.getKey())
+                                       : e.getValue() + " " + PhysicalItemService.pluralOf(display(e.getKey())));
+        if (said.size() == 1) return said.get(0);
+        return String.join(", ", said.subList(0, said.size() - 1)) + " and " + said.get(said.size() - 1);
+    }
+
     /** Append a contact to the immutable wildlife-event ledger. */
     private void record(UUID chronicle, UUID population, UUID chunk, String kind, Instant at, UUID action) {
         jdbc.update("INSERT INTO chronicle_wildlife_event (chronicle_id,population_id,chunk_id,event_kind,occurred_at,source_action_id) VALUES (?,?,?,?,?,?)",
@@ -2615,11 +2800,10 @@ public class WildlifeEncounterService {
         // it, so better gear or bait still counts — and marks the method as the weir's own.
         // BY ID, not merely whether one stands here (#1014). Whether the weir was recognised at all was the
         // question the records could not answer, and an id answers it beyond doubt.
-        UUID weirId = jdbc.query(
-            "SELECT w.id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
-            "WHERE w.current_location_id=? AND cp.project_kind='FISHING_WEIR' AND cp.state='COMPLETED' " +
-            "AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' LIMIT 1",
-            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chunk);
+        // Asked through the one reader (#1026, V501), which the weir's own look and harvest ask too. This was
+        // spelled out here and would have been spelled out twice more; a structure that is a weir to fishing
+        // and not to emptying is precisely the drift that costs this codebase its afternoons.
+        UUID weirId = weirHere(chunk);
         boolean weir = weirId != null;
         if (weir) { chance = Math.max(chance, 85); method = "TRAP"; } // a weir is a fixed trap (aquatic_catch method set)
         // The water's own character (#156). A fast stream and a slow river are the two named sites the ticket asks
