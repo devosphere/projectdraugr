@@ -326,17 +326,20 @@ public class ChroniclePhysiologyService {
             //
             // #1049 used the mean of where the body started and where it finished — the trapezoid rule,
             // exact for a straight line — and said a proper integral would cost a query per step. THAT TURNED
-            // OUT TO BE WRONG, and #1067 is where it was paid for: the trajectory is an exponential approach
-            // and it is CONVEX, so the trapezoid sits above the true mean, and further above it the longer
-            // the span. The residue was the last span-dependent thing in the balance, worth 1.2 reserve
-            // points over twelve hours once the pulls themselves composed, and it kept
+            // OUT TO BE WRONG, and #1067 is where it was paid for, TWICE.
+            //
+            // First because the trajectory is an exponential approach and it is CONVEX, so the trapezoid sits
+            // above the true mean and further above it the longer the span. And then because the price itself
+            // has a CEILING on it — min(1.6, ...) — and a ceiling evaluated at the span's mean temperature is
+            // not the integral of a ceilinged rate: min is concave, so the one sits above the other by an
+            // amount that depends on how the span was cut. Twelve hours of one weather came to 18.79 reserve
+            // points in one piece and 20.00 in twelve, which is what kept
             // theSameFoodAndTimeInShortOrLongSpansAgree from being able to assert the store at all.
             //
-            // The true time-average has a closed form. It costs one exp and a division, not a query, and it
-            // is additive over subintervals — so the cold is priced the same however the hour arrives.
-            double coreThroughTheSpan = warmth.meanCore();
-            double chill = coreThroughTheSpan < 36.5
-                ? hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35) : 0;
+            // So the cold is summed ALONG the curve now rather than guessed from its average, in fixed
+            // five-minute steps that any slicing of the same elapsed time visits identically. It costs
+            // arithmetic over a closed form, not a query. See chillAlong.
+            double chill = warmth.chillPoints();
             double fever = illness > 35 ? hours * 0.45 : 0;
             double spent = basal + chill + fever;
 
@@ -1549,13 +1552,20 @@ public class ChroniclePhysiologyService {
         return thermoregulate(core, hours, ambient, windKph, retained, shadeFactor, metabolicVigour, fireRate).core();
     }
 
+    /** The per-hour ceiling on what the cold can cost a body, and the temperature it starts biting at. */
+    static final double CHILL_CEILING_PER_HOUR = 1.6;
+    static final double CHILL_BEGINS_BELOW_C = 36.5;
+    static final double CHILL_PER_DEGREE = 0.35;
+
     /**
-     * Where the span left the body, and what its temperature AVERAGED while it was being lived.
+     * Where the span left the body, what its temperature averaged while it was being lived, and what the
+     * cold cost it.
      *
-     * @param core     the temperature at the end of the span
-     * @param meanCore the time-weighted mean temperature across it, which is what the cold is PRICED at
+     * @param core        the temperature at the end of the span
+     * @param meanCore    the time-weighted mean temperature across it
+     * @param chillPoints the reserve points the cold took over the span, integrated along the trajectory
      */
-    record Thermal(double core, double meanCore) { }
+    record Thermal(double core, double meanCore, double chillPoints) { }
 
     /**
      * Both answers from one piece of algebra, because they are one question (see {@link #coreAfter}).
@@ -1580,7 +1590,7 @@ public class ChroniclePhysiologyService {
      */
     static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
                                   double retained, double shadeFactor, double metabolicVigour, double fireRate) {
-        if (hours <= 0) return new Thermal(core, core);
+        if (hours <= 0) return new Thermal(core, core, 0);
         double kEnv  = .04 * retained * shadeFactor;
         double kBody = .07 * metabolicVigour;
         double kFire = Math.max(0, fireRate);
@@ -1590,15 +1600,62 @@ public class ChroniclePhysiologyService {
         // the trajectory IS a straight line and its mean is the midpoint.
         if (k <= 0) {
             double end = core - windDrain * hours;
-            return new Thermal(end, (core + end) / 2.0);
+            return new Thermal(end, (core + end) / 2.0, chillAlong(core, hours, h -> core - windDrain * h));
         }
-        double equilibrium = (kEnv * ambient + (kBody + kFire) * 37.0 - windDrain) / k;
+        final double equilibrium = (kEnv * ambient + (kBody + kFire) * 37.0 - windDrain) / k;
+        final double gap = core - equilibrium;
+        final double rate = k;
         double decay = k * hours;
-        double end = equilibrium + (core - equilibrium) * Math.exp(-decay);
+        double end = equilibrium + gap * Math.exp(-decay);
         // (1 - exp(-x))/x is 1 at x = 0 and is 0/0 to compute there. Below this the two differ by less than
         // a part in a thousand million, which is far under any temperature anything here can feel.
         double share = decay < 1e-9 ? 1.0 : (1.0 - Math.exp(-decay)) / decay;
-        return new Thermal(end, equilibrium + (core - equilibrium) * share);
+        return new Thermal(end, equilibrium + gap * share,
+            chillAlong(core, hours, h -> equilibrium + gap * Math.exp(-rate * h)));
+    }
+
+    /** The temperature a body is at, this many hours into a span. */
+    private interface Trajectory { double at(double hours); }
+
+    /**
+     * WHAT THE COLD COSTS OVER THE SPAN, INTEGRATED ALONG THE TRAJECTORY (#1067).
+     *
+     * <p>The price has a ceiling on it:
+     *
+     * <pre>
+     *   chill = hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35)
+     * </pre>
+     *
+     * <p>and that was the FOURTH saturating cap in this method, hiding behind the three in
+     * {@link #thermoregulate}. Those three were about the body's temperature and are now integrated in
+     * closed form; this one is about its price, and a ceiling evaluated at the span's MEAN temperature is
+     * not the integral of a ceilinged rate. {@code min} is concave, so by Jensen the one sits above the
+     * other, and by exactly how much depends on how the span was cut. It bites below
+     * {@code 36.5 - 1.6/0.35 = 31.93°C}: a body that cold in one twelve-hour span was charged the ceiling
+     * for all twelve hours, where the same twelve hours in pieces paid the true rate for the early ones and
+     * the ceiling only for the late. Twelve hours of one weather came to 18.79 reserve points in one piece
+     * and 20.00 in twelve.
+     *
+     * <p><b>So it is summed along the curve instead of guessed from its average.</b> Fixed five-minute
+     * steps, evaluated at the midpoint of each, which makes the sum identical for any slicing of the same
+     * elapsed time: twelve one-hour spans visit the same 144 step-midpoints of the same trajectory as one
+     * twelve-hour span, because each one-hour span starts from exactly the temperature the analytic curve
+     * says it should. No database, no query — the trajectory is a closed form and this is arithmetic over
+     * it, which is what the comment claiming "a query per step" got wrong.
+     */
+    private static double chillAlong(double core, double hours, Trajectory trajectory) {
+        final double fiveMinutes = 1.0 / 12.0;
+        // A body that has not been ticked for months would otherwise run to tens of thousands of steps. The
+        // cap costs resolution only on spans no play produces, and never on one a player could submit.
+        double step = Math.max(fiveMinutes, hours / 2000.0);
+        double chill = 0;
+        for (double t = 0; t < hours - 1e-12; t += step) {
+            double dt = Math.min(step, hours - t);
+            double at = trajectory.at(t + dt / 2.0);
+            if (at < CHILL_BEGINS_BELOW_C)
+                chill += dt * Math.min(CHILL_CEILING_PER_HOUR, (CHILL_BEGINS_BELOW_C - at) * CHILL_PER_DEGREE);
+        }
+        return chill;
     }
 
     /** The four decimal places every carry column keeps (NUMERIC(6,4)). */

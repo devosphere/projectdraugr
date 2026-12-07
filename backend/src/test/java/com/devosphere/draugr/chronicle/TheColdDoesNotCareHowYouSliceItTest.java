@@ -231,4 +231,79 @@ class TheColdDoesNotCareHowYouSliceItTest {
         var span = leg(37.0, hours);
         return (37.0 + span.core()) / 2.0 - span.meanCore();
     }
+
+    // =======================================================================================================
+    //  AND THE PRICE OF THE COLD, WHICH WAS THE FOURTH SATURATING CAP AND THE LAST ONE FOUND
+    // =======================================================================================================
+
+    /** A body in air cold enough that the price of the cold hits its per-hour ceiling. */
+    private static ChroniclePhysiologyService.Thermal freezing(double core, double hours) {
+        return ChroniclePhysiologyService.thermoregulate(core, hours, -5.0, 12.0, 1.0, 1.0, 1.0, 0);
+    }
+
+    /**
+     * The cold's PRICE has to compose as well as the body's temperature does.
+     *
+     * <pre>
+     *   chill = hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35)
+     * </pre>
+     *
+     * <p>That ceiling bites below {@code 36.5 - 1.6/0.35 = 31.93°C}, and a ceiling evaluated at the span's
+     * MEAN temperature is not the integral of a ceilinged rate — {@code min} is concave, so the one sits
+     * above the other by an amount that depends on how the span was cut. It survived the first #1067 fix
+     * and was worth 1.2 reserve points over twelve hours, which is what
+     * {@code theSameFoodAndTimeInShortOrLongSpansAgree} kept tripping over.
+     */
+    @Test void theColdCostsTheSameHoweverTheSpanIsCut() {
+        double inOnePiece = freezing(37.0, 12).chillPoints();
+
+        double core = 37.0, summed = 0;
+        for (int hour = 0; hour < 12; hour++) {
+            var piece = freezing(core, 1);
+            summed += piece.chillPoints();
+            core = piece.core();
+        }
+        final double inHours = summed;
+
+        double core2 = 37.0, summed2 = 0;
+        for (int act = 0; act < 144; act++) {
+            var piece = freezing(core2, 1.0 / 12.0);
+            summed2 += piece.chillPoints();
+            core2 = piece.core();
+        }
+        final double inFiveMinuteActs = summed2;
+
+        assertEquals(inOnePiece, inHours, 1e-6,
+            () -> "twelve hours of cold must cost the same in one span as in twelve: "
+                + inOnePiece + " against " + inHours);
+        assertEquals(inOnePiece, inFiveMinuteActs, 1e-6,
+            () -> "and the same again in a hundred and forty-four five-minute acts: "
+                + inOnePiece + " against " + inFiveMinuteActs);
+        // And it has to have cost something, or three equal numbers prove nothing.
+        assertTrue(inOnePiece > 1.0, () -> "twelve hours at -5C in wind is not free: " + inOnePiece);
+    }
+
+    /**
+     * And the ceiling has to be REACHED in that test, or it is not exercising the thing that broke. Below
+     * 31.93°C the price is pinned at 1.6 an hour, and it is only there that pricing-at-the-mean and
+     * integrating-along-the-curve part company.
+     */
+    @Test void thatSpanIsColdEnoughForTheCeilingToBite() {
+        var span = freezing(37.0, 12);
+        double ceilingBitesBelow = ChroniclePhysiologyService.CHILL_BEGINS_BELOW_C
+            - ChroniclePhysiologyService.CHILL_CEILING_PER_HOUR / ChroniclePhysiologyService.CHILL_PER_DEGREE;
+        assertTrue(span.core() < ceilingBitesBelow,
+            () -> "the body must get below " + ceilingBitesBelow + "C for the ceiling to bind: " + span.core());
+        // The old way of pricing it, for the record: the mean, with the ceiling applied once.
+        double pricedAtTheMean = 12 * Math.min(ChroniclePhysiologyService.CHILL_CEILING_PER_HOUR,
+            (ChroniclePhysiologyService.CHILL_BEGINS_BELOW_C - span.meanCore()) * ChroniclePhysiologyService.CHILL_PER_DEGREE);
+        assertTrue(Math.abs(pricedAtTheMean - span.chillPoints()) > 0.5,
+            () -> "and the two ways of pricing it must actually differ, or this guards nothing: mean="
+                + pricedAtTheMean + " integrated=" + span.chillPoints());
+    }
+
+    /** A span of no length costs nothing, and does not divide by zero working it out. */
+    @Test void aSpanOfNoLengthCostsNothing() {
+        assertEquals(0.0, freezing(20.0, 0).chillPoints(), 1e-12);
+    }
 }
