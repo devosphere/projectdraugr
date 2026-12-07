@@ -159,8 +159,6 @@ public class ChroniclePhysiologyService {
                         result.getBoolean(9), result.getBoolean(10), result.getBoolean(11), result.getBoolean(12));
                 }, id);
             double core = rs.getBigDecimal(6).doubleValue();
-            // The temperature the body came IN at, kept for the cold term below (#1049). See the note there.
-            final double coreAtStart = core;
             // Full shelter cuts the wind most; a bare-hand windbreak (#195) cuts it partly, but it is not shelter.
             double effectiveWind = environment.shelter() ? environment.wind() * .25 : (environment.windbreak() ? environment.wind() * .5 : environment.wind());
             // What the chronicle is wearing finally counts. Summed insulation across worn
@@ -190,11 +188,9 @@ public class ChroniclePhysiologyService {
             // Wet clothing insulates far worse than dry — the classic way people die of
             // cold in weather that is not, in itself, lethal.
             if (wetness >= 60) retained = Math.min(1.0, retained * 1.6);
-            double envExposure = ((environment.ambient() - core) * Math.min(.22, hours * .04) - effectiveWind * hours * .004) * retained;
             // A leaf sunshade (#195) cuts the radiant heat load when the air is hotter than the body — partial
-            // relief from a hot day, not a cool room. It does nothing in the cold (envExposure is then negative).
-            if (environment.sunShade() && environment.ambient() > core) envExposure *= 0.6;
-            double exposure = envExposure;
+            // relief from a hot day, not a cool room. It does nothing in the cold (the air is then a drain).
+            double shadeFactor = environment.sunShade() && environment.ambient() > core ? 0.6 : 1.0;
             // A living body makes its own heat, and that is what actually holds core
             // temperature at 37C in air far colder than 37C. Without this term the model
             // had nothing opposing environmental drain, so core decayed toward ambient
@@ -207,14 +203,18 @@ public class ChroniclePhysiologyService {
             // who had eaten nothing for three weeks but had just had a berry was treated the same. It is the
             // store and the damage that decide whether a body can keep itself warm.
             double metabolicVigour = (reserves <= 2 || starvation >= 55 || energy < 15) ? .35 : 1.0;
-            exposure += (37.0 - core) * Math.min(.40, hours * .07) * metabolicVigour;
-            // Fire warming scales with fuel level: dying embers (1-30 min) = low, steady (31-90) = moderate, well-fed (91+) = good.
-            // A primitive open fire pit is less effective than an enclosed hearth — capped accordingly.
-            if (environment.fuelMinutes() > 0) {
-                double fireRate = environment.fuelMinutes() <= 30 ? 0.6 : environment.fuelMinutes() <= 90 ? 1.4 : 2.0;
-                exposure += (37.0 - core) * Math.min(0.5, hours * fireRate);
-            }
-            core = core + exposure;
+            // Fire warming scales with fuel level: dying embers (1-30 min) = low, steady (31-90) = moderate,
+            // well-fed (91+) = good. How fast it warms is the whole of what a fire's quality means now: the
+            // old per-tick ceiling on how much of the gap one tick could close was the thing that made a
+            // span's LENGTH decide the answer, and it is gone (#1067). A better fire warms you sooner, not
+            // to a different temperature.
+            double fireRate = environment.fuelMinutes() <= 0 ? 0
+                            : environment.fuelMinutes() <= 30 ? 0.6 : environment.fuelMinutes() <= 90 ? 1.4 : 2.0;
+            // AND THE WHOLE SPAN AT ONCE, in closed form, because the air, the body and the fire are all
+            // pulling at one temperature and were being applied as three independent fractions of it (#1067).
+            Thermal warmth = thermoregulate(core, hours, environment.ambient(), effectiveWind,
+                                            retained, shadeFactor, metabolicVigour, fireRate);
+            core = warmth.core();
             // A body cannot be chilled below the air around it. Wind and wet carry heat
             // away faster, but they cannot take a body past equilibrium with its
             // surroundings — without this floor the uncapped wind term drove core
@@ -324,11 +324,17 @@ public class ChroniclePhysiologyService {
             // comparable aggregate results", and "account for fire/temperature trajectories during long
             // intervals rather than relying only on endpoint conditions where this affects the result".
             //
-            // The mean of where the body started and where it finished is the trapezoid rule, and it is exact
-            // for a straight-line trajectory and close for the curve this one actually follows: the same body
-            // now comes to 10.5 against the hourly 10.3. A proper sub-stepped integral would cost a query
-            // per step for a correction smaller than the rounding already in the stomach.
-            double coreThroughTheSpan = (coreAtStart + core) / 2.0;
+            // #1049 used the mean of where the body started and where it finished — the trapezoid rule,
+            // exact for a straight line — and said a proper integral would cost a query per step. THAT TURNED
+            // OUT TO BE WRONG, and #1067 is where it was paid for: the trajectory is an exponential approach
+            // and it is CONVEX, so the trapezoid sits above the true mean, and further above it the longer
+            // the span. The residue was the last span-dependent thing in the balance, worth 1.2 reserve
+            // points over twelve hours once the pulls themselves composed, and it kept
+            // theSameFoodAndTimeInShortOrLongSpansAgree from being able to assert the store at all.
+            //
+            // The true time-average has a closed form. It costs one exp and a division, not a query, and it
+            // is additive over subintervals — so the cold is priced the same however the hour arrives.
+            double coreThroughTheSpan = warmth.meanCore();
             double chill = coreThroughTheSpan < 36.5
                 ? hours * Math.min(1.6, (36.5 - coreThroughTheSpan) * 0.35) : 0;
             double fever = illness > 35 ? hours * 0.45 : 0;
@@ -1490,6 +1496,110 @@ public class ChroniclePhysiologyService {
      * credit toward minus one, and one pinned at a hundred is not accruing toward a hundred and one.
      */
     record Carried(int value, double carry) { }
+
+    /**
+     * WHAT THE BODY'S TEMPERATURE DOES OVER A SPAN, INTEGRATED RATHER THAN CAPPED (#1067).
+     *
+     * <p>Thermoregulation used to apply each of its three pulls as an independent fraction of the gap,
+     * saturating in the LENGTH of the span:
+     *
+     * <pre>
+     *   envExposure = (ambient - core) * Math.min(.22, hours * .04) - wind * hours * .004
+     *   exposure   += (37 - core) * Math.min(.40, hours * .07) * metabolicVigour
+     *   exposure   += (37 - core) * Math.min(0.5, hours * fireRate)
+     * </pre>
+     *
+     * <p>Those caps are reached at under six hours, at under six hours, and within half an hour of a
+     * well-fed fire. So one long span applied a cap once where a sequence of short spans applied a fraction
+     * of it repeatedly, and the two were different numbers <b>by construction</b> — not approximations of
+     * one another. Twelve hours of an 18°C wind cost a bare body 10.3 reserve points in twelve one-hour
+     * spans and 19.2 in one twelve-hour span. How warm a Chronicle stayed depended on how finely the player
+     * had sliced their play.
+     *
+     * <p>Summing independent fractions of one gap had a second fault in it: the fractions can add past 1.
+     * In warm air, where the environment is not a drain to offset them, a cold body beside a good fire was
+     * carried PAST 37°C — given a fever by the very terms meant to bring it back to 37.
+     *
+     * <p><b>They are one thing, so they are solved as one thing.</b> All three pulls are rates toward a
+     * temperature, which makes this a first-order approach to a weighted equilibrium:
+     *
+     * <pre>
+     *   dcore/dt = kEnv*(ambient - core) + kBody*(37 - core) + kFire*(37 - core) - windDrain
+     *            = k * (equilibrium - core)
+     * </pre>
+     *
+     * <p>and that integrates in closed form. The result <b>composes exactly</b> — {@code exp(-k*h1) *
+     * exp(-k*h2) == exp(-k*(h1+h2))} — so any slicing of the same elapsed time under the same sky gives the
+     * same temperature, which is what #1067 asks for. It cannot overshoot, because the body only ever moves
+     * a fraction of the way toward the equilibrium and never past it. And for a short span it reduces to
+     * the old arithmetic exactly: the derivative at {@code hours = 0} is term for term the sum above, so a
+     * five-minute act comes out where it always did. What changes is only the long spans, where the caps
+     * were the thing answering instead of the weather.
+     *
+     * <p>Pure and static: the environment is read once per tick and everything after it is arithmetic, so
+     * this can be held to account with no database and no world. See
+     * {@code TheColdDoesNotCareHowYouSliceItTest}.
+     *
+     * @param retained   what the clothing does NOT keep in, 0..1 — scales the air and the wind together
+     * @param shadeFactor 0.6 under a sunshade in air hotter than the body, 1.0 otherwise
+     * @param fireRate   the fire's warming rate per hour, or 0 with nothing burning
+     */
+    static double coreAfter(double core, double hours, double ambient, double windKph,
+                            double retained, double shadeFactor, double metabolicVigour, double fireRate) {
+        return thermoregulate(core, hours, ambient, windKph, retained, shadeFactor, metabolicVigour, fireRate).core();
+    }
+
+    /**
+     * Where the span left the body, and what its temperature AVERAGED while it was being lived.
+     *
+     * @param core     the temperature at the end of the span
+     * @param meanCore the time-weighted mean temperature across it, which is what the cold is PRICED at
+     */
+    record Thermal(double core, double meanCore) { }
+
+    /**
+     * Both answers from one piece of algebra, because they are one question (see {@link #coreAfter}).
+     *
+     * <p><b>Why the mean is wanted and why the trapezoid would not do.</b> #1049 found the cold being
+     * charged at the temperature the span ENDED on, which over a long span is the coldest the body got, and
+     * priced it at the mean of the two endpoints instead — the trapezoid rule, exact for a straight line.
+     * The trajectory is not a straight line: it is an exponential approach, and it is convex, so the
+     * trapezoid sits above the true mean and sits further above it the longer the span. That residue was the
+     * last span-dependent thing in the balance, worth 1.2 reserve points over twelve hours after the pulls
+     * themselves were integrated.
+     *
+     * <p>The true time-average has a closed form, so there is nothing to approximate and nothing to
+     * sub-step. The code comment this replaced said a proper integral would cost a query per step; it costs
+     * one {@code exp} and a division.
+     *
+     * <pre>
+     *   mean = eq + (core0 - eq) * (1 - exp(-k*h)) / (k*h)
+     * </pre>
+     *
+     * <p>which is additive over subintervals, so the cold now costs what it costs however the hour arrives.
+     */
+    static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
+                                  double retained, double shadeFactor, double metabolicVigour, double fireRate) {
+        if (hours <= 0) return new Thermal(core, core);
+        double kEnv  = .04 * retained * shadeFactor;
+        double kBody = .07 * metabolicVigour;
+        double kFire = Math.max(0, fireRate);
+        double windDrain = windKph * .004 * retained * shadeFactor;
+        double k = kEnv + kBody + kFire;
+        // Nothing pulling at all: only the wind's absolute drain is left, and that is linear in the span, so
+        // the trajectory IS a straight line and its mean is the midpoint.
+        if (k <= 0) {
+            double end = core - windDrain * hours;
+            return new Thermal(end, (core + end) / 2.0);
+        }
+        double equilibrium = (kEnv * ambient + (kBody + kFire) * 37.0 - windDrain) / k;
+        double decay = k * hours;
+        double end = equilibrium + (core - equilibrium) * Math.exp(-decay);
+        // (1 - exp(-x))/x is 1 at x = 0 and is 0/0 to compute there. Below this the two differ by less than
+        // a part in a thousand million, which is far under any temperature anything here can feel.
+        double share = decay < 1e-9 ? 1.0 : (1.0 - Math.exp(-decay)) / decay;
+        return new Thermal(end, equilibrium + (core - equilibrium) * share);
+    }
 
     static Carried integrate(int value, double carry, double delta, int floor, int ceiling) {
         double exact = value + carry + delta;

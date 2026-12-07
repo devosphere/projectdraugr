@@ -110,6 +110,38 @@ class WhatCarriesYouIntegrationTest {
         jdbc.update("UPDATE chronicle_physiology SET core_temperature_c=37.0, wetness_level=0, " +
             " illness_severity=0, hours_without_water=0, blood_loss_ml=0 " +
             " WHERE chronicle_id IN (SELECT id FROM chronicle WHERE life_state='LIVING')");
+        dressed();
+    }
+
+    /**
+     * AND DRESSED FOR IT (#1067). The far chunk is sixteen hours' walk away, the shared clock is seeded from
+     * the real date, and a body with nothing on does not survive sixteen hours outdoors in December — it
+     * froze on the way, and the journey this test is about never finished.
+     *
+     * <p>Warming the body at the start of each leg is not enough on its own: the cold is spent DURING the
+     * walk, and #1067 made long spans cool a body the way short ones always did, so the per-tick ceiling
+     * that used to flatter a sixteen-hour span is gone. The answer is not to pin the season — the season is
+     * this test's instrument, and #1074 took a June pin out of here for breaking a class two files away. It
+     * is that anyone setting out to walk the width of the world in winter puts a coat on, and a test whose
+     * subject is "riding is faster than walking" must not let the weather answer instead.
+     *
+     * <p>Clothing is also the one preparation that changes nothing else this test measures: #1042 prices a
+     * journey against the body that walks it, so energy, reserves and sleep stay where they are.
+     */
+    private void dressed() {
+        UUID me = jdbc.queryForObject("SELECT id FROM chronicle WHERE life_state='LIVING' LIMIT 1", UUID.class);
+        if (me == null) return;
+        jdbc.update("DELETE FROM equipment_attachment WHERE chronicle_id=?", me);
+        Instant at = Instant.now();
+        wear(me, "fur_cloak", "BACK", "OUTER", at);
+        wear(me, "hide_coat", "TORSO", "CLOTHING", at);
+        wear(me, "hide_leggings", "LEGS", "CLOTHING", at);
+    }
+
+    private void wear(UUID me, String itemKey, String position, String layer, Instant at) {
+        UUID item = items.createCarriedItem(me, itemKey, itemKey, at, "TEST_SEED");
+        jdbc.update("INSERT INTO equipment_attachment(item_id, chronicle_id, body_position, layer) " +
+                    "VALUES (?,?,?,?)", item, me, position, layer);
     }
 
     private void world() {

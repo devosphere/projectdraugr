@@ -498,15 +498,21 @@ class OneEnergyBalanceIntegrationTest {
             "and the nourishment leaves in step with the bulk, however the span is cut");
         assertEquals(oneSpanFed, num(me, "nutrition") + num(me, "nutrition_carry"), 0.0001,
             "and the same diet over the same time is the same nourishment");
-        // THE STORE IS DELIBERATELY NOT COMPARED HERE, and #1067 is why. What is left disagreeing between
-        // the two slicings is the COLD, and how much it disagrees by depends on how cold it is — measured at
-        // 4.8 reserve points under one sky and under 3 beneath another, so any band wide enough to be stable
-        // is too wide to mean anything. The food side above is exact, and the food side is what #1049 is
-        // about; the cold side belongs to #1067 and becomes assertable when thermoregulation stops
-        // saturating on the length of the span.
+        // AND THE STORE TOO, NOW (#1067 — this is the assertion that ticket was filed to make possible).
+        // What used to be left disagreeing between the two slicings was the COLD: thermoregulation applied
+        // each of its three pulls as a capped fraction of the gap, saturating in the LENGTH of the span, so
+        // one long span and twelve short ones were different numbers by construction. It disagreed by 4.8
+        // reserve points under one sky and under 3 beneath another, so no band was both stable and
+        // meaningful, and the comparison had to come out with the reason written in its place.
+        //
+        // The pulls integrate in closed form now and compose exactly, so the cold costs what it costs
+        // however the hour arrives. A tenth of a reserve point is left for the rounding that is genuinely
+        // there — the stomach empties in whole millilitres — and nothing else.
         double twelve = store(me);
-        assertTrue(twelve > 0 && oneSpanStore > 0,
-            () -> "both slicings leave the body with something in store: " + oneSpanStore + " / " + twelve);
+        assertEquals(oneSpanStore, twelve, 0.1,
+            () -> "twelve hours of the same weather must cost the same whether it arrives in one span or "
+                + "twelve: " + oneSpanStore + " against " + twelve);
+        assertTrue(twelve > 0, () -> "and both slicings leave the body with something in store: " + twelve);
         retire(me);
     }
 
