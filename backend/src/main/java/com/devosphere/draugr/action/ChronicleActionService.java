@@ -1369,7 +1369,7 @@ public class ChronicleActionService {
         else if (intent == Intent.INVESTIGATE) { String[] r = examination.examine(chronicle.id(), chronicle.location(), text, ExaminationService.Mode.INVESTIGATE); outcome = r[0]; perception = r[1]; }
         // The non-visual senses (#65): grounded in the actual weather, water, fire, life, and ground here.
         else if (intent == Intent.SEARCH) { String[] r = examination.sense(chronicle.id(), chronicle.location(), text, ExaminationService.Sense.SEARCH); outcome = r[0]; perception = r[1]; }
-        else if (intent == Intent.SENSE_BODY) { perception = theBodySaid(chronicle.id(), text, beforeBody, resolvedAt); }
+        else if (intent == Intent.SENSE_BODY) { perception = theBodySaid(chronicle, text, beforeBody, resolvedAt); }
         else if (intent == Intent.BREEDING_PROSPECTS) { String[] r = items.breedingProspects(chronicle.id(), chronicle.location(), text); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.CHECK_STOCK) { String[] r = items.stockWelfare(chronicle.id(), chronicle.location(), text); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.LISTEN) { String[] r = examination.sense(chronicle.id(), chronicle.location(), text, ExaminationService.Sense.LISTEN); outcome = r[0]; perception = r[1]; }
@@ -6929,6 +6929,21 @@ public class ChronicleActionService {
     };
 
     /**
+     * The phrases above that ask after FRESH water a body could drink or wash in (#1079).
+     *
+     * <p>Named as a set of the asked-for phrases rather than inferred from the biome column, because the biome
+     * column cannot carry the distinction: "lower ground" lists RIVER_BANK and WETLAND among its biomes and is
+     * not a question about water, and "the sea" is a question about water that is no use to drink. Only the
+     * phrases a person uses when what they want is water to put in them or on them.
+     *
+     * <p>The salt phrases are deliberately absent. The sea is already findable by its own biome, and a body CAN
+     * wash in it (#911) — but a freshwater site never stands on an ocean chunk, so looking for one there would
+     * be a query spent to find nothing.
+     */
+    private static final java.util.Set<String> ASKED_FOR_FRESH_WATER = java.util.Set.of(
+        "the river", "the stream", "the bank", "fresh water", "freshwater", "drinking water", "water");
+
+    /**
      * Which way a kind of ground lies (#37).
      *
      * <p>A player moves more often than they do anything else, and the movement axis swept at <b>26 of 42
@@ -6950,6 +6965,7 @@ public class ChronicleActionService {
         for (String[] kind : GROUND_ASKED_FOR)
             if (groundNamed(v, kind[0]) && (asked == null || kind[0].length() > asked.length())) { asked = kind[0]; biomes = kind[1]; }
         if (asked == null) return null;
+        boolean freshWaterAsked = ASKED_FOR_FRESH_WATER.contains(asked);
 
         java.util.Map<String,Object> here = jdbc.queryForMap(
             "SELECT world_id, grid_x, grid_y, elevation, biome FROM world_chunk WHERE id=?", location);
@@ -6963,24 +6979,49 @@ public class ChronicleActionService {
                 return "You are standing on it — this ground is " + groundSpoken(standingOn) + ", and what you are "
                     + "looking for is underfoot.";
 
+        // WATER THE GROUND CARRIES RATHER THAN WATER THE GROUND IS (#1079).
+        //
+        // GROUND_ASKED_FOR answers "water" with a list of BIOMES. waterInReach answers the same question with a
+        // wet biome OR a freshwater site standing on the chunk — so a Chronicle at a freshwater spring on
+        // grassland could drink from it, wash in it and judge it, while the one question that finds water told
+        // them there was none in sight. Two readers of one question, and the one the player asks was the wrong
+        // one. Measured in the canonical world: four chunks carry water on dry ground — a grassland spring, two
+        // highland springs and a cave-mouth stream — and on every one of them the water was unfindable.
+        //
+        // True in the dark and underground for the same reason standing on it is: water on the ground you
+        // occupy is not something you need daylight to know about.
+        if (freshWaterAsked && waterInReach(location))
+            return "You are standing at it — " + waterNamed(location) + " is on this ground, close enough to "
+                + "drink from and to wash in.";
+
         if (underground) return "You are inside the rock. There is no telling which way anything lies from in here.";
         if (dark) return "It is too dark to make out the shape of the country beyond this ground. By daylight you "
             + "could see which way it lies; now you would be going on memory and guesswork.";
 
         java.util.List<String> seen = new java.util.ArrayList<>();
         for (java.util.Map<String,Object> n : jdbc.queryForList(
-                "SELECT n.biome, n.elevation, n.grid_x - ? AS dx, n.grid_y - ? AS dy FROM world_chunk n " +
+                "SELECT n.biome, n.elevation, n.grid_x - ? AS dx, n.grid_y - ? AS dy, " +
+                // The same site reading as above, asked of the next ground over. Only when water is what was
+                // asked for: every other kind of ground is a biome and nothing else, so the subquery would be
+                // four lookups spent to learn nothing.
+                (freshWaterAsked
+                    ? "(SELECT e.site_kind FROM ecology_site e WHERE e.chunk_id=n.id AND "
+                      + com.devosphere.draugr.ecology.FreshWater.sites("e") + " ORDER BY e.site_kind LIMIT 1)"
+                    : "NULL") + " AS water_site FROM world_chunk n " +
                 "WHERE n.world_id=? AND abs(n.grid_x-?)+abs(n.grid_y-?)=1 ORDER BY dy, dx",
                 here.get("grid_x"), here.get("grid_y"), here.get("world_id"), here.get("grid_x"), here.get("grid_y"))) {
             String b = (String) n.get("biome");
+            String waterSite = (String) n.get("water_site");
             boolean wanted = false;
             for (String k : biomes.split("\\|")) wanted |= k.equals(b);
-            if (!wanted) continue;
+            if (!wanted && waterSite == null) continue;
             String bearing = com.devosphere.draugr.world.Compass.of(
                 ((Number) n.get("dx")).intValue(), ((Number) n.get("dy")).intValue());
             if (bearing == null) continue;
             int rise = ((Number) n.get("elevation")).intValue() - ((Number) here.get("elevation")).intValue();
-            seen.add(bearing + " lies " + groundSpoken(b)
+            // The ground's own name when the ground IS the water, and the water's name when it merely stands
+            // there: "west lies marshland" against "west lies a freshwater spring".
+            seen.add(bearing + " lies " + (wanted ? groundSpoken(b) : "a " + waterSite.toLowerCase(Locale.ROOT))
                 + (rise > 40 ? ", and the ground rises to it" : rise < -40 ? ", and the ground falls away to it" : ""));
         }
 
@@ -8535,7 +8576,8 @@ public class ChronicleActionService {
      * record, or from a source the catalogue cannot place — and "you cannot say where it sits" is true, where a
      * guessed leg would not be.
      */
-    private String theBodySaid(UUID me, String text, ChroniclePhysiologyService.BodyHudSnapshot b, Instant at) {
+    private String theBodySaid(ActiveChronicle chronicle, String text, ChroniclePhysiologyService.BodyHudSnapshot b, Instant at) {
+        UUID me = chronicle.id();
         String asked = bodyPartAsked(text);
         List<java.util.Map<String, Object>> hurts = physiology.whereItHurts(me, at);
         // ASKED OF THE SCALAR, NOT THE LABEL DERIVED FROM IT. The first cut read the Body HUD's health
@@ -8561,7 +8603,7 @@ public class ChronicleActionService {
                 // at all here, and a guessed limb would be worse than silence.
                 where = " It is spread through you rather than sitting anywhere: strain, not a wound you could dress.";
             }
-            return bodyReading(b, ails) + where;
+            return bodyReading(b, ails) + where + theFilthsAnswer(chronicle, b, at);
         }
         java.util.Map<String, Object> here = hurts.stream()
             .filter(h -> asked.equals(h.get("part"))).findFirst().orElse(null);
@@ -9602,6 +9644,105 @@ public class ChronicleActionService {
         return com.devosphere.draugr.ecology.FreshWater.name(
             jdbc.queryForList(com.devosphere.draugr.ecology.FreshWater.SITE_KINDS_ON_CHUNK, String.class, location), biome);
     }
+
+    /** Water a body could wash in, as a predicate over the chunk aliased {@code n} — fresh, or the sea (#911). */
+    private static final String WASHABLE_WATER_ON_N =
+        "(n.biome IN ('WETLAND','RIVER_BANK','OCEAN','COAST') OR EXISTS(SELECT 1 FROM ecology_site e "
+      + " WHERE e.chunk_id=n.id AND " + com.devosphere.draugr.ecology.FreshWater.sites("e") + "))";
+
+    /**
+     * WHERE THE FILTH COULD BE ANSWERED (#1079).
+     *
+     * <p>Chronicle 58's first evening: <i>"The character had no known reachable water for washing."</i> Hygiene
+     * had reached Hazardous after a day's gathering and crafting, which is working as designed, and the filth
+     * was feeding a real illness pressure. #1060 fixed the arithmetic so that pressure is survivable. It did
+     * nothing about the situation, and the situation was the complaint: <b>the simulation named a cause, priced
+     * it, warned about it, and offered nothing to do about it.</b>
+     *
+     * <p><b>The water was never the problem.</b> Measured over the canonical world (560 chunks, pinned seed):
+     * every single chunk a Chronicle can wake on is at most TWO chunks from water it could wash in, the mean is
+     * 0.70, and 43% of viable starts have water on the ground itself. {@code arrival_viability()} has guaranteed
+     * a path to water since #124 and it keeps its word. The operative word in that playthrough note is
+     * <em>known</em>: the water was there, within reach, and nothing the Chronicle could ask would say so.
+     *
+     * <p>So this is the other half of the counterplay, said where the cause is said. The fire warnings name a
+     * poker and the smoke warning names a vent; filth names the water. Nothing here invents a remedy — washing
+     * has existed since #32 and in the sea since #911 — it only tells a player what the world is already
+     * holding.
+     *
+     * <p>Bounded by what the Chronicle can actually know, which is the same bound every other reading keeps:
+     * water on this ground is known whatever the hour, the next ground over is known only in daylight, and
+     * beyond that only ground already walked. When there is genuinely nothing, it says so plainly — "you know
+     * of no water" is an answer a player acts on, and silence is not.
+     */
+    private String theFilthsAnswer(ActiveChronicle chronicle, ChroniclePhysiologyService.BodyHudSnapshot b, Instant at) {
+        if (b == null) return "";
+        // Only where bodyReading has just named the filth, so the answer never arrives without its question.
+        if (!"Filthy".equals(b.hygiene()) && !"Hazardous".equals(b.hygiene())) return "";
+        UUID location = chronicle.location();
+
+        if (waterInReach(location))
+            return " " + com.devosphere.draugr.ecology.FreshWater.capitalised(waterNamed(location))
+                 + " is on this ground, and washing in it would take the worst of it off you.";
+        if (seaInReach(location))
+            return " The sea is at hand, and salt water takes dirt off as well as fresh — though you would come "
+                 + "out of it wet through and stiff with salt.";
+
+        // THE NEXT GROUND OVER, in daylight only: the shape of the country one ring out is plain from where
+        // anyone stands, and past that it is scouting rather than looking. The same bound WHICH_WAY keeps.
+        if (!isDark(at) && !"CAVE_INTERIOR".equals(jdbc.queryForObject(
+                "SELECT biome FROM world_chunk WHERE id=?", String.class, location))) {
+            java.util.Map<String,Object> near = jdbc.query(
+                "SELECT n.grid_x - c.grid_x AS dx, n.grid_y - c.grid_y AS dy, n.biome, " +
+                " (SELECT e.site_kind FROM ecology_site e WHERE e.chunk_id=n.id AND " +
+                com.devosphere.draugr.ecology.FreshWater.sites("e") + " ORDER BY e.site_kind LIMIT 1) AS site " +
+                "FROM world_chunk c JOIN world_chunk n ON n.world_id=c.world_id " +
+                "  AND abs(n.grid_x-c.grid_x)+abs(n.grid_y-c.grid_y)=1 " +
+                // Fresh before salt: both wash, and only one of them is also a drink.
+                "WHERE c.id=? AND " + WASHABLE_WATER_ON_N +
+                " ORDER BY (n.biome IN ('OCEAN','COAST')) LIMIT 1",
+                rs -> rs.next() ? java.util.Map.of("dx", rs.getInt(1), "dy", rs.getInt(2),
+                        "biome", rs.getString(3), "site", rs.getString(4) == null ? "" : rs.getString(4))
+                    : null, location);
+            if (near != null) {
+                String bearing = com.devosphere.draugr.world.Compass.of(
+                    (Integer) near.get("dx"), (Integer) near.get("dy"));
+                String site = (String) near.get("site");
+                String what = !site.isEmpty() ? "a " + site.toLowerCase(Locale.ROOT)
+                            : groundSpoken((String) near.get("biome"));
+                if (bearing != null)
+                    return " There is no water on this ground, but " + bearing + " lies " + what
+                         + " — near enough to go to, wash, and be back before the day is done.";
+            }
+        }
+
+        // GROUND ALREADY WALKED, which is knowledge the Chronicle genuinely has: chronicle_chunk_visit has
+        // counted every arrival since the table existed. Not a map of the world — only water they have stood at.
+        String remembered = jdbc.query(
+            "SELECT n.grid_x - c.grid_x AS dx, n.grid_y - c.grid_y AS dy, n.biome, " +
+            " (SELECT e.site_kind FROM ecology_site e WHERE e.chunk_id=n.id AND " +
+            com.devosphere.draugr.ecology.FreshWater.sites("e") + " ORDER BY e.site_kind LIMIT 1) AS site " +
+            "FROM world_chunk c JOIN chronicle_chunk_visit v ON v.chronicle_id=? " +
+            "  JOIN world_chunk n ON n.id=v.chunk_id AND n.world_id=c.world_id " +
+            "WHERE c.id=? AND n.id<>c.id AND " + WASHABLE_WATER_ON_N +
+            " ORDER BY abs(n.grid_x-c.grid_x)+abs(n.grid_y-c.grid_y) LIMIT 1",
+            rs -> {
+                if (!rs.next()) return null;
+                String bearing = com.devosphere.draugr.world.Compass.of(rs.getInt(1), rs.getInt(2));
+                if (bearing == null) return null;
+                String site = rs.getString(4);
+                String what = site != null ? "the " + site.toLowerCase(Locale.ROOT)
+                            : groundSpoken(rs.getString(3));
+                return " There is no water within sight of this ground. The nearest you have stood at is " + what
+                     + ", which lies " + bearing + " of here, and you know the way back to it.";
+            }, chronicle.id(), location);
+        if (remembered != null) return remembered;
+
+        return " There is no water on this ground, none within sight of it, and none you have stood at that you "
+             + "could go back to. Until you find some, the filth will keep working at you — it is worth looking "
+             + "for before it is worth bearing.";
+    }
+
     /** A fire burning within reach here — for warming and drying (#66). */
     private boolean fireInReach(UUID location) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM fire_state fs JOIN world_object w ON w.id=fs.construction_id WHERE w.current_location_id=? AND fs.active=true)", Boolean.class, location));
