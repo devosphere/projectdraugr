@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import manifest from './backdrop-manifest.json';
-import { pickBackdrop, recordsFor, type RuntimeRecord } from './resolveBackdrop';
+import { pickBackdrop, recordsFor, type RuntimeContext, type RuntimeRecord } from './resolveBackdrop';
 
 /**
  * #240 / #228 — A BACKDROP THAT FAILED ITS REVIEW MUST NEVER REACH A PLAYER'S SCREEN.
@@ -23,6 +23,10 @@ type Entry = RuntimeRecord & { lifecycle: string; filename: string; review?: { s
 const entries = (Array.isArray(manifest) ? manifest : ((manifest as Record<string, unknown>).backdrops
   ?? (manifest as Record<string, unknown>).entries)) as Entry[];
 
+/** The candidate a context answers to; an edge-or-beside setting names none of its own. */
+const candidateOf = (c: RuntimeContext | string): string =>
+  typeof c === 'string' ? c : ('candidate' in c ? c.candidate : '');
+
 /** Every file exists as far as the resolver is concerned: nothing here is testing availability. */
 const everythingIsOnDisk = () => true;
 
@@ -36,7 +40,7 @@ describe('a backdrop that failed its review is never shown', () => {
   it('never picks a quarantined record, even as the only candidate with its file to hand', () => {
     for (const rejected of entries.filter(e => e.lifecycle === 'QUARANTINED')) {
       // Its own contexts are what would summon it, so ask with exactly those.
-      const candidates = (rejected.contexts ?? []).map(c => (typeof c === 'string' ? c : c.candidate ?? ''))
+      const candidates = (rejected.contexts ?? []).map(candidateOf)
         .filter(Boolean);
       const asked = candidates.length > 0 ? candidates : [rejected.backdropKey];
       const pick = pickBackdrop(asked, [rejected], everythingIsOnDisk);
@@ -61,7 +65,7 @@ describe('a backdrop that failed its review is never shown', () => {
   it('still shows a sound record asked for the same way', () => {
     const sound = entries.find(e => e.lifecycle === 'ACTIVE' && (e.contexts ?? []).length > 0);
     expect(sound, 'the registry must contain at least one showable ACTIVE record').toBeTruthy();
-    const candidates = (sound!.contexts ?? []).map(c => (typeof c === 'string' ? c : c.candidate ?? ''))
+    const candidates = (sound!.contexts ?? []).map(candidateOf)
       .filter(Boolean);
     const pick = pickBackdrop(candidates.length ? candidates : [sound!.backdropKey], [sound!], everythingIsOnDisk);
     expect(pick?.record?.backdropKey, 'an ACTIVE record must still be selectable, or the guard above is '
@@ -76,7 +80,7 @@ describe('a backdrop that failed its review is never shown', () => {
   it('shows nothing non-ACTIVE for any candidate the registry itself declares', () => {
     const all = entries as RuntimeRecord[];
     const everyCandidate = [...new Set(entries.flatMap(e => (e.contexts ?? [])
-      .map(c => (typeof c === 'string' ? c : c.candidate ?? '')).filter(Boolean)))];
+      .map(candidateOf).filter(Boolean)))];
     expect(everyCandidate.length, 'no candidates to ask about').toBeGreaterThan(0);
 
     const shown: string[] = [];
@@ -95,7 +99,7 @@ describe('a backdrop that failed its review is never shown', () => {
     const all = entries as RuntimeRecord[];
     const quarantined = entries.filter(e => e.lifecycle === 'QUARANTINED');
     for (const rejected of quarantined.slice(0, 5)) {
-      const candidates = (rejected.contexts ?? []).map(c => (typeof c === 'string' ? c : c.candidate ?? ''))
+      const candidates = (rejected.contexts ?? []).map(candidateOf)
         .filter(Boolean);
       for (const candidate of candidates) {
         const offered = recordsFor(candidate, all, []);
