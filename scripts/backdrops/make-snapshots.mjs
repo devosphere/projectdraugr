@@ -89,8 +89,81 @@ async function loadSharp() {
   process.exit(2);
 }
 
+/**
+ * THE GATE CI RUNS (#243), with no sharp, no art and no network.
+ *
+ * #243's own words: "CI does not run the on-disk manifest integrity check, which currently reports 147
+ * missing filenames". It reported them because `backdrops:check` compares the manifest against the full
+ * PNGs, and a clean checkout has six of them. That gate verifies each image's sha256 and dimensions
+ * against the manifest — real integrity, and impossible without the 455 MB.
+ *
+ * This is the half that can travel. It cannot see the art, so it cannot catch a silently edited PNG; it
+ * CAN catch everything that happens to the snapshots in the repository:
+ *
+ *   - a backdrop declared with no snapshot, or a snapshot belonging to no backdrop (the bijection)
+ *   - a snapshot edited, swapped, truncated or regenerated at a different size (its hash moves)
+ *   - the set quietly growing past its budget
+ *
+ * Source-byte drift is still `backdrops:check`'s job, run where the art actually lives.
+ */
+function verify() {
+  const entries = entriesOf(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')));
+  const recordAt = path.join(SNAPSHOTS, 'snapshots.json');
+  const problems = [];
+
+  if (!fs.existsSync(SNAPSHOTS)) problems.push('there is no snapshots directory at all');
+  if (!fs.existsSync(recordAt)) problems.push('snapshots/snapshots.json is missing — regenerate the snapshots');
+
+  const onDisk = fs.existsSync(SNAPSHOTS)
+    ? fs.readdirSync(SNAPSHOTS).filter(f => f.endsWith('.webp')).sort() : [];
+  const wanted = entries.map(e => snapshotNameFor(e.filename)).sort();
+
+  for (const w of wanted) if (!onDisk.includes(w)) problems.push(`declared but has no snapshot: ${w}`);
+  for (const d of onDisk) if (!wanted.includes(d)) problems.push(`snapshot belongs to no manifest entry: ${d}`);
+
+  let bytes = 0;
+  if (fs.existsSync(recordAt)) {
+    const record = JSON.parse(fs.readFileSync(recordAt, 'utf8'));
+    const byName = new Map((record.snapshots ?? []).map(r => [r.name, r]));
+    for (const name of onDisk) {
+      const expected = byName.get(name);
+      if (!expected) { problems.push(`snapshot is not in snapshots.json: ${name}`); continue; }
+      const buf = fs.readFileSync(path.join(SNAPSHOTS, name));
+      bytes += buf.length;
+      const actual = crypto.createHash('sha256').update(buf).digest('hex');
+      if (actual !== expected.sha256)
+        problems.push(`snapshot has changed without being regenerated: ${name}`);
+    }
+    for (const r of record.snapshots ?? [])
+      if (!onDisk.includes(r.name)) problems.push(`snapshots.json names a snapshot that is gone: ${r.name}`);
+  }
+
+  // The budget lives in budgets.json with the others, because a limit kept in two places is a limit that
+  // drifts — and #243 exists to stop numbers drifting.
+  const budgets = JSON.parse(fs.readFileSync(path.join(path.dirname(HERE), 'budgets.json'), 'utf8'));
+  const cap = budgets.snapshots?.maxTotalBytes;
+  if (typeof cap !== 'number') problems.push('budgets.json declares no snapshots.maxTotalBytes');
+  else if (bytes > cap)
+    problems.push(`the snapshot set is ${(bytes / 1048576).toFixed(2)} MB, over its ${(cap / 1048576).toFixed(2)} MB budget`);
+  // Empty is the failure mode that makes every check above pass for free.
+  if (onDisk.length < (budgets.snapshots?.minCount ?? 1))
+    problems.push(`only ${onDisk.length} snapshots — the set is empty or truncated, which would make every check above vacuous`);
+
+  if (problems.length) {
+    console.error(`✗ backdrop snapshot check FAILED — ${problems.length} problem(s):`);
+    for (const p of problems) console.error(`  - ${p}`);
+    console.error('\nRegenerate with: node scripts/backdrops/make-snapshots.mjs');
+    process.exit(1);
+  }
+  console.log(`✓ backdrop snapshots OK — ${onDisk.length} snapshots, bijection with the manifest, every hash `
+    + `matches, ${(bytes / 1048576).toFixed(2)} MB of ${(cap / 1048576).toFixed(2)} MB budget.`);
+}
+
 async function main() {
-  const sharp = await loadSharp();
+  // --check NEVER LOADS SHARP, which is the whole point of it: CI must be able to run this gate with no
+  // image toolchain and no 455 MB of art, on a plain `node`. Only generation needs sharp.
+  const sharp = checkOnly ? null : await loadSharp();
+  if (checkOnly) return verify();
 
   const entries = entriesOf(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')));
   fs.mkdirSync(SNAPSHOTS, { recursive: true });
@@ -118,6 +191,26 @@ async function main() {
     ? fs.readdirSync(SNAPSHOTS).filter(f => f.endsWith('.webp'))
         .reduce((n, f) => n + fs.statSync(path.join(SNAPSHOTS, f)).size, 0)
     : 0;
+
+  // THE SNAPSHOTS' OWN RECORD (#243), so CI can check them without the art.
+  //
+  // `backdrops:check` verifies each image's sha256 and dimensions against the manifest, which needs the
+  // original bytes — 455 MB that CI will never have. That is why the bijection gate was left unwired and
+  // why the integrity check reported 147 missing filenames. It cannot check the ART in CI, but it can
+  // check THESE: a snapshot that is edited, swapped or truncated changes its hash, and a snapshot that is
+  // deleted or orphaned breaks the bijection. Source-byte drift is still caught by `backdrops:check` where
+  // the art lives; this is the half of it that can travel.
+  if (!checkOnly) {
+    const record = fs.readdirSync(SNAPSHOTS).filter(f => f.endsWith('.webp')).sort().map(name => {
+      const bytes = fs.readFileSync(path.join(SNAPSHOTS, name));
+      return { name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+    });
+    fs.writeFileSync(path.join(SNAPSHOTS, 'snapshots.json'),
+      JSON.stringify({ _comment: 'Written by scripts/backdrops/make-snapshots.mjs (#243). One row per snapshot: '
+        + 'its size and the hash of its bytes. CI verifies these, which is the integrity check that can run '
+        + 'without the 455 MB of original art. Do not hand-edit — regenerate.',
+        width: SNAPSHOT_WIDTH, quality: SNAPSHOT_QUALITY, snapshots: record }, null, 2) + '\n');
+  }
 
   console.log(`manifest entries   ${entries.length}`);
   console.log(`snapshots written  ${written}`);

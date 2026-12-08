@@ -21,5 +21,10 @@
     "_comment": "Per-image ceilings, read from the committed manifest so they hold even where the PNGs are deferred out of history.",
     "maxBytesEach": 4194304,
     "maxCount": 200
+  },
+  "snapshots": {
+    "_comment": "The 512px WebP proofs in frontend/src/backdrops/snapshots (#243). The full art is 455 MB and stays out of git; these are what CI can actually see, so they are what CI can actually check. 3.75 MB today. The ceiling is roughly double that: room for the registry to grow by half again, and far too little room for the full art to arrive here by accident. minCount exists because an empty directory would make the bijection and hash checks pass for free.",
+    "maxTotalBytes": 8388608,
+    "minCount": 100
   }
 }

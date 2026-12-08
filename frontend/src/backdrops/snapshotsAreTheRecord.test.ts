@@ -65,11 +65,15 @@ describe('the snapshots are the record CI reads', () => {
    * it, and far too little room for the full art to be committed here by accident.
    */
   it('stays small enough that nobody has to think about it', () => {
+    // READ FROM budgets.json, not written here: #243's whole complaint is numbers that drift, and a
+    // ceiling kept in two places is a ceiling that drifts. The CI gate reads the same two figures.
+    const budgets = JSON.parse(fs.readFileSync(
+      path.join(HERE, '..', '..', '..', 'scripts', 'backdrops', 'budgets.json'), 'utf8'));
     const bytes = onDisk().reduce((n, f) => n + fs.statSync(path.join(SNAPSHOTS, f)).size, 0);
-    const megabytes = bytes / 1048576;
-    expect(megabytes, `the snapshot set is ${megabytes.toFixed(2)} MB`).toBeLessThan(8);
+    expect(bytes, `the snapshot set is ${(bytes / 1048576).toFixed(2)} MB`)
+      .toBeLessThanOrEqual(budgets.snapshots.maxTotalBytes);
     // And it must not be empty, which is the failure mode that makes every check above pass for free.
-    expect(onDisk().length).toBeGreaterThan(100);
+    expect(onDisk().length).toBeGreaterThanOrEqual(budgets.snapshots.minCount);
   });
 
   /**

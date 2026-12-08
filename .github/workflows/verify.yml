@@ -294,9 +294,19 @@ jobs:
         working-directory: frontend
         # Self-contained: test-validation.mjs validates the committed manifest and proves the gate
         # rejects each drift class, WITHOUT reading the image bytes — so it is green even while the
-        # 396 MB of backdrop PNGs are still deferred out of history. The full directory⇄manifest
-        # bijection gate (npm run backdrops:check) is wired in once the assets land.
+        # 455 MB of backdrop PNGs stay deferred out of history. The full directory⇄manifest bijection
+        # against the ART still needs the art and still runs locally as `npm run backdrops:check`.
         run: npm run backdrops:test
+      - name: Backdrop snapshot integrity (#243)
+        # THE INTEGRITY CHECK CI COULD NOT RUN, which #243 recorded as "currently reports 147 missing
+        # filenames": it compared the manifest against PNGs a clean checkout does not have. The 512px
+        # snapshots are in the tree now, so the half of that gate which can travel finally travels —
+        # the manifest⇄snapshot bijection, every snapshot's sha256, and the set's size budget.
+        #
+        # Deliberately plain `node`: no sharp, no art, no network, and no working-directory — it runs
+        # from the repository root. A gate that needs an image toolchain installed is a gate somebody
+        # eventually turns off.
+        run: node scripts/backdrops/make-snapshots.mjs --check
       - name: Frontend unit tests (#239/#242)
         working-directory: frontend
         # The rules a screenshot cannot see: which reply wins a race, whether a backdrop that will not decode is
