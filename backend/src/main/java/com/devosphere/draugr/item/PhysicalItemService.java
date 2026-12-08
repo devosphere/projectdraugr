@@ -79,9 +79,69 @@ public class PhysicalItemService {
         int desired=Math.min(wanted(("MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome) ? 3 : 2)+extra, asked), capacityHeadroomUnits(chronicle,"field_stone"));
         if(desired<=0) return 0; // The Chronicle cannot carry any more; a graceful empty-handed attempt.
         int count=resources.take(location,"field_stone",desired,occurredAt);
-        for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Field stone',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'field_stone','SOUND')",id);jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
+        for(int i=0;i<count;i++){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM','Field stone',?)",id,chronicle);jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state) VALUES (?,'field_stone','SOUND')",id);
+            // NO TWO STONES ARE ALIKE (#916). The ground gives what the ground has: mostly ordinary cobbles,
+            // now and then something big enough to be worth hollowing, now and then a broken piece with an
+            // edge on it. Written down per stone, so a player can go looking for one.
+            giveItStoneness(id, biome);
+            jdbc.update("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'GATHERED',jsonb_build_object('biome',?))",id,biome);}
         assertCarryCapacity(chronicle);
         return count;
+    }
+
+    /** The shapes a loose stone comes in, and the order is the order {@link #stoneShapeFor} draws from. */
+    static final String[] STONE_SHAPES = { "ROUNDED", "ELONGATED", "FLAT", "BLOCKY", "IRREGULAR" };
+
+    /**
+     * WHAT THIS PARTICULAR STONE IS (#916), drawn from the stone itself and never re-rolled.
+     *
+     * <p>Keyed on the object's own id, so a stone is the same stone every time anything asks — the same
+     * rule the traps follow for what walked into them. Looking at a stone twice must not change it.
+     *
+     * <p>Ground decides the mix. A mountain or a highland breaks its stone off a face, so it comes away
+     * angular and sharp-edged; a river bank rolls it smooth and round. Everywhere else is a field, and a
+     * field is mostly ordinary with the occasional good find.
+     */
+    void giveItStoneness(UUID stone, String biome) {
+        Stoneness s = stonenessOf(stone, biome);
+        jdbc.update("INSERT INTO stone_properties (object_id,mass_grams,volume_ml,shape,sharpness,smoothness) " +
+                    "VALUES (?,?,?,?,?,?) ON CONFLICT (object_id) DO NOTHING",
+            stone, s.grams(), s.volume(), s.shape(), s.sharpness(), s.smoothness());
+    }
+
+    /** One stone, as the ground made it. */
+    public record Stoneness(int grams, int volume, String shape, int sharpness, int smoothness) { }
+
+    /** A stone this big is worth hollowing out, which is what #917's bowl wants. */
+    public static final int WORTH_HOLLOWING_GRAMS = 2600;
+
+    /**
+     * The derivation, pure — so the ranges can be held to account without a world, and so the density the
+     * V504 CHECK insists on is provable rather than hoped for.
+     */
+    static Stoneness stonenessOf(UUID stone, String biome) {
+        int seed = stone.hashCode();
+        boolean broken = "MOUNTAIN".equals(biome) || "HIGHLAND".equals(biome);
+        boolean rolled = "RIVER_BANK".equals(biome) || "COAST".equals(biome);
+
+        // Mass: mostly ordinary, with a long tail. Roughly one stone in seven is a blank worth hollowing,
+        // which is what a player goes looking for and what #917's bowl needs.
+        int band = Math.floorMod(seed >>> 3, 100);
+        int grams = band < 55 ? 400 + Math.floorMod(seed >>> 9, 700)        // an ordinary cobble
+                  : band < 85 ? 1100 + Math.floorMod(seed >>> 11, 1400)     // a good two-handed stone
+                              : WORTH_HOLLOWING_GRAMS + Math.floorMod(seed >>> 13, 2200);
+        // Stone is stone: about 2.5 g to the millilitre, which is what V504's density CHECK holds it to.
+        int volume = Math.max(20, (int) Math.round(grams / 2.5));
+
+        String shape = rolled ? "ROUNDED" : STONE_SHAPES[Math.floorMod(seed >>> 17, STONE_SHAPES.length)];
+        // A freshly broken stone has an edge and a raw surface; a water-rolled one has neither.
+        int sharpness  = rolled ? Math.floorMod(seed >>> 19, 12)
+                       : broken ? 35 + Math.floorMod(seed >>> 19, 55)
+                                : Math.floorMod(seed >>> 19, 45);
+        int smoothness = rolled ? 60 + Math.floorMod(seed >>> 23, 40)
+                       : broken ? Math.floorMod(seed >>> 23, 30)
+                                : 20 + Math.floorMod(seed >>> 23, 50);
+        return new Stoneness(grams, volume, shape, sharpness, smoothness);
     }
     @Transactional
     public int gatherWildBerries(UUID chronicle, UUID location, Instant occurredAt) { return gatherWildBerries(chronicle, location, occurredAt, 0); }
@@ -2429,7 +2489,7 @@ public class PhysicalItemService {
         // Free volume = the vessel's own capacity less what is already inside it. Smallest free space first.
         List<java.util.Map<String,Object>> vessels = jdbc.queryForList(
             "SELECT w.id, w.display_name, cp.max_volume_ml - COALESCE((" +
-            "   SELECT SUM(d.unit_volume_ml) FROM item_containment ic JOIN item_instance ii ON ii.object_id=ic.item_id " +
+            "   SELECT SUM(object_volume_ml(ii.object_id)) FROM item_containment ic JOIN item_instance ii ON ii.object_id=ic.item_id " +
             "   JOIN item_definition d ON d.item_key=ii.item_key JOIN world_object inner_o ON inner_o.id=ic.item_id " +
             "   WHERE ic.container_id=w.id AND inner_o.lifecycle_state='ACTIVE'), 0) AS free " +
             "FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
@@ -7255,8 +7315,8 @@ public class PhysicalItemService {
         return jdbc.query(
             "WITH RECURSIVE contents(id) AS (SELECT item_id FROM item_containment WHERE container_id=? " +
             "UNION ALL SELECT ic.item_id FROM item_containment ic JOIN contents c ON ic.container_id=c.id) " +
-            "SELECT cp.max_mass_grams - COALESCE((SELECT SUM(d.unit_mass_grams) FROM contents JOIN item_instance ii ON ii.object_id=contents.id JOIN item_definition d ON d.item_key=ii.item_key),0), " +
-            "       cp.max_volume_ml  - COALESCE((SELECT SUM(d.unit_volume_ml)  FROM contents JOIN item_instance ii ON ii.object_id=contents.id JOIN item_definition d ON d.item_key=ii.item_key),0) " +
+            "SELECT cp.max_mass_grams - COALESCE((SELECT SUM(object_mass_grams(ii.object_id)) FROM contents JOIN item_instance ii ON ii.object_id=contents.id),0), " +
+            "       cp.max_volume_ml  - COALESCE((SELECT SUM(object_volume_ml(ii.object_id))  FROM contents JOIN item_instance ii ON ii.object_id=contents.id),0) " +
             "FROM container_properties cp WHERE cp.object_id=?",
             rs -> rs.next() ? new int[]{rs.getInt(1), rs.getInt(2)} : new int[]{0, 0}, container, container);
     }
@@ -7298,8 +7358,8 @@ public class PhysicalItemService {
         if (Boolean.TRUE.equals(isContainer) && Boolean.FALSE.equals(allowsNested))
             return new String[]{"FAILED", "The " + containerName + " will not take another container inside it."};
         int[] free = containerFreeSpace(containerId);
-        Integer im = jdbc.queryForObject("SELECT d.unit_mass_grams FROM item_instance i JOIN item_definition d ON d.item_key=i.item_key WHERE i.object_id=?", Integer.class, itemId);
-        Integer iv = jdbc.queryForObject("SELECT d.unit_volume_ml  FROM item_instance i JOIN item_definition d ON d.item_key=i.item_key WHERE i.object_id=?", Integer.class, itemId);
+        Integer im = jdbc.queryForObject("SELECT object_mass_grams(?)", Integer.class, itemId);
+        Integer iv = jdbc.queryForObject("SELECT object_volume_ml(?)", Integer.class, itemId);
         if (im != null && iv != null && (im > free[0] || iv > free[1]))
             return new String[]{"FAILED", "The " + containerName + " has no room left for the " + itemName + "."};
         // Clear any prior home (equipped slot or another container) before re-homing, so re-storing an
@@ -7658,11 +7718,11 @@ public class PhysicalItemService {
             "LEAST(COALESCE((SELECT SUM(ds.haul_bonus_grams * (100 - GREATEST(wb.draft_fatigue, wb.draft_hunger, wb.draft_thirst) * (200 - wb.draft_conditioning) / 200) / 100) FROM wildlife_bond wb JOIN wildlife_population wp ON wp.id=wb.population_id JOIN draft_species ds ON ds.species_key=wp.species_key WHERE wb.chronicle_id=c.chronicle_id AND wb.bond_stage='TAMED'),0), " + bestBed("max_mass_grams") + "), " +
             "LEAST(COALESCE((SELECT SUM(ds.bulk_bonus_ml * (100 - GREATEST(wb.draft_fatigue, wb.draft_hunger, wb.draft_thirst) * (200 - wb.draft_conditioning) / 200) / 100)    FROM wildlife_bond wb JOIN wildlife_population wp ON wp.id=wb.population_id JOIN draft_species ds ON ds.species_key=wp.species_key WHERE wb.chronicle_id=c.chronicle_id AND wb.bond_stage='TAMED'),0), " + bestBed("max_volume_ml") + ") " +
             "FROM chronicle_carry_capacity c LEFT JOIN chronicle_capability_adaptation a ON a.chronicle_id=c.chronicle_id WHERE c.chronicle_id=?",rs->rs.next()?new Capacity((int)(rs.getInt(1)*(1+rs.getDouble(4)*.12*rs.getDouble(5)))+rs.getInt(6)+rs.getInt(8),rs.getInt(2)+rs.getInt(7)+rs.getInt(9),(int)(rs.getInt(3)*(1+rs.getDouble(4)*.08*rs.getDouble(5)))):new Capacity(0,0,0),chronicle);
-        Load load=jdbc.query("WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON ic.container_id=c.id) SELECT COALESCE(SUM(d.unit_mass_grams),0),COALESCE(SUM(d.unit_volume_ml),0),COALESCE(MAX(d.unit_mass_grams),0) FROM carried JOIN item_instance i ON i.object_id=carried.id JOIN item_definition d ON d.item_key=i.item_key",rs->rs.next()?new Load(rs.getInt(1),rs.getInt(2),rs.getInt(3)):new Load(0,0,0),chronicle);
+        Load load=jdbc.query("WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON ic.container_id=c.id) SELECT COALESCE(SUM(object_mass_grams(i.object_id)),0),COALESCE(SUM(object_volume_ml(i.object_id)),0),COALESCE(MAX(object_mass_grams(i.object_id)),0) FROM carried JOIN item_instance i ON i.object_id=carried.id",rs->rs.next()?new Load(rs.getInt(1),rs.getInt(2),rs.getInt(3)):new Load(0,0,0),chronicle);
         return new LoadState(load.mass(),load.volume(),load.largest(),cap.mass(),cap.volume(),cap.singleLift());
     }
     private List<ContainerView> containers(UUID chronicle) {
-        return jdbc.query("WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE'), contents(container_id,id) AS (SELECT ic.container_id,ic.item_id FROM item_containment ic UNION ALL SELECT c.container_id,ic.item_id FROM contents c JOIN item_containment ic ON ic.container_id=c.id) SELECT w.id,w.display_name,cp.max_mass_grams,cp.max_volume_ml,COALESCE(SUM(d.unit_mass_grams),0),COALESCE(SUM(d.unit_volume_ml),0) FROM reachable r JOIN container_properties cp ON cp.object_id=r.id JOIN world_object w ON w.id=r.id LEFT JOIN contents ct ON ct.container_id=r.id LEFT JOIN item_instance i ON i.object_id=ct.id LEFT JOIN item_definition d ON d.item_key=i.item_key GROUP BY w.id,w.display_name,cp.max_mass_grams,cp.max_volume_ml ORDER BY w.display_name",(rs,row)->new ContainerView(rs.getObject(1,UUID.class),rs.getString(2),rs.getInt(3),rs.getInt(4),rs.getInt(5),rs.getInt(6)),chronicle);
+        return jdbc.query("WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE'), contents(container_id,id) AS (SELECT ic.container_id,ic.item_id FROM item_containment ic UNION ALL SELECT c.container_id,ic.item_id FROM contents c JOIN item_containment ic ON ic.container_id=c.id) SELECT w.id,w.display_name,cp.max_mass_grams,cp.max_volume_ml,COALESCE(SUM(object_mass_grams(i.object_id)),0),COALESCE(SUM(object_volume_ml(i.object_id)),0) FROM reachable r JOIN container_properties cp ON cp.object_id=r.id JOIN world_object w ON w.id=r.id LEFT JOIN contents ct ON ct.container_id=r.id LEFT JOIN item_instance i ON i.object_id=ct.id LEFT JOIN item_definition d ON d.item_key=i.item_key GROUP BY w.id,w.display_name,cp.max_mass_grams,cp.max_volume_ml ORDER BY w.display_name",(rs,row)->new ContainerView(rs.getObject(1,UUID.class),rs.getString(2),rs.getInt(3),rs.getInt(4),rs.getInt(5),rs.getInt(6)),chronicle);
     }
     private record Capacity(int mass,int volume,int singleLift){} private record Load(int mass,int volume,int largest){}
     public record ItemView(UUID id,String displayName,String itemKey,UUID ownerId,UUID containerId){}

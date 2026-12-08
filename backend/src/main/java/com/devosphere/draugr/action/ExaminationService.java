@@ -824,6 +824,11 @@ public class ExaminationService {
         String cond = condition((String) it.get("condition_state"));
         StringBuilder b = new StringBuilder("You take up the ").append(name.toLowerCase(Locale.ROOT)).append(" and look it over. ").append(cond);
         b.append(features(it.get("object_id")));
+        // AND WHAT THIS STONE IS, as against what stones are (#916). Every field stone was one item
+        // definition, so a player could not look for a bigger one to hollow or an edge to knap. They have
+        // their own size, shape, edge and surface now, and a property nobody can see is a property nobody
+        // has: this is where looking at the thing in your hand tells you.
+        b.append(stoneLine(it.get("object_id")));
         // AND WHAT IT IS AS A WEAPON (#968). The ticket asks that mechanical facts be preserved through
         // narration: V480 gives every weapon a reach, a guard and a hand requirement, and a player who
         // cannot find that out by looking at the thing in their own hand is being kept from it.
@@ -872,6 +877,45 @@ public class ExaminationService {
             "SELECT attr_key, attr_value FROM object_attribute WHERE object_id=? ORDER BY attr_key",
             (rs, i) -> "true".equalsIgnoreCase(rs.getString(2)) ? humanize(rs.getString(1)) : humanize(rs.getString(1)) + " " + rs.getString(2), objectId));
         return feats.isEmpty() ? "" : " Its making shows " + joinAnd(feats) + ".";
+    }
+
+    /**
+     * WHAT THIS STONE IS (#916) — said in a person's words, never in numbers.
+     *
+     * <p>A stone with no row is simply an ordinary stone and gets no sentence at all, which is what keeps
+     * every stone gathered before this existed reading exactly as it did.
+     *
+     * <p>The three things a player is deciding between: is it big enough to hollow, has it an edge to
+     * knap, and is it worn smooth or freshly broken. The prose carries the fact — a hand feels a heft and
+     * an edge, it does not read 2,840 grams off the side — and {@code NarrationPolicy} would reject the
+     * numbers anyway.
+     */
+    private String stoneLine(Object objectId) {
+        return orEmpty(jdbc.query(
+            "SELECT mass_grams, shape, sharpness, smoothness FROM stone_properties WHERE object_id=?",
+            (rs, i) -> {
+                int grams = rs.getInt(1); String shape = rs.getString(2);
+                int sharp = rs.getInt(3), smooth = rs.getInt(4);
+                String size = grams >= 2600 ? "a good lump of stone, heavy enough to be worth hollowing"
+                            : grams >= 1100 ? "a solid two-handed stone"
+                            : grams >= 700  ? "an ordinary cobble, one hand's worth"
+                                            : "a small stone, little more than a fist";
+                String form = switch (shape) {
+                    case "ROUNDED"   -> "rounded all over";
+                    case "ELONGATED" -> "long for its width";
+                    case "FLAT"      -> "flat on two faces";
+                    case "BLOCKY"    -> "squared and blocky";
+                    default          -> "an awkward, irregular shape";
+                };
+                String edge = sharp >= 70 ? "One side has come away in a clean edge, keen enough to cut with."
+                            : sharp >= 35 ? "There is something of an edge down one side."
+                            : sharp >= 12 ? "Its edges are dulled, but not gone."
+                                          : "Nothing on it you could call an edge.";
+                String face = smooth >= 70 ? "The surface is worn glass-smooth by water."
+                            : smooth >= 35 ? "The surface is worn but not polished."
+                                           : "It is rough and freshly broken, with grit still on it.";
+                return " It is " + size + ", " + form + ". " + edge + " " + face;
+            }, objectId)).stream().findFirst().orElse("");
     }
 
     // ---- place ---------------------------------------------------------------------------------------
