@@ -142,8 +142,20 @@ public class CausalMetricService {
         List<Change> slipped = new ArrayList<>();
         List<java.util.Map<String, Object>> idle = jdbc.queryForList(
             "SELECT m.metric_key, m.slips_per_idle_week, " +
+            // WHEN THIS WAS LAST WORKED, which is any rise and not only a PRACTICE one (#951).
+            //
+            // Asking for cause = 'PRACTICE' was right while practice was the only thing that built one of
+            // these, and #951's two acclimations are not practised -- they are EXPOSURE. Left as it was, a
+            // Chronicle hardening to the cold every single day would have had no PRACTICE row ever, so this
+            // would have measured their idleness from the day they arrived and charged them neglect for a
+            // stretch they had spent out in the frost. The gain and the decay would have been reading two
+            // different questions about the same number, which is this project's oldest defect.
+            //
+            // Behaviour-preserving for the nine metrics that slipped before: every one of them is raised only
+            // by PRACTICE, and RECOVERY_READINESS -- the one metric raised by anything else -- does not slip
+            // at all, so it never reached this query.
             "       COALESCE((SELECT max(c.occurred_at) FROM chronicle_metric_change c " +
-            "                  WHERE c.chronicle_id = ? AND c.metric_key = m.metric_key AND c.cause = 'PRACTICE'), " +
+            "                  WHERE c.chronicle_id = ? AND c.metric_key = m.metric_key AND c.delta > 0), " +
             "                (SELECT ch.arrived_at FROM chronicle ch WHERE ch.id = ?)) AS last_worked, " +
             "       (SELECT max(c.occurred_at) FROM chronicle_metric_change c " +
             "         WHERE c.chronicle_id = ? AND c.metric_key = m.metric_key AND c.cause = 'NEGLECT') AS last_slipped " +
@@ -255,6 +267,14 @@ public class CausalMetricService {
             case "RECOVERY_READINESS" -> rose
                 ? " Rest is doing more for you than it was. You wake further ahead than you lay down behind."
                 : " Rest is not giving you back what it used to.";
+            // #951. The felt effect and nothing else: a body knows it has wintered by how the morning lands
+            // on it, not by holding a figure. Both directions, because both happen.
+            case "COLD_ACCLIMATION" -> rose
+                ? " The cold has stopped being the first thing you think about. A morning that would have had you hunched and useless a month ago is only a cold morning now."
+                : " The cold is getting at you the way it did when you first came here. Whatever you had built up against it has gone back out of you.";
+            case "HEAT_ACCLIMATION" -> rose
+                ? " You are working through the heat of the day without having to stop and sit in the shade of it. The sweat comes sooner and does more."
+                : " The heat is telling on you again. You are standing in the shade more than the work allows for.";
             default -> rose ? " Something in you has strengthened." : " Something in you has slackened.";
         };
     }

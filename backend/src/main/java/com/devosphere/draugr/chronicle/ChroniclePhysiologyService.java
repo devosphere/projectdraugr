@@ -210,10 +210,17 @@ public class ChroniclePhysiologyService {
             // to a different temperature.
             double fireRate = environment.fuelMinutes() <= 0 ? 0
                             : environment.fuelMinutes() <= 30 ? 0.6 : environment.fuelMinutes() <= 90 ? 1.4 : 2.0;
+            // WHAT THIS BODY IS USED TO (#951). A Chronicle who has wintered defends their set point in air
+            // that would have taken ground off them on their first morning. Read as it stands at the start of
+            // the span, with the rest of the raw state, so the weather acts on the body that met it.
+            double[] used = jdbc.query(
+                "SELECT cold_acclimation, heat_acclimation FROM chronicle_capability_adaptation WHERE chronicle_id=?",
+                r -> r.next() ? new double[]{r.getDouble(1), r.getDouble(2)} : new double[]{0, 0}, id);
             // AND THE WHOLE SPAN AT ONCE, in closed form, because the air, the body and the fire are all
             // pulling at one temperature and were being applied as three independent fractions of it (#1067).
             Thermal warmth = thermoregulate(core, hours, environment.ambient(), effectiveWind,
-                                            retained, shadeFactor, metabolicVigour, fireRate);
+                                            retained, shadeFactor, metabolicVigour, fireRate,
+                                            used[0], used[1]);
             core = warmth.core();
             // A body cannot be chilled below the air around it. Wind and wet carry heat
             // away faster, but they cannot take a body past equilibrium with its
@@ -482,6 +489,31 @@ public class ChroniclePhysiologyService {
                     reserves > reservesAtStart ? "food digesting" : "the cost of being alive",
                     (int) Math.max(1, Math.round(hours * 60)), now);
 
+            // AND WHAT THE SPAN TAUGHT THE BODY (#951). Judged on the core the span actually ended at, the
+            // weather it ended in, and whether this body had anything spare to adapt WITH -- a Chronicle
+            // starving in the cold is not hardening to it, they are wearing down. Through move(), so each
+            // change lands on #953's ledger with its cause, its exposure and the recovery it happened under,
+            // and so the player hears about it through whatIsFelt when it is far enough to feel.
+            double ableToAdapt = howWellPlacedToAdapt(energy, reserves, starvation, illness, sleepDebt);
+            Hardening taught = whatTheSpanTaught(environment.ambient(), core, hours, used[0], used[1], ableToAdapt);
+            if (!taught.nothing()) {
+                int exposed = (int) Math.max(1, Math.round(hours * 60));
+                boolean hurtByIt = core < COLD_INJURY_BELOW_C || core > HEAT_INJURY_ABOVE_C;
+                String lost = hurtByIt ? "INJURY" : whatHeldTheBodyBack(reserves, starvation, illness);
+                String why = hurtByIt ? "the weather doing damage rather than teaching"
+                           : "ILLNESS".equals(lost) ? "too sick to hold what the weather had taught"
+                           : "NOURISHMENT".equals(lost) ? "nothing spare to hold what the weather had taught"
+                           : "too spent to hold what the weather had taught";
+                if (taught.cold() != 0)
+                    metrics.move(id, "COLD_ACCLIMATION", taught.cold(),
+                        taught.cold() > 0 ? "EXPOSURE" : lost, null,
+                        taught.cold() > 0 ? "cold endured and come through" : why, exposed, ableToAdapt, now);
+                if (taught.heat() != 0)
+                    metrics.move(id, "HEAT_ACCLIMATION", taught.heat(),
+                        taught.heat() > 0 ? "EXPOSURE" : lost, null,
+                        taught.heat() > 0 ? "heat endured and come through" : why, exposed, ableToAdapt, now);
+            }
+
             int energyCeiling = 20 + (int) Math.round(reserves * 0.8);
             if (energy > energyCeiling) energy = energyCeiling;
             // Deep starvation takes the ceiling down further: a body this far gone has nothing to give.
@@ -579,6 +611,25 @@ public class ChroniclePhysiologyService {
         // carries the load, so the body does not pay for it: that falls out of this rather than being written.
         double laden = loadFraction(items, chronicleId);
         energyCost = (int) Math.round(energyCost * (1 + laden));
+        // AND THE AIR IT IS DONE IN (#951 asks for exertion as well as temperature). Splitting wood at 40 C in
+        // the sun cost exactly what splitting it at 15 C cost; it costs more now. The sky is read where the
+        // body STANDS, through local_sky, because that is the one weather reader (#912) -- and the Chronicle's
+        // own hardening takes some of the extra off, which is the clearest thing acclimatisation buys.
+        //
+        // The reading is LocalWeatherService's, the SAME one the physiology tick, the HUD and the prose use.
+        // Not local_sky's own column: that is the front, and the lapse rate and latitude that make a mountain
+        // colder than the valley under it are applied on top. Asking the cheaper question here would have made
+        // work on a peak cost what work in the lowlands costs while the body freezing on it knew better.
+        Object[] here = jdbc.query(
+            "SELECT standing.current_location_id, COALESCE(a.cold_acclimation,0), COALESCE(a.heat_acclimation,0) " +
+            " FROM world_object standing LEFT JOIN chronicle_capability_adaptation a ON a.chronicle_id=standing.id " +
+            " WHERE standing.id=?",
+            r -> r.next() && r.getObject(1) != null
+                ? new Object[]{r.getObject(1, UUID.class), r.getDouble(2), r.getDouble(3)} : null, chronicleId);
+        if (here != null)
+            energyCost = workInTheWeather(energyCost,
+                com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, (UUID) here[0]).temperatureC(),
+                (Double) here[1], (Double) here[2]);
         // #217 — heavy exertion taxes the body beyond the energy it spends. Hard work (the Labor(12,·) heavy tier;
         // a failed half-effort passes a smaller cost and does neither) sweats the body — it leaves it damp, and that
         // damp then chills through the SAME wetness→cold→illness path as rain does unless dried at a fire or shelter
@@ -1615,15 +1666,33 @@ public class ChroniclePhysiologyService {
      */
     static final double MAX_COOL_C_PER_HOUR = 0.2;
 
+    /**
+     * How much more heat a fully cold-hardened body can make, and how much further an acclimatised one can
+     * sweat (#951). A third again, which is meaningful and is not immunity: fully hardened and naked, a
+     * body holds its set point down to about 10 C instead of 17 C, and 0 C still kills it.
+     */
+    static final double ACCLIMATION_LIFTS_BY = 0.35;
+
+    /** Unacclimatised, which is how every body starts and how every pure test of the model asks. */
     static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
                                   double retained, double shadeFactor, double metabolicVigour, double fireRate) {
+        return thermoregulate(core, hours, ambient, windKph, retained, shadeFactor, metabolicVigour, fireRate, 0, 0);
+    }
+
+    static Thermal thermoregulate(double core, double hours, double ambient, double windKph,
+                                  double retained, double shadeFactor, double metabolicVigour, double fireRate,
+                                  double coldHardened, double heatHardened) {
         if (hours <= 0) return new Thermal(core, core, 0);
         double kEnv  = .04 * retained * shadeFactor;
         double kFire = Math.max(0, fireRate);
         double windDrain = windKph * .004 * retained * shadeFactor;
-        // A body with nothing in it cannot make heat, and cannot sweat much either.
-        double maxHeat = MAX_HEAT_C_PER_HOUR * metabolicVigour;
-        double maxCool = MAX_COOL_C_PER_HOUR * metabolicVigour;
+        // A body with nothing in it cannot make heat, and cannot sweat much either — and a body that has
+        // wintered makes more of it than one that has not (#951). Bounded by construction: the lift is a
+        // fraction of a ceiling that is itself a ceiling, so no amount of hardening buys immunity.
+        double maxHeat = MAX_HEAT_C_PER_HOUR * metabolicVigour
+                       * (1 + ACCLIMATION_LIFTS_BY * Math.max(0, Math.min(1, coldHardened)));
+        double maxCool = MAX_COOL_C_PER_HOUR * metabolicVigour
+                       * (1 + ACCLIMATION_LIFTS_BY * Math.max(0, Math.min(1, heatHardened)));
 
         final double k = kEnv + kFire;
         // NOTHING CONNECTS THE BODY TO ANYTHING: no air exchange and no fire, so only the wind's absolute
@@ -1661,6 +1730,159 @@ public class ChroniclePhysiologyService {
             return warming ? Math.min(37.0, at) : Math.max(37.0, at);
         };
         return new Thermal(curve.at(hours), meanAlong(hours, curve), chillAlong(core, hours, curve));
+    }
+
+    // =================================================================================================
+    // WHAT THE BODY GETS USED TO (#951)
+    //
+    // Temperature answered to weather, clothing, shelter, fire, food and energy, and never to TIME: a
+    // Chronicle who had lived out three months of frost felt the cold exactly as they had on their first
+    // morning. These are the two things nothing else could know -- what counts as exposure worth adapting
+    // to, and what the adaptation then does. Everything else #951 asks for (hidden from the HUD, narrated
+    // when it is felt, slipping when neglected, accounted for on the causal ledger) is already the
+    // behaviour of a metric_subject row, and V505 writes two.
+    // =================================================================================================
+
+    /** The most a full day in the band can add, before recovery and before diminishing returns. */
+    static final double HARDENS_PER_HOUR = 0.004;
+
+    /** And what a body in no state to adapt loses instead, per hour. */
+    static final double WANES_PER_HOUR = 0.0015;
+
+    /** Below this, a body is enduring rather than adapting, and loses ground. */
+    static final double TOO_SPENT_TO_ADAPT = 0.25;
+
+    /** Colder than this and the body must actively defend its set point. */
+    static final double COLD_ENOUGH_TO_TEACH_C = 10.0;
+
+    /** Hotter than this and it must actively shed. */
+    static final double HOT_ENOUGH_TO_TEACH_C = 28.0;
+
+    /** How far off the set point counts as genuine strain rather than noise. */
+    static final double STRAIN_WORTH_HAVING_C = 0.2;
+
+    /** Hypothermia. Being broken by the cold is harm, not practice. */
+    static final double COLD_INJURY_BELOW_C = 35.0;
+
+    /** And heat injury. */
+    static final double HEAT_INJURY_ABOVE_C = 39.0;
+
+    /** What a span of weather did to what the body is used to. */
+    record Hardening(double cold, double heat) {
+        boolean nothing() { return cold == 0 && heat == 0; }
+    }
+
+    /**
+     * HOW WELL PLACED THIS BODY IS TO ADAPT AT ALL, 0 to 1 (#951 asks for exposure AND RECOVERY).
+     *
+     * <p>The WEAKEST LINK, not an average, because that is how a body actually works: one that is fed and
+     * rested but feverish is not adapting to anything, and letting the good figures carry the bad one would
+     * say it was. Adaptation is something a body does with spare capacity, and this is the spare capacity.
+     */
+    static double howWellPlacedToAdapt(int energy, int reserves, double starvation, int illness, double sleepDebtHours) {
+        double fed     = Math.min(1, Math.max(0, reserves) / 50.0);
+        double unspent = Math.min(1, Math.max(0, energy) / 40.0);
+        double rested  = 1 - Math.min(1, Math.max(0, sleepDebtHours) / 48.0);
+        double sound   = 1 - Math.min(1, Math.max(0, illness) / 60.0);
+        double whole   = 1 - Math.min(1, Math.max(0, starvation) / 40.0);
+        return Math.max(0, Math.min(Math.min(fed, unspent), Math.min(rested, Math.min(sound, whole))));
+    }
+
+    /**
+     * WHICH SHORTAGE IS THE ONE STOPPING THIS BODY ADAPTING, named with V474's own vocabulary (#951).
+     *
+     * <p>The ledger's whole point is that a change can be accounted for afterwards, and "it lost ground" is
+     * not an account of anything. {@link #howWellPlacedToAdapt} is a weakest link, so there is always
+     * exactly one answer to give, and this gives it. No new cause words: V474 wrote its CHECK with #951 in
+     * mind, and the shortages this reports are the ones it already names.
+     */
+    static String whatHeldTheBodyBack(int reserves, double starvation, int illness) {
+        double fed   = Math.min(1, Math.max(0, reserves) / 50.0);
+        double sound = 1 - Math.min(1, Math.max(0, illness) / 60.0);
+        double whole = 1 - Math.min(1, Math.max(0, starvation) / 40.0);
+        if (sound < 1 && sound <= fed && sound <= whole) return "ILLNESS";
+        // Starving and unfed are the same shortage told two ways, and NOURISHMENT is what V474 calls it.
+        if (Math.min(fed, whole) < 1) return "NOURISHMENT";
+        // Nothing wrong with the body's supply: it is simply worn out by what it has been through.
+        return "EXPOSURE";
+    }
+
+    /**
+     * WHAT A SPAN OF WEATHER TAUGHT THE BODY, as a change to each hardening (#951).
+     *
+     * <p>THE BAND IS THE WHOLE DESIGN. A body hardens to cold by BEING COLD AND COMING THROUGH IT: the air
+     * has to be cold enough that the body must defend itself, the core has to have actually given ground,
+     * and the body has to be in a state to recover from having given it. Three consequences follow, and all
+     * three are wanted:
+     *
+     * <ul>
+     *   <li>A Chronicle who sits out the winter in good furs beside a good fire learns nothing from it.
+     *       Clothing and fire PROTECT a body instead of hardening it, which is a real trade and the player
+     *       can feel both sides of it.</li>
+     *   <li>Freezing teaches nothing. Past {@link #COLD_INJURY_BELOW_C} the cold is doing damage, and damage
+     *       sets the hardening BACK rather than building it -- so the way to winter well is not to nearly
+     *       die of it repeatedly.</li>
+     *   <li>Starving in the cold erodes what the body had. Exposure without recovery is attrition.</li>
+     * </ul>
+     *
+     * <p>DIMINISHING RETURNS BY CONSTRUCTION: the gain is scaled by how far short of fully hardened the body
+     * is, so it approaches 1 and never arrives. That, plus a bounded lift in {@link #thermoregulate}, is two
+     * independent reasons no amount of wintering grants immunity to hypothermia.
+     *
+     * @param coreAtEnd where the span left the core -- the strain the body actually took, not the forecast
+     */
+    static Hardening whatTheSpanTaught(double ambient, double coreAtEnd, double hours,
+                                       double coldHeld, double heatHeld, double recovery) {
+        if (hours <= 0) return new Hardening(0, 0);
+        double cold = Math.max(0, Math.min(1, coldHeld));
+        double heat = Math.max(0, Math.min(1, heatHeld));
+        double able = Math.max(0, Math.min(1, recovery));
+
+        // Being injured by it is not practice at it, and it costs what it would otherwise have built.
+        if (coreAtEnd < COLD_INJURY_BELOW_C) return new Hardening(-WANES_PER_HOUR * hours * cold, 0);
+        if (coreAtEnd > HEAT_INJURY_ABOVE_C) return new Hardening(0, -WANES_PER_HOUR * hours * heat);
+
+        boolean inTheCold = ambient < COLD_ENOUGH_TO_TEACH_C && coreAtEnd <= 37.0 - STRAIN_WORTH_HAVING_C;
+        boolean inTheHeat = ambient > HOT_ENOUGH_TO_TEACH_C && coreAtEnd >= 37.0 + STRAIN_WORTH_HAVING_C;
+
+        // A body with nothing spare is wearing down, whatever the weather is doing to it.
+        if (able < TOO_SPENT_TO_ADAPT) {
+            double spent = WANES_PER_HOUR * hours * (1 - able / TOO_SPENT_TO_ADAPT);
+            return new Hardening(-spent * cold, -spent * heat);
+        }
+        return new Hardening(inTheCold ? HARDENS_PER_HOUR * hours * able * (1 - cold) : 0,
+                             inTheHeat ? HARDENS_PER_HOUR * hours * able * (1 - heat) : 0);
+    }
+
+    /** How much of the work's cost the weather adds when a body is wholly unused to it. */
+    static final double WEATHER_TAXES_WORK_BY = 0.30;
+
+    /** And how much of that tax being used to it takes off. Never all of it. */
+    static final double HARDENING_EASES_THE_TAX_BY = 0.60;
+
+    /**
+     * WORK COSTS MORE IN WEATHER THE BODY IS NOT USED TO (#951 asks for exertion, not only temperature).
+     *
+     * <p>Labour cost nothing extra for the air it was done in: splitting wood at 40 C in the sun cost exactly
+     * what splitting it at 15 C cost. It costs more now, in both directions and by how far past comfortable
+     * the air is -- and a body that has got used to that air pays less of the extra, which is the clearest
+     * thing acclimatisation actually buys a person.
+     *
+     * <p>Eased, never waived. Fully hardened still pays {@code 1 - 0.6} of the tax, so a heat-hardened
+     * Chronicle working through the hottest hour of the day is still spending more than one in the shade.
+     */
+    static int workInTheWeather(int energyCost, double ambient, double coldHardened, double heatHardened) {
+        if (energyCost <= 0) return energyCost;
+        double tax = 0, eased = 0;
+        if (ambient >= HOT_ENOUGH_TO_TEACH_C) {
+            tax = Math.min(1.0, (ambient - HOT_ENOUGH_TO_TEACH_C) / 14.0);
+            eased = Math.max(0, Math.min(1, heatHardened));
+        } else if (ambient <= 0) {
+            tax = Math.min(1.0, -ambient / 20.0);
+            eased = Math.max(0, Math.min(1, coldHardened));
+        }
+        if (tax <= 0) return energyCost;
+        return (int) Math.round(energyCost * (1 + tax * WEATHER_TAXES_WORK_BY * (1 - HARDENING_EASES_THE_TAX_BY * eased)));
     }
 
     /**
