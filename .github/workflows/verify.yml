@@ -307,6 +307,12 @@ jobs:
         # from the repository root. A gate that needs an image toolchain installed is a gate somebody
         # eventually turns off.
         run: node scripts/backdrops/make-snapshots.mjs --check
+      - name: Backdrop coverage report is current (#230)
+        # #230 asks for "a human-reviewable coverage report grouped by family" and one exists — but the
+        # manifest moved and the report did not, and it sat four months out of date naming a lifecycle one
+        # backdrop no longer had. Nothing said so. A report that can drift is a report nobody can trust,
+        # and trusting it is the whole reason it exists. This regenerates into memory and compares.
+        run: node scripts/backdrops/build-manifest.mjs report --check
       - name: Frontend unit tests (#239/#242)
         working-directory: frontend
         # The rules a screenshot cannot see: which reply wins a race, whether a backdrop that will not decode is

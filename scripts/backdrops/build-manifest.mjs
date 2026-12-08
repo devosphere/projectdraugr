@@ -10,7 +10,7 @@
 // pins the handful of cases the rules cannot infer from tokens alone. The generated JSON is the
 // source of truth the `check` gate enforces against the asset directory.
 
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
@@ -657,9 +657,40 @@ function report() {
     lines.push(``);
   }
   const out = join(REPO, 'docs', 'systems', 'backdrop-coverage.md');
-  writeFileSync(out, lines.join('\n'));
-  console.log(lines.join('\n'));
-  console.log(`\n(written to ${relative(REPO, out).replace(/\\/g, '/')})`);
+  const text = lines.join('\n');
+  const where = relative(REPO, out).replace(/\\/g, '/');
+
+  // THE REPORT IS A CHECKED ARTEFACT, NOT A SNAPSHOT IN TIME (#230).
+  //
+  // #230 asks for "a human-reviewable coverage report grouped by family" and one was written — then the
+  // manifest moved and the report did not. It sat four months out of date, naming a lifecycle one backdrop
+  // no longer had, and nothing anywhere said so. A report that can drift is a report nobody can trust, and
+  // trusting it is the whole reason it exists.
+  //
+  // So `report --check` regenerates into memory and compares. It writes nothing and fails if the committed
+  // file is not what this manifest produces, which makes the report as reproducible as the inventory it
+  // describes — which is what #230's reopened criterion was really about.
+  if (process.argv.includes('--check')) {
+    const committed = existsSync(out) ? readFileSync(out, 'utf8') : null;
+    if (committed === null) {
+      console.error(`✗ ${where} is missing — run: node scripts/backdrops/build-manifest.mjs report`);
+      process.exit(1);
+    }
+    // Compared with line endings normalised: the working copy is CRLF here and LF on a runner, and a report
+    // that failed CI for its line endings would be a gate about nothing.
+    const same = committed.replace(/\r\n/g, '\n') === text.replace(/\r\n/g, '\n');
+    if (!same) {
+      console.error(`✗ ${where} is out of step with the manifest.`);
+      console.error(`  Regenerate it: node scripts/backdrops/build-manifest.mjs report`);
+      process.exit(1);
+    }
+    console.log(`✓ ${where} matches the manifest — ${manifest.backdrops.length} backdrops.`);
+    return;
+  }
+
+  writeFileSync(out, text);
+  console.log(text);
+  console.log(`\n(written to ${where})`);
 }
 
 // Run the CLI only when executed directly, not when imported by the test harness.
