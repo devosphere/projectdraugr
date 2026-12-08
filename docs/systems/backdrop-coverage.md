@@ -72,7 +72,7 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `stillwater-pike-weed-bed` — TEMPERATE_FOREST · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `stream` — TEMPERATE_FOREST · REGIONAL · reached by `site.fast-stream`, `biome.river-bank`, `RIVER_BANK`
 - `trout-spawning-run` — TEMPERATE_FOREST · REGIONAL · reached by `site.river-fishing-run`
-- `undercut-riverbank-catfish-eel` — WETLAND · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `undercut-riverbank-catfish-eel` — WETLAND · ADJACENT_VISIBLE · PENDING_REVIEW · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `water-lily-bulrush-pond` — WETLAND · REGIONAL · QUARANTINED · reached by `site.still-pond`
 - `wooded-riverbank` — TEMPERATE_FOREST · ADJACENT_VISIBLE · reached by `site.riverside-withy-bed`
 - `woodland-spring` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.freshwater-spring`
