@@ -83,7 +83,11 @@ class KnappableStoneCompletionIntegrationTest {
         // Functional: a quartzite cobble is the percussor; a scraper is knapped from field stone with it.
         Instant now = Instant.now();
         items.createCarriedItem(chronicle, "quartzite_cobble", "Quartzite cobble", now, "TEST_FIXTURE");
-        items.createCarriedItem(chronicle, "field_stone", "Field stone", now, "TEST_FIXTURE");
+        UUID stone = items.createCarriedItem(chronicle, "field_stone", "Field stone", now, "TEST_FIXTURE");
+        // #916 (V510): an unmeasured stone is a blunt ordinary cobble, and a scraper refuses it. This test is about
+        // the percussor, not which stone the ground gave, so the blank is a broad angular one with an edge.
+        jdbc.update("INSERT INTO stone_properties (object_id,mass_grams,volume_ml,shape,sharpness,smoothness) VALUES (?,?,?,?,?,?)",
+            stone, 700, 233, "FLAT", 60, 20);
 
         // Phrase avoids the word "flint" (a fire-lighting trigger) so it routes to the knap process, not LIGHT_FIRE.
         var knap = actions.resolve("knap a scraper");

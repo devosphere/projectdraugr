@@ -79,7 +79,11 @@ class ProjectileAccessoriesBatchIntegrationTest {
         UUID chronicle = summary.id();
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
-        items.createCarriedItem(chronicle, "field_stone", "Field stone", Instant.now(), "TEST_FIXTURE");
+        UUID stone = items.createCarriedItem(chronicle, "field_stone", "Field stone", Instant.now(), "TEST_FIXTURE");
+        // #916 (V510): an unmeasured stone is an IRREGULAR cobble, and a sling stone must be rounded. This test is
+        // about the ammunition and its kit, not which stone the ground gave, so it carries a small rounded one.
+        jdbc.update("INSERT INTO stone_properties (object_id,mass_grams,volume_ml,shape,sharpness,smoothness) VALUES (?,?,?,?,?,?)",
+            stone, 300, 100, "ROUNDED", 5, 70);
         var shape = actions.resolve("shape a sling stone");
         assertEquals("SUCCEEDED", shape.outcome(), () -> "shaping a sling stone must succeed: " + shape.perception());
         assertTrue(owned(chronicle, "sling_stone") >= 1,

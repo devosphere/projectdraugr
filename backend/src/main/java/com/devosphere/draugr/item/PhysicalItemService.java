@@ -332,10 +332,36 @@ public class PhysicalItemService {
         "CASE WHEN w.current_owner_id=? THEN 0 ELSE 1 END, r.id ";
 
     private boolean consumeFromReach(UUID chronicle, UUID location, String itemKey, Instant occurredAt) {
-        UUID item = jdbc.query(REACHABLE_CTE +
-            "SELECT r.id FROM reachable r JOIN item_instance i ON i.object_id=r.id JOIN world_object w ON w.id=r.id " +
-            "WHERE i.item_key=? " + POOREST_FIRST + "FOR UPDATE OF i LIMIT 1",
-            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chronicle, location, itemKey, chronicle);
+        return consumeFromReach(chronicle, location, itemKey, occurredAt, null);
+    }
+
+    /**
+     * SPEND ONE, AND SPEND A FIT ONE WHEN THE WORK CARES WHICH (#916).
+     *
+     * <p>{@code processKey} is the work this is being spent on, or null when nothing in particular. When the
+     * work has a stone rule, {@code stone_suits} leads the ordering — so a Chronicle holding one good stone
+     * and three ordinary ones spends the good one on the knife rather than watching an ordinary one go into
+     * it. The gate above refuses the work unless a fit stone is in reach; without this the gate would pass on
+     * the strength of a stone the spend then declined to take, which is exactly how {@code worstGradeAmong}
+     * and the consume order came to disagree and cost a player their good fibre twice over.
+     *
+     * <p>Among equally fit stones the existing policy is unchanged: the poorest grade first, what is carried
+     * before what is in a store, then by id so it is never a coin toss.
+     */
+    private boolean consumeFromReach(UUID chronicle, UUID location, String itemKey, Instant occurredAt,
+                                     String processKey) {
+        UUID item = processKey == null
+            ? jdbc.query(REACHABLE_CTE +
+                "SELECT r.id FROM reachable r JOIN item_instance i ON i.object_id=r.id JOIN world_object w ON w.id=r.id " +
+                "WHERE i.item_key=? " + POOREST_FIRST + "FOR UPDATE OF i LIMIT 1",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chronicle, location, itemKey, chronicle)
+            : jdbc.query(REACHABLE_CTE +
+                "SELECT r.id FROM reachable r JOIN item_instance i ON i.object_id=r.id JOIN world_object w ON w.id=r.id " +
+                "WHERE i.item_key=? ORDER BY stone_suits(r.id, ?) DESC, " +
+                "CASE i.quality_grade WHEN 'DEFECTIVE' THEN 0 WHEN 'POOR' THEN 1 WHEN 'SOUND' THEN 2 ELSE 3 END, " +
+                "CASE WHEN w.current_owner_id=? THEN 0 ELSE 1 END, r.id FOR UPDATE OF i LIMIT 1",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null,
+                chronicle, location, itemKey, processKey, chronicle);
         if (item == null) return false;
         retire(item, occurredAt, "CONSUMED", itemKey);
         return true;
@@ -946,6 +972,90 @@ public class PhysicalItemService {
     @Transactional
     public boolean consumeOneHere(UUID chronicle, UUID location, String itemKey, Instant occurredAt) {
         return consumeFromReach(chronicle, location, itemKey, occurredAt);
+    }
+
+    /** As above, but spent on a named piece of work — so a work with a stone rule gets a stone that suits it (#916). */
+    @Transactional
+    public boolean consumeOneHere(UUID chronicle, UUID location, String itemKey, Instant occurredAt, String processKey) {
+        return consumeFromReach(chronicle, location, itemKey, occurredAt, processKey);
+    }
+
+    /**
+     * WHY THIS WORK CANNOT BE DONE WITH THE STONES IN REACH, or null when it can (#916).
+     *
+     * <p>Asked before anything is spent, so the player learns what to look for instead of discovering it by
+     * ruining a stone. The verdict on whether any stone suits comes from {@code stone_suits} — the same
+     * function the spend orders by, so the two cannot disagree. What this adds is the part a predicate cannot
+     * say: which property the best stone they actually have falls short on.
+     *
+     * <p>Silent for every process with no stone rule, which is all but thirteen of them.
+     */
+    @Transactional(readOnly = true)
+    public String whyNoStoneSuits(UUID chronicle, UUID location, String processKey) {
+        java.util.List<java.util.Map<String,Object>> rule = jdbc.queryForList(
+            "SELECT item_key, shapes, min_mass_grams, max_mass_grams, min_sharpness, min_smoothness, asks " +
+            "  FROM process_stone_requirement WHERE process_key=?", processKey);
+        if (rule.isEmpty()) return null;
+        java.util.Map<String,Object> r = rule.get(0);
+        String itemKey = (String) r.get("item_key");
+
+        Integer fit = jdbc.queryForObject(REACHABLE_CTE +
+            "SELECT COUNT(*) FROM reachable r JOIN item_instance i ON i.object_id=r.id " +
+            " WHERE i.item_key=? AND stone_suits(r.id, ?)",
+            Integer.class, chronicle, location, itemKey, processKey);
+        if (fit != null && fit > 0) return null;
+
+        // Nothing suits. Now say why, reading the best of what they have rather than an arbitrary one: the
+        // stone that comes CLOSEST on the rule's own terms, so "too small" names the biggest they are carrying.
+        StoneSuitability.Requirement want = new StoneSuitability.Requirement(
+            shapesOf(r.get("shapes")),
+            (Integer) r.get("min_mass_grams"), (Integer) r.get("max_mass_grams"),
+            r.get("min_sharpness")  == null ? null : ((Number) r.get("min_sharpness")).intValue(),
+            r.get("min_smoothness") == null ? null : ((Number) r.get("min_smoothness")).intValue(),
+            (String) r.get("asks"));
+
+        java.util.List<Stoneness> have = jdbc.query(REACHABLE_CTE +
+            "SELECT COALESCE(sp.mass_grams,750) m, COALESCE(sp.volume_ml,300) v, COALESCE(sp.shape,'IRREGULAR') s, " +
+            "       COALESCE(sp.sharpness,0) sh, COALESCE(sp.smoothness,0) sm " +
+            "  FROM reachable r JOIN item_instance i ON i.object_id=r.id " +
+            "  LEFT JOIN stone_properties sp ON sp.object_id=r.id WHERE i.item_key=?",
+            (rs, n) -> new Stoneness(rs.getInt("m"), rs.getInt("v"), rs.getString("s"), rs.getInt("sh"), rs.getInt("sm")),
+            chronicle, location, itemKey);
+
+        String wrongWith = null;
+        for (String noticed : StoneSuitability.NOTICED_IN_THIS_ORDER) {
+            for (Stoneness s : have) {
+                String w = StoneSuitability.whatIsWrong(s, want);
+                if (noticed.equals(w)) { wrongWith = w; break; }
+            }
+            if (wrongWith != null) break;
+        }
+        if (wrongWith == null && !have.isEmpty()) wrongWith = StoneSuitability.whatIsWrong(have.get(0), want);
+
+        return StoneSuitability.refusal(namedInTheCatalogue(itemKey), have.size(), wrongWith, want.asks());
+    }
+
+    /** A {@code TEXT[]} column as a set, because JDBC hands it back as a java.sql.Array or a String. */
+    static java.util.Set<String> shapesOf(Object column) {
+        if (column == null) return null;
+        if (column instanceof java.sql.Array a) {
+            try {
+                Object raw = a.getArray();
+                if (raw instanceof Object[] values) {
+                    java.util.Set<String> out = new java.util.LinkedHashSet<>();
+                    for (Object v : values) if (v != null) out.add(String.valueOf(v));
+                    return out.isEmpty() ? null : out;
+                }
+            } catch (java.sql.SQLException e) { return null; }
+        }
+        String s = String.valueOf(column).replaceAll("^\\{|}$", "");
+        if (s.isBlank()) return null;
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String part : s.split(",")) {
+            String t = part.trim().replaceAll("^\"|\"$", "");
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out.isEmpty() ? null : out;
     }
     @Transactional
     public UUID createCarriedItem(UUID chronicle, String itemKey, String displayName, Instant occurredAt, String transitionType) {
@@ -3953,6 +4063,16 @@ public class PhysicalItemService {
                     : "You have not got enough " + need + " within reach. What is missing is not here — it lies wherever you last set it down, and you have not brought it."};
             }
 
+        // ENOUGH STONE IS NOT THE SAME AS A STONE THAT WILL DO (#916). The count above is blind to what a
+        // stone IS: V504 records every stone's mass, shape, edge and surface, and until now all eighteen
+        // processes that spend a field stone ignored every one of those columns. A rounded river cobble with
+        // no edge on it made a precision tool stone; a 400 g pebble was hollowed into a bowl.
+        //
+        // Asked here, BEFORE anything is spent, so the answer is "go and find a bigger one" rather than a
+        // ruined stone. The verdict comes from stone_suits -- the same function consumeFromReach orders by.
+        String noFitStone = whyNoStoneSuits(chronicle, location, key);
+        if (noFitStone != null) return new String[]{"FAILED", noFitStone};
+
         java.util.List<String> groups = jdbc.queryForList(
             "SELECT DISTINCT group_name FROM material_process_input_group WHERE process_key=?", String.class, key);
         java.util.Map<String,String> chosen = new java.util.LinkedHashMap<>();
@@ -4049,10 +4169,13 @@ public class PhysicalItemService {
         QualityGrade grade = QualityGrade.worst(worstGradeAmong(chronicle, inputKeys), attempt);
 
         for (java.util.Map<String,Object> in : fixed)
-            for (int i = 0; i < ((Number) in.get("quantity")).intValue(); i++) consumeOneHere(chronicle, location, (String) in.get("item_key"), at);
+            // Spent ON THIS WORK, so a work with a stone rule takes a stone that suits it (#916) rather
+            // than whichever one sorted first -- the gate above passed on the strength of a fit stone being
+            // in reach, and the spend must take that one or the two have disagreed.
+            for (int i = 0; i < ((Number) in.get("quantity")).intValue(); i++) consumeOneHere(chronicle, location, (String) in.get("item_key"), at, key);
         for (java.util.Map.Entry<String,String> e : chosen.entrySet()) {
             Integer q = jdbc.queryForObject("SELECT quantity FROM material_process_input_group WHERE process_key=? AND group_name=? AND item_key=?", Integer.class, key, e.getKey(), e.getValue());
-            for (int i = 0; i < (q == null ? 1 : q); i++) consumeOneHere(chronicle, location, e.getValue(), at);
+            for (int i = 0; i < (q == null ? 1 : q); i++) consumeOneHere(chronicle, location, e.getValue(), at, key);
         }
 
         // Yield: a workstation wastes less, so it biases the output toward the high end of the range (efficiency,

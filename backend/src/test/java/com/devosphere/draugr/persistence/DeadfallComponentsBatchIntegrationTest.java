@@ -79,7 +79,11 @@ class DeadfallComponentsBatchIntegrationTest {
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
         Instant now = Instant.now();
-        items.createCarriedItem(chronicle, "field_stone", "Field stone", now, "TEST_FIXTURE");
+        UUID stone = items.createCarriedItem(chronicle, "field_stone", "Field stone", now, "TEST_FIXTURE");
+        // #916 (V510): an unmeasured stone is an ordinary 750 g cobble, and a deadfall refuses it as too light.
+        // This test is about the components, not which stone the ground gave, so it carries a heavy one.
+        jdbc.update("INSERT INTO stone_properties (object_id,mass_grams,volume_ml,shape,sharpness,smoothness) VALUES (?,?,?,?,?,?)",
+            stone, 2400, 800, "BLOCKY", 10, 20);
         items.createCarriedItem(chronicle, "dry_branch", "Dry branch", now, "TEST_FIXTURE");
 
         var shape = actions.resolve("shape a deadfall weight stone");
