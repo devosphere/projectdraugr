@@ -25,6 +25,12 @@ export interface RuntimeRecord {
   fallbackKey: string | null;
   precedenceWeight: number;
   contexts: RuntimeContext[];
+  /**
+   * Where the image is anchored when a viewport crops it (#239). Optional, and unset on every record
+   * today: all 132 ACTIVE backdrops survive both extreme crops with their defining geography intact.
+   * See ./cropFraming.ts for the geometry, and for why no value is invented.
+   */
+  focalPoint?: { x: number; y: number } | null;
 }
 
 export interface Pick {

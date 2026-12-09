@@ -196,6 +196,24 @@ export interface BackdropRecord {
   provenance: BackdropProvenance;
   /** The neutral-backdrop review (#241). ACTIVE requires APPROVED, or LEGACY for a frozen pre-contract key. */
   review: BackdropReview;
+  /**
+   * WHERE THIS IMAGE IS ANCHORED WHEN A VIEWPORT CROPS IT (#239). Optional, and absent on every record.
+   *
+   * <p>Fractions of the image's own width and height, 0..1, each consulted only on the axis actually being
+   * cropped — `background-position` already works that way, so nothing re-derives it. See
+   * `./cropFraming.ts` for the geometry.
+   *
+   * <p><b>Absent is the correct state, not an unfinished one.</b> All 132 ACTIVE backdrops survive both
+   * extreme supported viewports with their defining geography intact: measured over every committed
+   * snapshot by `scripts/backdrops/crop-check.mjs`, then looked at. A field carrying 151 invented numbers
+   * would look authoritative and crop the wrong part of every picture — the same reason this project
+   * treats a catalogue row declaring a capability the code ignores as a defect.
+   *
+   * <p>`theCropKeepsTheGround.test.ts` is what makes it matter: the day replaced or added art stops
+   * surviving a centred crop, that gate fails naming the image and the axis, and this field is the answer.
+   */
+  focalPoint?: { x: number; y: number } | null;
+
   /** The world contexts that select this image (#235). Empty only when `gate` says why. */
   contexts: BackdropContext[];
   /** Why this image is unreachable, or null when contexts reach it. */
