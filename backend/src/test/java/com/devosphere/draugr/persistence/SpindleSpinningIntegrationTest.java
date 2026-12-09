@@ -1,6 +1,7 @@
 package com.devosphere.draugr.persistence;
 
 import com.devosphere.draugr.audit.PersistentStateAuditor;
+import com.devosphere.draugr.item.WorkAssistance;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
@@ -94,7 +95,9 @@ class SpindleSpinningIntegrationTest {
         Instant now = ticks.current().simulatedAt();
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
-        int runs = 120;
+        // Fifteen, not a hundred and twenty (#1051): the distribution is settled in WorkAssistanceTest, so
+        // these rounds only have to show the work RUNS with the tool in hand.
+        int runs = 15;
         // Spun by hand — the baseline yield.
         int byHand = spin(chronicle, chunk, now, runs);
 
@@ -102,8 +105,19 @@ class SpindleSpinningIntegrationTest {
         items.createCarriedItem(chronicle, "drop_spindle", "Drop spindle", now, "TEST_SEED");
         int withSpindle = spin(chronicle, chunk, now, runs);
 
-        assertTrue(withSpindle > byHand,
-                () -> "a drop spindle must yield more yarn than spinning by hand over the same fleece (spindle=" + withSpindle + ", byHand=" + byHand + ") — the spindle must be USED (#257)");
+        // WHAT THE TOOL IS WORTH is arithmetic, and WorkAssistanceTest settles it with two hundred thousand
+        // draws against the exact closed-form mean. A hundred and twenty rounds through the database was an
+        // estimate of the same number, and these three tests between them spent 222 seconds of every CI run
+        // making it (#1051).
+        assertTrue(WorkAssistance.assistanceIsWorth(1, 2) > 0,
+                "an assisted working must be worth more than an unassisted one, or #257 bought nothing");
+
+        // WHETHER THE TOOL IS FOUND is the database half, and the half that actually breaks: an item carried
+        // but not in reach, a key renamed, a process dropped from the table. Asked directly now.
+        assertTrue(WorkAssistance.assists("spin_wool_yarn", item -> items.hasAtLeast(chronicle, item, 1)),
+                "a carried drop spindle must be FOUND by the rule that biases the yield (#257)");
+        assertTrue(withSpindle > 0,
+                () -> "and the spinning must still run with it in hand: " + withSpindle + " yarn");
 
         assertTrue(auditor.inspect().consistent(), () -> "world must stay Auditor-consistent: " + auditor.inspect().violations());
     }

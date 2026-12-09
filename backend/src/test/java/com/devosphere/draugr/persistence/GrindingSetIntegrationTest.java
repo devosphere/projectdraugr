@@ -1,6 +1,7 @@
 package com.devosphere.draugr.persistence;
 
 import com.devosphere.draugr.audit.PersistentStateAuditor;
+import com.devosphere.draugr.item.WorkAssistance;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
@@ -21,6 +22,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import java.time.Instant;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,7 +97,9 @@ class GrindingSetIntegrationTest {
         Instant now = ticks.current().simulatedAt();
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
-        int runs = 120;
+        // Fifteen, not a hundred and twenty (#1051): the distribution is settled in WorkAssistanceTest, so
+        // these rounds only have to show the work RUNS with the tool in hand.
+        int runs = 15;
         // Bare-handed grinding (pounding) — the baseline yield.
         int bareYield = grind(chronicle, chunk, now, runs);
 
@@ -104,8 +108,24 @@ class GrindingSetIntegrationTest {
         items.createCarriedItem(chronicle, "stone_pestle", "Stone pestle", now, "TEST_SEED");
         int setYield = grind(chronicle, chunk, now, runs);
 
-        assertTrue(setYield > bareYield,
-                () -> "a mortar and pestle must yield more pigment than bare hands over the same grinds (set=" + setYield + ", bare=" + bareYield + ") — the pair must be USED (#257)");
+        // WHAT THE TOOL IS WORTH is arithmetic, and WorkAssistanceTest settles it with two hundred thousand
+        // draws against the exact closed-form mean. A hundred and twenty rounds through the database was an
+        // estimate of the same number, and these three tests between them spent 222 seconds of every CI run
+        // making it (#1051).
+        assertTrue(WorkAssistance.assistanceIsWorth(1, 2) > 0,
+                "an assisted working must be worth more than an unassisted one, or #257 bought nothing");
+
+        // WHETHER THE TOOL IS FOUND is the database half, and the half that actually breaks: an item carried
+        // but not in reach, a key renamed, a process dropped from the table. Asked directly now.
+        assertTrue(WorkAssistance.assists("grind_pigment", item -> items.hasAtLeast(chronicle, item, 1)),
+                "a carried mortar AND pestle must be FOUND by the rule that biases the yield (#257)");
+        // The pair is the point: either one alone is an ornament, and only a real lookup can show that the
+        // missing half really is missing from what this Chronicle holds.
+        assertFalse(WorkAssistance.assists("grind_pigment",
+                        item -> item.equals("stone_mortar") && items.hasAtLeast(chronicle, item, 1)),
+                "a mortar with no pestle must not assist the grinding");
+        assertTrue(setYield > 0,
+                () -> "and the grinding must still run with the pair in hand: " + setYield + " pigment");
 
         assertTrue(auditor.inspect().consistent(), () -> "world must stay Auditor-consistent: " + auditor.inspect().violations());
     }

@@ -4181,25 +4181,17 @@ public class PhysicalItemService {
         // Yield: a workstation wastes less, so it biases the output toward the high end of the range (efficiency,
         // the station's real payoff) — the max of two rolls rather than one. Never changes the min guarantee.
         int lo = ((Number) match.get("output_min")).intValue(), hi = ((Number) match.get("output_max")).intValue();
-        double roll = Math.random();
         // A right tool in hand biases a yield toward its high end, the same way a workstation eases a bench
-        // craft (#257). It never gates the work — bare hands still manage — only improves it and only for the
-        // processes it suits, so tools that were craftable-but-inert finally earn their keep: a mortar and
-        // pestle for grinding grain/salt/pigment, a drop spindle for spinning fleece into yarn, and a drying mat
-        // that spreads food so air passes above and below and it dries evenly — less spoils, so more is preserved.
-        boolean toolAssist =
-            ((key.equals("grind_flour") || key.equals("grind_salt") || key.equals("grind_pigment"))
-                && hasAtLeast(chronicle, "stone_mortar", 1) && hasAtLeast(chronicle, "stone_pestle", 1))
-            || (key.equals("spin_wool_yarn") && hasAtLeast(chronicle, "drop_spindle", 1))
-            || ((key.equals("dry_fish") || key.equals("dry_meat") || key.equals("dry_mushrooms") || key.equals("dry_herbs"))
-                && hasAtLeast(chronicle, "drying_mat", 1))
-            // A wooden mallet drives the froe or wedge through the grain with even, controlled blows, so a log
-            // rives cleaner and less is wasted to run-out — more usable stock off the same wood. The axe still
-            // does the work; the mallet only wastes less. Craftable but inert until now (#257).
-            || ((key.equals("split_planks") || key.equals("rive_shakes") || key.equals("rive_bow_stave") || key.equals("split_wedges"))
-                && hasAtLeast(chronicle, "wooden_mallet", 1));
-        if ((atStation || toolAssist) && hi > lo) roll = Math.max(roll, Math.random());
-        int made = Math.max(1, lo + (hi > lo ? (int)(roll*(hi-lo+1)) : 0));
+        // craft (#257). It never gates the work — bare hands still manage — only improves it, and only for the
+        // processes it suits, so tools that were craftable-but-inert finally earn their keep.
+        //
+        // WHICH tool suits WHICH work, and what the better-of-two-rolls is worth, both live in WorkAssistance
+        // now (#1051). They were five lines here, where nothing could reach them — so the rule was checked the
+        // only way it could be, by doing it hundreds of times through the whole stack and comparing averages.
+        // Five integration tests spent 907 seconds of every CI run on 660 database round-trips to measure one
+        // expression. The expression is the same one; it is simply somewhere a test can ask it directly.
+        boolean toolAssist = WorkAssistance.assists(key, item -> hasAtLeast(chronicle, item, 1));
+        int made = WorkAssistance.yieldFrom(lo, hi, atStation || toolAssist, Math.random(), Math.random());
         String outName = jdbc.queryForObject("SELECT display_name FROM item_definition WHERE item_key=?", String.class, outKey);
         String kind = keepKindFor(outKey);
         // Carried while there is room, then set on the ground in front — a process never fails for
@@ -5052,8 +5044,15 @@ public class PhysicalItemService {
         };
     }
 
-    /** Whether a completed workstation of the right kind stands on this ground, standing in for the bench itself. */
-    private boolean builtStationAt(UUID location, String stationKind) {
+    /**
+     * Whether a completed workstation of the right kind stands on this ground, standing in for the bench itself.
+     *
+     * <p>Public so a test can ask it (#1051). Whether a raised rack is RECOGNISED is a database question, and it
+     * was previously answered only by drying three hundred times on bare ground, three hundred times beside a
+     * rack, and comparing the totals -- 318 seconds of every CI run. What the station is WORTH is arithmetic and
+     * lives in {@link WorkAssistance}; whether it is found is this.
+     */
+    public boolean builtStationAt(UUID location, String stationKind) {
         if (location == null || stationKind == null) return false;
         String kind = stationStructureFor(stationKind);
         // A station can be a structure in its own right, not only a bench that also exists as an item you carry.

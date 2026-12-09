@@ -3,6 +3,7 @@ package com.devosphere.draugr.persistence;
 import com.devosphere.draugr.audit.PersistentStateAuditor;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.item.PhysicalItemService;
+import com.devosphere.draugr.item.WorkAssistance;
 import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
@@ -21,6 +22,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import java.time.Instant;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,9 +35,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and below, less spoils and more is preserved. The mat suits the drying processes only (fish, meat,
  * mushrooms, herbs), the same targeted assist a workstation gives.
  *
- * <p>Proven over many dryings: with a drying mat a Chronicle preserves more dried herbs from the same herbs than
- * by hand. Herbs, because V482 (#962) settled the preserved FOODS (fish, meat, mushrooms) at one unit out, so only
- * the herb drying still has a yield range for the mat to bias. Skips gracefully without Docker.
+ * <p>Herbs, because V482 (#962) settled the preserved FOODS (fish, meat, mushrooms) at one unit out, so only the
+ * herb drying still has a yield range for the mat to bias.
+ *
+ * <p><b>WHERE THE BIAS IS PROVEN (#1051).</b> This test used to establish it by drying three hundred times by
+ * hand and three hundred times with a mat and comparing the totals -- the only way to measure a distribution
+ * from outside, and it cost <b>367 seconds of every CI run</b>, for one test. The rule is now a pure static in
+ * {@code WorkAssistance}, where {@code WorkAssistanceTest} settles it with two hundred thousand draws in under
+ * four tenths of a second, against the exact closed-form mean rather than against another noisy cohort.
+ *
+ * <p>What is left here is the half only a database can answer: that the running code FINDS the mat a Chronicle
+ * is carrying, that the drying actually runs with it, and that the mat is a real craftable item rather than a
+ * catalogue token. The arithmetic and the lookup are each now checked where they can be checked properly.
+ *
+ * <p>Skips gracefully without Docker.
  */
 @SpringBootTest
 class DryingMatIntegrationTest {
@@ -97,17 +111,30 @@ class DryingMatIntegrationTest {
         Instant now = ticks.current().simulatedAt();
         jdbc.update("UPDATE chronicle_carry_capacity SET sustained_mass_grams=100000000, direct_bulk_ml=100000000, maximum_single_lift_grams=100000000 WHERE chronicle_id=?", chronicle);
 
-        int runs = 300;
-        // Dried by hand — the baseline yield (1..2 per drying, averaging 1.5; with the mat the better of two rolls, 1.75).
-        int byHand = dry(chronicle, chunk, now, runs);
+        // THE RULE ITSELF is settled in WorkAssistanceTest: 1..2 by hand averages 1.5, and the better of two
+        // rolls averages 1.75. Repeating that here through the database is what cost 367 seconds a run.
+        assertEquals(1.5, WorkAssistance.expectedYield(1, 2, false), 1e-9,
+                "drying by hand averages 1.5 from a 1..2 range");
+        assertTrue(WorkAssistance.expectedYield(1, 2, true) > WorkAssistance.expectedYield(1, 2, false),
+                "and a mat must be worth more than no mat, or #257 bought nothing");
 
-        // With a drying mat, the yield biases toward its high end.
+        // THE LOOKUP, which only a real database can answer: with nothing in hand the rule must not fire, and
+        // with the mat carried it must. This is the half that would break if the mat stopped being found -- a
+        // drying_mat renamed, a reachability change, an item carried but somehow not in reach.
+        assertFalse(WorkAssistance.assists("dry_herbs", item -> items.hasAtLeast(chronicle, item, 1)),
+                "empty-handed, nothing must assist the drying");
+
         items.createCarriedItem(chronicle, "drying_mat", "Drying mat", now, "TEST_SEED");
-        int withMat = dry(chronicle, chunk, now, runs);
+        assertTrue(WorkAssistance.assists("dry_herbs", item -> items.hasAtLeast(chronicle, item, 1)),
+                "a carried drying mat must be FOUND by the rule that biases the yield (#257)");
 
-        assertTrue(withMat > byHand,
-                () -> "a drying mat must preserve more dried food than drying by hand over " + runs + " dryings " +
-                      "(mat=" + withMat + ", hand=" + byHand + ") — the mat must be USED (#257)");
+        // And the drying must still run end to end with the mat in hand, yielding inside its declared range.
+        int rounds = 20;
+        int withMat = dry(chronicle, chunk, now, rounds);
+        assertTrue(withMat >= rounds, () -> "every drying must yield at least its floor: " + withMat
+                + " bundles from " + rounds + " dryings");
+        assertTrue(withMat <= rounds * 2, () -> "and never more than its ceiling: " + withMat
+                + " bundles from " + rounds + " dryings");
 
         assertTrue(auditor.inspect().consistent(), () -> "world must stay Auditor-consistent: " + auditor.inspect().violations());
     }
