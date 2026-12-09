@@ -1459,7 +1459,16 @@ public class ChronicleActionService {
         // vector, and a failed half-effort attempt does not overexert. The read runs only for heavy labour.
         boolean heavyLabour = !failed && labor.energy() >= 12 && intent != Intent.CONFRONT_WILDLIFE;
         Integer energyEntering = heavyLabour ? jdbc.queryForObject("SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicle.id()) : null;
-        if (!diedInTheSpan) physiology.applyLabor(chronicle.id(), items, failed ? (labor.energy() + 1) / 2 : labor.energy(), failed ? labor.hygiene() / 2 : labor.hygiene());
+        // WHAT THE WORK COST, AT ITS OWN RATE (#987). This charged `labor_energy` flat, once per action —
+        // and because an action's duration rises with its tier, the tier very nearly cancelled out: measured
+        // over all 158 costed cards, an hour of judging the light cost 15 points and an hour of felling trees
+        // cost 18. Heavy labour was 1.48x sedentary per hour. Worse, the mean was 17.9 points per waking hour
+        // against a best possible 16.65 per sleeping hour, so no body could break even however it was played.
+        // The tiers were always in the data; see com.devosphere.draugr.chronicle.Exertion for what they buy now.
+        double spent = com.devosphere.draugr.chronicle.Exertion.costOf(labor.energy(), labor.minutes());
+        boolean heavyWork = com.devosphere.draugr.chronicle.Exertion.isHeavy(labor.energy()) && !failed;
+        if (!diedInTheSpan) physiology.applyLabor(chronicle.id(), items, failed ? spent / 2 : spent,
+            failed ? labor.hygiene() / 2 : labor.hygiene(), heavyWork);
         if (energyEntering != null && energyEntering < 20) {
             physiology.applyStrain(chronicle.id(), 6, actionId, resolvedAt);
             // AND THE PLAYER IS TOLD (#920). Ten of these landed in one Chronicle — three stone-gatherings, a
@@ -8959,7 +8968,7 @@ public class ChronicleActionService {
     }
 
     /** The physical cost of an action beyond the passive tick (GitHub #27): energy spent, hygiene lost. */
-    private record Labor(int energy, int hygiene) { }
+    private record Labor(int energy, int hygiene, int minutes) { }
 
     /**
      * What the act costs the body, from its impact card (#216).
@@ -8979,9 +8988,10 @@ public class ChronicleActionService {
      * ActivityImpactCardIntegrationTest is the gate that makes a missing card impossible to ship.
      */
     private Labor laborOf(Intent intent) {
-        Labor card = jdbc.query("SELECT labor_energy, labor_hygiene FROM activity_impact WHERE intent_key = ?",
-            rs -> rs.next() ? new Labor(rs.getInt(1), rs.getInt(2)) : null, intent.name());
-        return card == null ? new Labor(0, 0) : card;
+        Labor card = jdbc.query(
+            "SELECT labor_energy, labor_hygiene, COALESCE(duration_minutes, 0) FROM activity_impact WHERE intent_key = ?",
+            rs -> rs.next() ? new Labor(rs.getInt(1), rs.getInt(2), rs.getInt(3)) : null, intent.name());
+        return card == null ? new Labor(0, 0, 0) : card;
     }
     /**
      * Fresh water the Chronicle can reach here — a wetland, a river bank, or a freshwater spring/stream site
