@@ -719,7 +719,7 @@ public class ChroniclePhysiologyService {
         refreshBody(chronicleId);
     }
     /**
-     * How near this body is to what it can shoulder, 0 to 1 (#77).
+     * How near this body is to what it can shoulder, 0 to 1 (#77) -- {@link com.devosphere.draugr.world.TravelPace#ladenness}.
      *
      * <p>Read from the same {@code currentLoad} the carry limit itself is judged by, rather than a second sum of
      * masses here — one definition of "laden", so the number that refuses a load and the number that costs a body
@@ -730,8 +730,10 @@ public class ChroniclePhysiologyService {
         if (items == null) return 0;
         var load = items.currentLoad(chronicleId);
         int capacity = load.sustainedMassCapacityGrams();
-        if (capacity <= 0) return 0;
-        return Math.max(0, Math.min(1.0, load.massGrams() / (double) capacity));
+        // AND THE CLOCK ASKS THE SAME QUESTION NOW (#1042). TravelPace slows a journey by how laden the
+        // body is, so this division had to stop being written twice -- the figure that costs a body to
+        // carry a load and the figure that slows its walk under one are the same figure.
+        return com.devosphere.draugr.world.TravelPace.ladenness(load.massGrams(), capacity);
     }
     @Transactional
     public void eat(UUID chronicleId) { eat(chronicleId, com.devosphere.draugr.quality.QualityGrade.SOUND); }
