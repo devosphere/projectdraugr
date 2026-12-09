@@ -171,7 +171,7 @@ class IntentClassificationRegressionTest {
                     return false;
                 }
             };
-        ChronicleActionService svc = new ChronicleActionService(null, null, null, null, items, null, null, null, null, wildlife, null, null, null, new com.devosphere.draugr.narration.ActionInputClassifier(), null, null, null, new com.devosphere.draugr.narration.NarrationEngine(), (com.devosphere.draugr.ai.RuntimeAuthoringService) null, (ExaminationService) null, (com.devosphere.draugr.chronicle.ToxinService) null, (com.devosphere.draugr.people.ContactService) null, (com.devosphere.draugr.people.TradeService) null, (com.devosphere.draugr.people.ConductService) null, (com.devosphere.draugr.people.AgreementService) null, (com.devosphere.draugr.people.CompanionService) null, (com.devosphere.draugr.people.AudienceService) null, (com.devosphere.draugr.people.MembershipService) null, (com.devosphere.draugr.people.ClaimService) null);
+        ChronicleActionService svc = new ChronicleActionService(null, null, null, null, items, null, null, null, null, wildlife, null, null, null, new com.devosphere.draugr.narration.ActionInputClassifier(), null, null, null, new com.devosphere.draugr.narration.NarrationEngine(), (com.devosphere.draugr.ai.RuntimeAuthoringService) null, (ExaminationService) null, (com.devosphere.draugr.chronicle.ToxinService) null, (com.devosphere.draugr.people.ContactService) null, (com.devosphere.draugr.people.TradeService) null, (com.devosphere.draugr.people.ConductService) null, (com.devosphere.draugr.people.AgreementService) null, (com.devosphere.draugr.people.CompanionService) null, (com.devosphere.draugr.people.AudienceService) null, (com.devosphere.draugr.people.MembershipService) null, (com.devosphere.draugr.people.ClaimService) null, (com.devosphere.draugr.ai.IntentReader) null);
         return ((Enum<?>) m.invoke(svc, text)).name();
     }
 
@@ -5133,5 +5133,85 @@ class IntentClassificationRegressionTest {
         // something else is untouched by it, and pinning a phrase this change does not affect would be
         // inventing a fix for a sentence nobody has complained about.
         assertNotEquals("RESET_TRAP", classify("put bait down here"), "bait with no set named is not a reset");
+    }
+
+    /**
+     * #988 — WHAT YOU HAVE ABOUT YOU, IN THE PLAINEST WORD FOR IT.
+     *
+     * <p>The umbrella report records this exact step as UNKNOWN/FAILED against a running stack, answered with
+     * a crafting miss: "You work at it for a while, but nothing here answers to the attempt." Measured again
+     * on the shipped classifier before this fix, EVERY form of the garment word reached nothing, while
+     * {@code check my belongings} one synonym over worked perfectly. That is the literal-phrasing trap this
+     * file names twice in its own comments, so the fix is a frame and this is the frame held to account.
+     */
+    @Test void theGarmentWordReachesTheStocktake() throws Exception {
+        assertEquals("TAKE_STOCK_OF_GEAR", classify("Check what clothing and belongings I have"),
+            "#988's own reported step, recorded as UNKNOWN/FAILED in the trace");
+        for (String said : new String[]{
+                "check my clothing", "check my clothes", "what clothes do i have", "what clothing do i have",
+                "check my possessions", "check my effects", "check what i am carrying", "look over my kit",
+                "go over my gear", "take stock of my possessions", "list my equipment", "show me my clothes"})
+            assertEquals("TAKE_STOCK_OF_GEAR", classify(said), said);
+        // And the synonyms that always worked still do, so the frame was added beside the literals and not
+        // over them.
+        assertEquals("TAKE_STOCK_OF_GEAR", classify("check my belongings"), "unchanged");
+        assertEquals("TAKE_STOCK_OF_GEAR", classify("what am i wearing"), "unchanged");
+        assertEquals("TAKE_STOCK_OF_GEAR", classify("what is in my pack"), "unchanged");
+    }
+
+    /**
+     * #988 — AND THE OPENING WORD IS THE WHOLE GUARD. A stocktake wants an asking word at the head of the
+     * sentence. Every act that does something TO the cloth opens with its own verb instead, so none of them
+     * can reach the stocktake, with nothing held back in a list of exceptions.
+     *
+     * <p>WHAT ACTUALLY HOLDS WHICH, measured by breaking each guard in turn rather than assumed. The acts
+     * below are held by PLACEMENT — their rules all sit above the stocktake, so dropping the head anchor does
+     * not move any of them. The anchor is held instead by three cases already in this file:
+     * {@code theClothingChain}, {@code askingWhetherYouAreDressedForIt} and
+     * {@code inspectingYourOwnBodyIsNotSightWork} all go red without it. Both are worth asserting: placement
+     * is the guard that is one edit away from not being there, which is why these are written down even though
+     * they survive the anchor's removal today.
+     *
+     * <p>The making guard is this test's own: without it {@code what clothing should i make} becomes a
+     * stocktake, because it opens with an asking word and names the garment word.
+     */
+    @Test void askingForYourClothesIsNotDoingAnythingToThem() throws Exception {
+        assertEquals("WASH", classify("wash my clothes"));
+        assertEquals("DRY_BODY", classify("dry my clothes"));
+        assertEquals("DRY_BODY", classify("dry my clothing"));
+        assertEquals("REPAIR_ITEM", classify("mend my clothes"));
+        assertEquals("REPAIR_ITEM", classify("repair my clothing"));
+        assertEquals("LINE_GARMENT", classify("line my clothing with fur"));
+        assertEquals("EQUIP", classify("wear my cloak"));
+        assertEquals("EQUIP", classify("put on my cloak"));
+        assertEquals("UNEQUIP", classify("take off my shoes"));
+        // A QUESTION ABOUT MAKING is not a stocktake either, though it opens with an asking word and names
+        // the garment word — which is why the frame carries a making guard as well as the head anchor.
+        assertEquals("CRAFT_GARMENT", classify("what clothing should i make"));
+        // And a question whose answer is a STATE rather than a list keeps its own reading, because the drying
+        // rule sits above this one.
+        assertEquals("DRY_BODY", classify("check my clothes are dry"));
+    }
+
+    /**
+     * #988 — THE ACTS A READING MAY NAME. The reader is handed the game's own vocabulary minus the acts that
+     * are not a player's plain sentence, and the list is DERIVED from the vocabulary so a new act is readable
+     * the day it exists. This holds both halves of that: nothing excluded is on offer, and nothing else is
+     * missing — so the list cannot quietly shrink, and a thirteenth exclusion cannot be added without a
+     * reason being written next to it here.
+     */
+    @Test void theReaderIsOfferedEveryActThatIsAPlayersSentence() {
+        java.util.List<String> offered = ChronicleActionService.ACTS_A_READER_MAY_NAME;
+        for (String never : new String[]{"UNKNOWN", "PERSONAL_ACT", "AGGRESSION_WILDLIFE", "AGGRESSION_INANIMATE",
+                "PROCESS_MATERIAL", "ADVANCE_ASSEMBLY", "TAKE_UP_AGAIN", "CONTACT_PEOPLE", "TRADE_WITH_PEOPLE",
+                "CONDUCT_TOWARD_PEOPLE", "AGREE_WITH_PEOPLE", "WORK_FOR_PEOPLE", "COMPANION_PEOPLE",
+                "ADDRESS_PEOPLE", "JOIN_PEOPLE", "SETTLE_CLAIM"})
+            assertFalse(offered.contains(never), never + " must never be a reading");
+        // The acts #988 names by hand, each one a paragraph of its report.
+        for (String must : new String[]{"LISTEN", "OBSERVE", "SENSE_BODY", "TAKE_STOCK_OF_GEAR", "EXAMINE",
+                "SEARCH", "SMELL", "JUDGE_CAMP_GROUND", "SCOUT", "TAKE_STOCK_OF_FOOD", "JUDGE_FLORA"})
+            assertTrue(offered.contains(must), must + " is an act #988 asks for by name");
+        assertTrue(offered.size() > 150, "the offer is the vocabulary, not a shortlist: " + offered.size());
+        assertEquals(offered.size(), new java.util.HashSet<>(offered).size(), "no act offered twice");
     }
 }

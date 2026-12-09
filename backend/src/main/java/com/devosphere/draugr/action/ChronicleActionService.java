@@ -138,7 +138,7 @@ public class ChronicleActionService {
         "You turn it over and try it two or three ways. Each one stops at the same place, and you set it down again.",
         "The stuff of it is willing enough; it is the working that will not come. You leave it as you found it.",
         "You get your hands properly into it and still cannot find the step that would take it further."};
-    private final JdbcTemplate jdbc; private final SimulationTickService ticks; private final ChroniclePhysiologyService physiology; private final NarrationPolicy narration; private final PhysicalItemService items; private final CapabilityAdaptationService capability; private final com.devosphere.draugr.skill.SkillProgressionService skills; private final ConstructionService construction; private final ChronicleDiscoveryService discoveries; private final WildlifeEncounterService wildlife; private final FireService fire; private final LiteratureService literature; private final FoodPreservationService food; private final ActionInputClassifier inputClassifier; private final AssemblyService assembly; private final NarrationRouter narrationRouter; private final SimulationNarrator simulationNarrator; private final com.devosphere.draugr.narration.NarrationEngine narrationEngine; private final com.devosphere.draugr.ai.RuntimeAuthoringService authoring; private final ExaminationService examination; private final com.devosphere.draugr.chronicle.ToxinService toxins;
+    private final JdbcTemplate jdbc; private final SimulationTickService ticks; private final ChroniclePhysiologyService physiology; private final NarrationPolicy narration; private final PhysicalItemService items; private final CapabilityAdaptationService capability; private final com.devosphere.draugr.skill.SkillProgressionService skills; private final ConstructionService construction; private final ChronicleDiscoveryService discoveries; private final WildlifeEncounterService wildlife; private final FireService fire; private final LiteratureService literature; private final FoodPreservationService food; private final ActionInputClassifier inputClassifier; private final AssemblyService assembly; private final NarrationRouter narrationRouter; private final SimulationNarrator simulationNarrator; private final com.devosphere.draugr.narration.NarrationEngine narrationEngine; private final com.devosphere.draugr.ai.RuntimeAuthoringService authoring; private final ExaminationService examination; private final com.devosphere.draugr.chronicle.ToxinService toxins; private final com.devosphere.draugr.ai.IntentReader reader;
     private final com.devosphere.draugr.people.ContactService contact;
     private final com.devosphere.draugr.people.TradeService trade;
     private final com.devosphere.draugr.people.ConductService conduct;
@@ -147,7 +147,7 @@ public class ChronicleActionService {
     private final com.devosphere.draugr.people.AudienceService audience;
     private final com.devosphere.draugr.people.MembershipService membership;
     private final com.devosphere.draugr.people.ClaimService claims;
-    public ChronicleActionService(JdbcTemplate jdbc, SimulationTickService ticks, ChroniclePhysiologyService physiology, NarrationPolicy narration, PhysicalItemService items, CapabilityAdaptationService capability, com.devosphere.draugr.skill.SkillProgressionService skills, ConstructionService construction, ChronicleDiscoveryService discoveries, WildlifeEncounterService wildlife, FireService fire, LiteratureService literature, FoodPreservationService food, ActionInputClassifier inputClassifier, AssemblyService assembly, NarrationRouter narrationRouter, SimulationNarrator simulationNarrator, com.devosphere.draugr.narration.NarrationEngine narrationEngine, com.devosphere.draugr.ai.RuntimeAuthoringService authoring, ExaminationService examination, com.devosphere.draugr.chronicle.ToxinService toxins, com.devosphere.draugr.people.ContactService contact, com.devosphere.draugr.people.TradeService trade, com.devosphere.draugr.people.ConductService conduct, com.devosphere.draugr.people.AgreementService agreement, com.devosphere.draugr.people.CompanionService companions, com.devosphere.draugr.people.AudienceService audience, com.devosphere.draugr.people.MembershipService membership, com.devosphere.draugr.people.ClaimService claims) { this.claims = claims; this.membership = membership; this.audience = audience; this.companions = companions; this.agreement = agreement; this.conduct = conduct; this.trade = trade; this.contact = contact; this.jdbc = jdbc; this.ticks = ticks; this.physiology = physiology; this.narration = narration; this.items=items; this.capability=capability; this.skills=skills; this.construction=construction; this.discoveries=discoveries; this.wildlife=wildlife; this.fire=fire; this.literature=literature; this.food=food; this.inputClassifier=inputClassifier; this.assembly=assembly; this.narrationRouter=narrationRouter; this.simulationNarrator=simulationNarrator; this.narrationEngine=narrationEngine; this.authoring=authoring; this.examination=examination; this.toxins=toxins; }
+    public ChronicleActionService(JdbcTemplate jdbc, SimulationTickService ticks, ChroniclePhysiologyService physiology, NarrationPolicy narration, PhysicalItemService items, CapabilityAdaptationService capability, com.devosphere.draugr.skill.SkillProgressionService skills, ConstructionService construction, ChronicleDiscoveryService discoveries, WildlifeEncounterService wildlife, FireService fire, LiteratureService literature, FoodPreservationService food, ActionInputClassifier inputClassifier, AssemblyService assembly, NarrationRouter narrationRouter, SimulationNarrator simulationNarrator, com.devosphere.draugr.narration.NarrationEngine narrationEngine, com.devosphere.draugr.ai.RuntimeAuthoringService authoring, ExaminationService examination, com.devosphere.draugr.chronicle.ToxinService toxins, com.devosphere.draugr.people.ContactService contact, com.devosphere.draugr.people.TradeService trade, com.devosphere.draugr.people.ConductService conduct, com.devosphere.draugr.people.AgreementService agreement, com.devosphere.draugr.people.CompanionService companions, com.devosphere.draugr.people.AudienceService audience, com.devosphere.draugr.people.MembershipService membership, com.devosphere.draugr.people.ClaimService claims, com.devosphere.draugr.ai.IntentReader reader) { this.reader = reader; this.claims = claims; this.membership = membership; this.audience = audience; this.companions = companions; this.agreement = agreement; this.conduct = conduct; this.trade = trade; this.contact = contact; this.jdbc = jdbc; this.ticks = ticks; this.physiology = physiology; this.narration = narration; this.items=items; this.capability=capability; this.skills=skills; this.construction=construction; this.discoveries=discoveries; this.wildlife=wildlife; this.fire=fire; this.literature=literature; this.food=food; this.inputClassifier=inputClassifier; this.assembly=assembly; this.narrationRouter=narrationRouter; this.simulationNarrator=simulationNarrator; this.narrationEngine=narrationEngine; this.authoring=authoring; this.examination=examination; this.toxins=toxins; }
 
     @Transactional
     public ActionResult resolve(String text) { return resolve(text, null); }
@@ -533,6 +533,32 @@ public class ChronicleActionService {
                 : audienceAct != null ? Intent.ADDRESS_PEOPLE
                 : agreementAct == com.devosphere.draugr.people.AgreementService.Act.DO_WORK ? Intent.WORK_FOR_PEOPLE
                 : agreementAct != null ? Intent.AGREE_WITH_PEOPLE : tradeAct != null ? Intent.TRADE_WITH_PEOPLE : Intent.CONTACT_PEOPLE;
+        }
+        // ORDINARY LANGUAGE REACHES AN ACT THE GAME OWNS (#988). Everything above is keyword matching, and a
+        // keyword table only ever knows the phrasings somebody thought of. Where it came up with NOTHING, and
+        // AI interpretation is enabled, the reader is asked to name one of the acts below from the words
+        // themselves. Measured on the shipped classifier: `check what clothing and belongings I have` and
+        // `assess the terrain for hazards` — two of the eight paragraphs in #988's own report — both landed
+        // here, while `check my belongings` and `is this a good place to camp` worked. The first of those is
+        // also fixed deterministically below, because the game must answer it with AI off; the point of the
+        // reader is the NEXT phrasing, which no alias list reaches.
+        //
+        // IT NAMES; IT DOES NOT DO. What comes back is an act name, and the dispatch chain below then runs it
+        // through every gate it always ran — darkness, reach, tools, the body, the lot. So a reading can be
+        // wrong about what was meant and still never be wrong about what the world allows. And it is asked
+        // ONLY at UNKNOWN, so it can never take an act away from a request the game already understood.
+        //
+        // Placed here on purpose: after the people gates (words meant for people who are not there keep their
+        // own refusal, which is a better answer than any act) and BEFORE the duration is read off the act,
+        // so a read act costs what that act costs rather than what a miss costs.
+        if (intent == Intent.UNKNOWN && !meantForPeople && reader != null) {
+            com.devosphere.draugr.ai.IntentReader.Reading reading = reader.read(text, ACTS_A_READER_MAY_NAME);
+            // The note about the reading may never cost the Chronicle the reading. recordReading runs in its
+            // own transaction so a bad row cannot mark this one rollback-only, and is caught here because a
+            // REQUIRES_NEW failure still propagates — the two together are what make the record non-load-bearing.
+            try { reader.recordReading(chronicle.id(), text, reading, ticks.current().simulatedAt()); }
+            catch (RuntimeException unrecorded) { /* the decision stands; only the note was lost */ }
+            if (!reading.isEmpty()) intent = Intent.valueOf(reading.act());
         }
         // Travel time is resolved before the tick advances, because it scales with
         // the distance to a place the chronicle can actually find its way to.
@@ -5342,6 +5368,10 @@ public class ChronicleActionService {
         // for word, and `look in my pack` fell through to OBSERVE and described the landscape. See
         // asksWhatYouHave for why these are whole sentences rather than more `contains`.
         if (asksWhatYouHave(value)) return Intent.TAKE_STOCK_OF_GEAR;
+        // AND IN THE PLAINEST WORD FOR WHAT YOU HAVE ABOUT YOU (#988). See the frame for why this is not
+        // six more literal sentences: the garment word reached NOTHING in any phrasing while `check my
+        // belongings` worked, including #988's own reported step.
+        if (asksForAStocktakeOfWhatYouHaveAboutYou(value)) return Intent.TAKE_STOCK_OF_GEAR;
         // What you are carrying and what state it is in (#37, act fifteen). condition_state, use_count and
         // quality_grade have been on every item since the table existed, and the LOAD is computed on every
         // action — and "how heavy is my pack" was answered "you have nothing by that name in hand to weigh".
@@ -6876,6 +6906,48 @@ public class ChronicleActionService {
         String said = value.toLowerCase(Locale.ROOT).replace("what's", "what is").replace("whats", "what is")
             .replaceAll("[^a-z ]+", " ").replaceAll("\\s+", " ").trim();
         return WHAT_YOU_HAVE.contains(said) || IN_MY_CONTAINER.matcher(said).matches();
+    }
+
+
+    /**
+     * WHAT YOU HAVE ABOUT YOU, ASKED IN THE PLAINEST WORD FOR IT (#988).
+     *
+     * <p>{@code WHAT_YOU_HAVE} is a closed set of literal sentences, and this file's own comments call that
+     * "the literal-phrasing trap" twice. Measured on the shipped classifier: {@code check my belongings} and
+     * {@code what am i wearing} both reached the gear stocktake, while <b>every form of the garment word</b>
+     * reached nothing at all — {@code check my clothing}, {@code check my clothes}, {@code what clothes do i
+     * have}, {@code check my possessions}, {@code check what i am carrying}, and #988's own reported step,
+     * {@code Check what clothing and belongings I have}, which the trace records as UNKNOWN/FAILED. So this is
+     * the FRAME rather than six more literals, which would be the same defect with a longer list.
+     *
+     * <p>TWO CONDITIONS, AND THE OPENING WORD IS THE WHOLE GUARD. The sentence must OPEN as a question or an
+     * inspection, and it must name the worn-or-carried. Anchoring the asking word at the head is what keeps
+     * the acts that do things TO clothes: {@code wash my clothes}, {@code dry my clothing}, {@code mend my
+     * clothes}, {@code line my garments} and {@code make clothes} all open with their own verb and none of
+     * them can reach this, with nothing held back in a list of exceptions.
+     *
+     * <p>And a making guard besides, because {@code what clothing should i make} opens with "what" and names
+     * the garment word — that question belongs to the making reading, which sits above this. A rule that is
+     * only safe where it happens to stand is one edit away from not being safe.
+     */
+    private static final Pattern WORN_OR_CARRIED_OF_YOURS = Pattern.compile(
+        "\\b(clothing|clothes|garments|belongings|possessions|effects|gear|equipment|kit)\\b");
+    private static final Pattern ASKS_RATHER_THAN_ACTS = Pattern.compile(
+        "^(check|look over|look through|look at|go over|take stock of|review|list|show me|tell me|what|which"
+        + "|how many|do i have|have i)\\b");
+    /** Doing something TO the cloth, which is never a stocktake OF it. */
+    private static final Pattern WORKS_ON_IT_RATHER_THAN_COUNTS_IT = Pattern.compile(
+        "\\b(make|making|craft|crafting|sew|sewing|weave|weaving|mend|mending|repair|repairing|fix|fixing"
+        + "|wash|washing|dry|drying|patch|patching|line|lining|wear|put on|take off|remove)\\b");
+
+    private static boolean asksForAStocktakeOfWhatYouHaveAboutYou(String value) {
+        String said = value.toLowerCase(Locale.ROOT).replace("'", "")
+            .replaceAll("[^a-z ]+", " ").replaceAll("\\s+", " ").trim();
+        if (!ASKS_RATHER_THAN_ACTS.matcher(said).find()) return false;
+        // "check what i am carrying" names no noun for it at all — the carrying IS the noun.
+        boolean namesWhatYouHave = WORN_OR_CARRIED_OF_YOURS.matcher(said).find()
+            || said.matches(".*\\b(i am|im) carrying\\b.*") || said.matches(".*\\bwhat i carry\\b.*");
+        return namesWhatYouHave && !WORKS_ON_IT_RATHER_THAN_COUNTS_IT.matcher(said).find();
     }
 
     /**
@@ -8467,6 +8539,41 @@ public class ChronicleActionService {
     }
 
     private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
+    /**
+     * THE ACTS A READING MAY NAME (#988) — everything the game owns, minus the ones that are not a player's
+     * plain sentence about what to do next. Built from the act vocabulary itself, so a new act is readable the
+     * day it exists and nobody has to remember to add it to a list.
+     *
+     * <p>Each exclusion is a REASON, not a trim:
+     * <ul>
+     *   <li>{@code UNKNOWN} — the absence of an act. Naming it would be the reader agreeing it has nothing.</li>
+     *   <li>{@code PERSONAL_ACT}, {@code AGGRESSION_WILDLIFE}, {@code AGGRESSION_INANIMATE} — decided by the
+     *       pre-pass filter (DR-0019) before classification, from the input class rather than from keywords.
+     *       The reader is never consulted for these, so offering them could only let it move a request INTO
+     *       one, which is the pre-pass's judgment to make and not a model's.</li>
+     *   <li>{@code PROCESS_MATERIAL} and {@code ADVANCE_ASSEMBLY} — the making paths, and already interpreted:
+     *       {@link com.devosphere.draugr.ai.ProcedureInterpreter} composes a chain of real process keys for
+     *       them under the physics gate. A reading that said "make something" would say less than that does,
+     *       and would reach the generic matcher rather than a named recipe.</li>
+     *   <li>The people acts — recognised ONLY within sight of a community that is really there (#112/#114), by
+     *       gates that run above this one and set the act themselves. A reading cannot know whether anyone is
+     *       in reach, and words put to nobody have their own answer, which this seam deliberately leaves
+     *       standing ({@code meantForPeople}).</li>
+     *   <li>{@code TAKE_UP_AGAIN} — resumes what was set aside, which is a fact about the plan rather than
+     *       about the words (#876/#892). A bare "carry on" is never a making, and never a reading either.</li>
+     * </ul>
+     */
+    private static final java.util.Set<Intent> NOT_A_PLAYERS_SENTENCE = java.util.EnumSet.of(
+        Intent.UNKNOWN, Intent.PERSONAL_ACT, Intent.AGGRESSION_WILDLIFE, Intent.AGGRESSION_INANIMATE,
+        Intent.PROCESS_MATERIAL, Intent.ADVANCE_ASSEMBLY, Intent.TAKE_UP_AGAIN,
+        Intent.CONTACT_PEOPLE, Intent.TRADE_WITH_PEOPLE, Intent.CONDUCT_TOWARD_PEOPLE, Intent.AGREE_WITH_PEOPLE,
+        Intent.WORK_FOR_PEOPLE, Intent.COMPANION_PEOPLE, Intent.ADDRESS_PEOPLE, Intent.JOIN_PEOPLE,
+        Intent.SETTLE_CLAIM);
+
+    /** The offered vocabulary, in enum order, as names. Package-visible so the suite can hold it to account. */
+    static final java.util.List<String> ACTS_A_READER_MAY_NAME = java.util.Arrays.stream(Intent.values())
+        .filter(i -> !NOT_A_PLAYERS_SENTENCE.contains(i)).map(Enum::name).toList();
+
     /**
      * A TOOL YOU WORK WITH IS NOT THE THING YOU ARE MAKING (#1053).
      *
