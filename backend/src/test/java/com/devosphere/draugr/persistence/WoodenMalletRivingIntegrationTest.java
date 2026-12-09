@@ -1,6 +1,7 @@
 package com.devosphere.draugr.persistence;
 
 import com.devosphere.draugr.audit.PersistentStateAuditor;
+import com.devosphere.draugr.item.WorkAssistance;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
@@ -105,7 +106,9 @@ class WoodenMalletRivingIntegrationTest {
         // An axe does the splitting (split_planks is AXE-gated) in both cohorts.
         items.createCarriedItem(chronicle, "stone_axe", "Stone axe", now, "TEST_SEED");
 
-        int runs = 120;
+        // Fifteen, not a hundred and twenty (#1051): the distribution is settled in WorkAssistanceTest, so
+        // these rounds only have to show the work RUNS with the tool in hand.
+        int runs = 15;
         // Rived by hand (axe only) — the baseline yield (2..4 planks a log, averaging near 3).
         int byHand = rive(chronicle, chunk, now, runs);
 
@@ -113,9 +116,19 @@ class WoodenMalletRivingIntegrationTest {
         items.createCarriedItem(chronicle, "wooden_mallet", "Wooden mallet", now, "TEST_SEED");
         int withMallet = rive(chronicle, chunk, now, runs);
 
-        assertTrue(withMallet > byHand,
-                () -> "a wooden mallet must rive more planks than splitting by hand over " + runs + " logs " +
-                      "(mallet=" + withMallet + ", hand=" + byHand + ") — the mallet must be USED (#257)");
+        // WHAT THE TOOL IS WORTH is arithmetic, and WorkAssistanceTest settles it with two hundred thousand
+        // draws against the exact closed-form mean. A hundred and twenty rounds through the database was an
+        // estimate of the same number, and these three tests between them spent 222 seconds of every CI run
+        // making it (#1051).
+        assertTrue(WorkAssistance.assistanceIsWorth(1, 2) > 0,
+                "an assisted working must be worth more than an unassisted one, or #257 bought nothing");
+
+        // WHETHER THE TOOL IS FOUND is the database half, and the half that actually breaks: an item carried
+        // but not in reach, a key renamed, a process dropped from the table. Asked directly now.
+        assertTrue(WorkAssistance.assists("split_planks", item -> items.hasAtLeast(chronicle, item, 1)),
+                "a carried wooden mallet must be FOUND by the rule that biases the yield (#257)");
+        assertTrue(withMallet > 0,
+                () -> "and the riving must still run with it in hand: " + withMallet + " planks");
 
         assertTrue(auditor.inspect().consistent(), () -> "world must stay Auditor-consistent: " + auditor.inspect().violations());
     }

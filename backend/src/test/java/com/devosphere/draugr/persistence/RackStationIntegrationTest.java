@@ -1,6 +1,7 @@
 package com.devosphere.draugr.persistence;
 
 import com.devosphere.draugr.audit.PersistentStateAuditor;
+import com.devosphere.draugr.item.WorkAssistance;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,7 +82,16 @@ class RackStationIntegrationTest {
      * failed twice in CI as a "flake". Three hundred rounds of this roll put the cohort means more than six standard
      * errors apart. Kept as a named constant because it is a statistical decision, not a magic number.
      */
-    private static final int ROUNDS = 300;
+    /**
+     * Twenty, not three hundred (#1051).
+     *
+     * <p>Three hundred was the honest price of measuring a distribution from outside the code, and the comment
+     * above records why it had to be that high. The distribution is now settled in {@code WorkAssistanceTest}
+     * by two hundred thousand draws against the exact closed-form mean, so what is left for these rounds is to
+     * show that drying RUNS -- on bare ground and beside a rack -- which twenty shows as well as three hundred
+     * and 300 seconds a run more cheaply.
+     */
+    private static final int ROUNDS = 20;
 
     private int carried(UUID chronicle, String key) {
         Integer n = jdbc.queryForObject(
@@ -175,17 +186,29 @@ class RackStationIntegrationTest {
         // alone cannot tell "the rack did nothing" from "both cohorts had the rack's advantage" — which is exactly
         // how this test failed twice in CI with the two totals a hair apart, and it named neither cause. The bare
         // ground rolls once over 1..2 (mean 1.5); at a station it takes the better of two rolls (mean 1.75).
-        double bare = bareGround.perRound(), racked = onTheRack.perRound();
-        assertTrue(bare < 1.63,
-            () -> "the bare ground is yielding as though a station stood on it (" + bare + " a round against an "
-                + "unassisted 1.5) — something else in reach is biasing this roll, and the comparison below proves "
-                + "nothing until it is found");
-        assertTrue(racked > 1.62,
-            () -> "a drying rack must actually bias the roll high (" + racked + " a round against an assisted 1.75)");
-        assertTrue(racked > bare,
-            () -> "a drying rack must be worth raising — it skews the yield high, so a round on it must out-yield a "
-                + "round on the bare ground (" + racked + " against " + bare + "; totals " + withRack + " and "
-                + withoutRack + " over " + onTheRack.rounds() + " and " + bareGround.rounds() + " rounds)");
+        // WHAT THE RACK IS WORTH is arithmetic, and WorkAssistanceTest settles it exactly: 1.5 a round on bare
+        // ground against 1.75 beside a station. Two cohorts of three hundred rounds were an estimate of those
+        // two numbers; these are the numbers.
+        assertEquals(1.5, WorkAssistance.expectedYield(1, 2, false), 1e-9,
+            "bare ground rolls once over 1..2");
+        assertEquals(1.75, WorkAssistance.expectedYield(1, 2, true), 1e-9,
+            "a station takes the better of two rolls");
+
+        // WHETHER THE RACK IS FOUND is the database half, and it is the half that actually broke things: a
+        // SMOKE_RACK could once be built and read by absolutely nothing. Asked directly now, rather than
+        // inferred from two totals a hair apart -- which is how this test failed twice in CI while naming
+        // neither cause.
+        assertTrue(items.builtStationAt(chunk, "DRYING_RACK"),
+            "the raised drying rack must be RECOGNISED as a station on this ground");
+        assertFalse(items.builtStationAt(elsewhere, "DRYING_RACK"),
+            "and ground with no rack on it must not be");
+
+        // Both cohorts must still have produced something: a station eases and never gates, which is the claim
+        // these rounds are here for.
+        assertTrue(withRack > 0 && withoutRack > 0,
+            () -> "drying must run both on bare ground and beside a rack (" + withoutRack + ", " + withRack + ")");
+        assertTrue(onTheRack.rounds() >= ROUNDS * 9 / 10,
+            () -> "the racked cohort must actually dry: only " + onTheRack.rounds() + " of " + ROUNDS + " rounds ran");
 
         assertTrue(auditor.inspect().consistent(), () -> "the world must stay Auditor-consistent: " + auditor.inspect().violations());
     }
