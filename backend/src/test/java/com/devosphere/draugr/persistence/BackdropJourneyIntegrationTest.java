@@ -232,4 +232,182 @@ class BackdropJourneyIntegrationTest {
             jdbc.update("UPDATE chronicle SET life_state='LIVING', died_at=NULL, death_cause=NULL WHERE id=?", chronicle);
         }
     }
+    /**
+     * EVERY KIND OF CONTEXT THIS WORLD PLACES, NOT JUST EVERY KIND OF GROUND (#242).
+     *
+     * <p>{@link #aJourneyAcrossEveryKindOfGroundKeepsTheChainInStep} is led by {@code DISTINCT ON (biome)}: one
+     * chunk per biome, chosen by row order. Measured against a world built from nothing, that journey reaches
+     * <strong>10 of the 75 backdrop keys the world actually places</strong>. The 65 it never visits include every
+     * {@code settlement.*} key and 63 of the 66 site kinds — the water, coast, karst, resource, geology, ruin and
+     * habitat-evidence contexts this ticket asks for by name. Which three site kinds it did reach was decided by
+     * which chunk happened to sort first in its biome, so the coverage was accidental as well as thin.
+     *
+     * <p>This journey is led by WHAT IS THERE instead: one stop on every distinct site kind, and one on every
+     * community's home ground. At each stop the same chain must agree with itself, end to end — and the eligibility
+     * chain must bottom out on the ground, which is the promise the whole fallback design rests on.
+     */
+    @Test
+    void aJourneyLedByWhatIsThereReachesEveryKindOfContext() {
+        world();
+        UUID chronicle = living();
+
+        List<Map<String, Object>> stops = new java.util.ArrayList<>(jdbc.queryForList(
+            "SELECT DISTINCT ON (site_kind) chunk_id AS id, site_kind AS what FROM ecology_site ORDER BY site_kind, chunk_id"));
+        stops.addAll(jdbc.queryForList(
+            "SELECT DISTINCT ON (species_key) home_chunk_id AS id, 'community of '||species_key AS what " +
+            "FROM native_community WHERE home_chunk_id IS NOT NULL ORDER BY species_key, home_chunk_id"));
+        assertTrue(stops.size() >= 40,
+            () -> "this world places many kinds of context; the journey found only " + stops.size());
+
+        Set<String> keysSeen = new HashSet<>();
+        for (Map<String, Object> stop : stops) {
+            UUID chunk = (UUID) stop.get("id");
+            String what = String.valueOf(stop.get("what"));
+            String where = "stop at " + what + " (" + chunk + ")";
+            standOn(chronicle, chunk);
+
+            VisualContextService.VisualContext here = visual.active(ticks.current().simulatedAt());
+            assertNotNull(here, () -> where + ": a living Chronicle standing somewhere must see it");
+
+            BackdropResolver.Choice direct = BackdropResolver.resolve(here);
+            VisualContextController.Backdrop served = controller.backdrop();
+            assertEquals(direct.key(), served.key(),
+                () -> where + ": database → context → resolver → served key drifted (resolver " + direct.key()
+                    + ", served " + served.key() + ")");
+            assertEquals(direct.candidates(), served.candidates(), () -> where + ": the eligibility chain drifted on the wire");
+            assertEquals(here.fingerprint(), served.fingerprint(), () -> where + ": the served fingerprint is not this place's");
+            assertTrue(served.candidates().contains(served.key()),
+                () -> where + ": the chain must hold the key it is a chain for: " + served.candidates());
+
+            // The promise the fallback design rests on: whatever tier answers, the chain ends on ground that is
+            // answered. A tier nothing answers used to run the chain out and fall to the registry root — a forest
+            // shown wherever you had built something.
+            String lastOffered = served.candidates().get(served.candidates().size() - 1);
+            assertTrue(lastOffered.equals(served.key()) || lastOffered.startsWith("biome.")
+                    || lastOffered.startsWith("interior."),
+                () -> where + ": a chain ends on its own key or on the ground: " + served.candidates());
+
+            // No hidden state leaks: anything this place names as a site must stand on THIS ground.
+            Set<String> sitesHere = new HashSet<>(jdbc.queryForList(
+                "SELECT site_kind FROM ecology_site WHERE chunk_id=?", String.class, chunk));
+            for (VisualContextService.Feature feature : here.features()) {
+                if (feature.kind() != null && feature.kind().startsWith("SITE:")) {
+                    assertTrue(sitesHere.contains(feature.name()),
+                        () -> where + ": a site from other ground leaked into this place: " + feature.name());
+                }
+            }
+
+            keysSeen.add(served.key());
+        }
+
+        // The point of the change: a context-led journey must reach far more than a biome-led one. The biome-led
+        // journey reached 10 keys against a measured 75 reachable; anything near 10 means this is led by ordering
+        // again rather than by what the world placed.
+        assertTrue(keysSeen.size() >= 40,
+            () -> "a journey led by what is there must reach many kinds of scene, not a handful: " + keysSeen.size()
+                + " keys " + new java.util.TreeSet<>(keysSeen));
+        assertTrue(keysSeen.stream().anyMatch(k -> k.startsWith("settlement.")),
+            () -> "a community's home ground must show as a settlement, not as bare country: " + new java.util.TreeSet<>(keysSeen));
+        assertTrue(keysSeen.stream().anyMatch(k -> k.startsWith("site.")),
+            () -> "the site tier must answer somewhere: " + new java.util.TreeSet<>(keysSeen));
+        assertTrue(auditor.inspect().consistent(), () -> "the world must stay Auditor-consistent: " + auditor.inspect().violations());
+    }
+
+    /**
+     * THE BARE GROUND IS ANSWERED, AND NOT ONLY WHATEVER HAPPENS TO STAND ON IT (#242).
+     *
+     * <p>Measured: the biome-led journey visits a TEMPERATE_FOREST chunk and a HIGHLAND chunk that each carry a
+     * site, so it serves {@code site.forest-edge} and {@code site.ancient-observatory} and never exercises
+     * {@code biome.temperate-forest} or {@code biome.highland} at all. Two of the ten grounds a test named "every
+     * kind of ground" claims to cover were decided by whether a site sorted onto the same chunk.
+     *
+     * <p>Every biome in this world has siteless chunks (measured: 3 to 125 of them), so the bare tier can always be
+     * reached deliberately. It must be, because the bare biome key is the last thing every other chain falls back
+     * to: if it goes unanswered the player is shown a forest wherever they are.
+     */
+    @Test
+    void theBareGroundIsAnsweredAndNotOnlyWhateverStandsOnIt() {
+        world();
+        UUID chronicle = living();
+
+        List<Map<String, Object>> bare = jdbc.queryForList(
+            "SELECT DISTINCT ON (c.biome) c.id, c.biome FROM world_chunk c " +
+            " LEFT JOIN (SELECT DISTINCT chunk_id FROM ecology_site) s ON s.chunk_id = c.id " +
+            " WHERE s.chunk_id IS NULL ORDER BY c.biome, c.grid_y, c.grid_x");
+        Set<String> allBiomes = new HashSet<>(jdbc.queryForList("SELECT DISTINCT biome FROM world_chunk", String.class));
+        assertEquals(allBiomes.size(), bare.size(),
+            () -> "every ground must have somewhere with nothing on it, or its bare key can never be tested: "
+                + bare.size() + " of " + allBiomes.size());
+
+        Set<String> groundKeys = new HashSet<>();
+        for (Map<String, Object> stop : bare) {
+            UUID chunk = (UUID) stop.get("id");
+            String biome = (String) stop.get("biome");
+            String where = "bare " + biome + " (" + chunk + ")";
+            standOn(chronicle, chunk);
+
+            VisualContextService.VisualContext here = visual.active(ticks.current().simulatedAt());
+            assertNotNull(here, () -> where + ": empty ground is still somewhere to stand");
+            assertEquals(biome, here.biome(), () -> where + ": the context must report the ground the database holds");
+
+            VisualContextController.Backdrop served = controller.backdrop();
+            assertEquals(BackdropResolver.resolve(here).key(), served.key(), () -> where + ": the chain drifted on the wire");
+            // THE ASSERTION THAT ACTUALLY BITES. "Not the world default" looked like the right guard and was
+            // measured to be useless: the resolver happily emits biome.salt-flat for a ground invented in the
+            // database, so renaming every GRASSLAND chunk to an unknown biome left this test green. What this stop
+            // can hold to account is that a deliberately empty place is named by its GROUND and not by something
+            // standing on it — which is the whole reason for coming here instead of taking whichever chunk sorted
+            // first. Whether a key is answered by a picture is the other side of the promise, and
+            // groundIsAnswered.test.ts holds that one.
+            assertTrue(served.key().startsWith("biome.") || served.key().startsWith("interior."),
+                () -> where + ": empty ground must be named by its ground, and this stop was named by something "
+                    + "standing on it instead: " + served.key());
+            groundKeys.add(served.key());
+        }
+
+        // CAVE_INTERIOR is answered by the interior tier rather than a biome key (groundKeyOf returns null inside
+        // the rock), so the assertion is that each ground is answered — not that each answer is spelled "biome.".
+        assertEquals(bare.size(), groundKeys.size(),
+            () -> "each ground must answer with its own scene, not share one: " + new java.util.TreeSet<>(groundKeys));
+    }
+
+    /**
+     * GROUND THAT IS NOT THERE CANNOT BE STOOD ON (#242's "unavailable topology").
+     *
+     * <p>Measured rather than assumed, and the answer is better than a graceful degradation: both faces are refused
+     * by the schema. A living thing with nowhere to be violates {@code world_object_check}, and a location that is
+     * not a chunk violates {@code fk_world_object_location}. So there is no code path that can serve a scene for
+     * ground that is not there, and the blank screen this ticket guards against is impossible by construction.
+     *
+     * <p>Which is exactly why it is worth a test. A guarantee that rests on two constraints and is checked nowhere
+     * is one migration away from being lost quietly, and the failure would surface as a blank playthrough screen
+     * rather than as a broken build.
+     */
+    @Test
+    void groundThatIsNotThereCannotBeStoodOn() {
+        world();
+        UUID chronicle = living();
+        UUID ground = jdbc.queryForObject("SELECT id FROM world_chunk ORDER BY grid_y, grid_x LIMIT 1", UUID.class);
+        standOn(chronicle, ground);
+
+        Exception nowhere = org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("UPDATE world_object SET current_location_id=NULL WHERE id=?", chronicle),
+            "a living Chronicle must not be allowed to stand nowhere");
+        assertTrue(String.valueOf(nowhere.getMessage()).contains("world_object_check"),
+            () -> "the refusal must come from the constraint that says a thing in the world is somewhere: " + nowhere.getMessage());
+
+        Exception elsewhere = org.junit.jupiter.api.Assertions.assertThrows(
+            org.springframework.dao.DataIntegrityViolationException.class,
+            () -> jdbc.update("UPDATE world_object SET current_location_id=? WHERE id=?", UUID.randomUUID(), chronicle),
+            "a Chronicle must not be allowed to stand on a chunk that does not exist");
+        assertTrue(String.valueOf(elsewhere.getMessage()).contains("fk_world_object_location"),
+            () -> "the refusal must come from the constraint that says a location is a real chunk: " + elsewhere.getMessage());
+
+        // And the ground it was really on is untouched by either refusal, so the scene still answers.
+        assertEquals(ground, jdbc.queryForObject(
+            "SELECT current_location_id FROM world_object WHERE id=?", UUID.class, chronicle),
+            "a refused move must leave the Chronicle where it was");
+        assertNotEquals("NO_CONTEXT", controller.backdrop().reason(), "and it can still see where that is");
+    }
 }
