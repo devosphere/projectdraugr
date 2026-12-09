@@ -251,7 +251,11 @@ class AStoneFitForTheWorkIntegrationTest {
             // poorest grade, then carried, then by id. Both are SOUND and both carried, so the lower id wins.
             boolean spent = items.consumeOneHere(me, where, "field_stone", ticks.current().simulatedAt(), "haft_hoe");
             assertTrue(spent, "a stone must have been spent");
-            UUID expected = first.compareTo(second) < 0 ? first : second;
+            // "Lower id" is POSTGRES's order, asked of Postgres. Java's UUID.compareTo compares the two halves as
+            // SIGNED longs, so whenever exactly one id has its top bit set it names the other stone -- the
+            // database orders uuid bytes unsigned. Two random ids differ in that bit half the time, so this test was a coin toss.
+            UUID expected = jdbc.queryForObject(
+                "SELECT id FROM world_object WHERE id IN (?,?) ORDER BY id LIMIT 1", UUID.class, first, second);
             assertEquals("DESTROYED/CONSUMED", jdbc.queryForObject(
                 "SELECT lifecycle_state||'/'||COALESCE(destroyed_cause,'-') FROM world_object WHERE id=?", String.class, expected),
                 "where no rule applies, the order must be the one it has always been");
