@@ -246,16 +246,19 @@ class AStoneFitForTheWorkIntegrationTest {
         UUID where = jdbc.queryForObject("SELECT current_location_id FROM world_object WHERE id=?", UUID.class, me);
         UUID first = aStoneLike(me, 500, "ROUNDED", 0, 70);
         UUID second = aStoneLike(me, 3400, "BLOCKY", 10, 20);
+        // The suite shares one living Chronicle, which may already carry SOUND field stones another test left
+        // in its pack. Grading ours DEFECTIVE puts them ahead of any such stranger on the policy's FIRST
+        // tie-break, so the spend is decided between the two stones this test owns.
+        jdbc.update("UPDATE item_instance SET quality_grade='DEFECTIVE' WHERE object_id IN (?,?)", first, second);
         try {
             // haft_hoe has no stone rule, so stone_suits is TRUE for both and the tie-break is the old one:
-            // poorest grade, then carried, then by id. Both are SOUND and both carried, so the lower id wins.
+            // poorest grade, then carried, then by id. Both are DEFECTIVE and both carried, so the lower id wins.
             boolean spent = items.consumeOneHere(me, where, "field_stone", ticks.current().simulatedAt(), "haft_hoe");
             assertTrue(spent, "a stone must have been spent");
-            // "Lower id" is POSTGRES's order, asked of Postgres. Java's UUID.compareTo compares the two halves as
-            // SIGNED longs, so whenever exactly one id has its top bit set it names the other stone -- the
-            // database orders uuid bytes unsigned. Two random ids differ in that bit half the time, so this test was a coin toss.
+            // "Lower" is PostgreSQL's order, not Java's: UUID.compareTo compares two SIGNED longs while Postgres
+            // compares unsigned bytes, so the two disagree whenever exactly one id has its top bit set.
             UUID expected = jdbc.queryForObject(
-                "SELECT id FROM world_object WHERE id IN (?,?) ORDER BY id LIMIT 1", UUID.class, first, second);
+                "SELECT id FROM (VALUES (?::uuid),(?::uuid)) v(id) ORDER BY id LIMIT 1", UUID.class, first, second);
             assertEquals("DESTROYED/CONSUMED", jdbc.queryForObject(
                 "SELECT lifecycle_state||'/'||COALESCE(destroyed_cause,'-') FROM world_object WHERE id=?", String.class, expected),
                 "where no rule applies, the order must be the one it has always been");
