@@ -2403,7 +2403,7 @@ public class WildlifeEncounterService {
         // chance is higher, because the trap has stood an hour longer. #1026 allows exactly this — "lazy
         // resolution on access is acceptable if equivalent to elapsed-time simulation and cannot be exploited
         // by repeatedly checking" — and the old key failed the second half of that sentence.
-        if (Math.floorMod((trapId + ":" + hoursOut).hashCode(), 100) >= chance) {
+        if (!TrapDraw.hasCaught(trapId.toString(), hoursOut, chance)) {
             jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trapId);
             return new EncounterResult("PARTIAL","The trap is exactly as you set it. Nothing has come to it yet.");
         }
@@ -2411,10 +2411,12 @@ public class WildlifeEncounterService {
         // throat lets in — a crayfish trap does take the odd minnow or dace, and that is honest bycatch.
         // Keyed on the trap and the hour for the same reason as the chance above (#1026): WHAT walked into a
         // trap is a fact about the trap, and must not be redrawn by the act of looking at it.
-        int seed = (trapId + ":" + hoursOut).hashCode();
-        String caught = !quarry.isEmpty() && Math.floorMod(seed >>> 12, 2) == 0
-            ? quarry.get(Math.floorMod(seed >>> 14, quarry.size()))
-            : prey.get(Math.floorMod(seed >>> 4, prey.size()));
+        // EXTRACTED TO TrapDraw FOR #1051. The arithmetic is unchanged -- same seed, same bit slices, same
+        // answers -- but it was only reachable by setting a trap, advancing a clock and reading a row back,
+        // so the only way to hold its PROPORTIONS to account was a sixty-round loop through the database
+        // asserting a share. That test failed 2.08% of CI runs by construction. TrapDraw.quarryShare is the
+        // closed form instead, and TrapDrawTest sweeps four hundred thousand draws with no database at all.
+        String caught = TrapDraw.caught(quarry, prey, trapId.toString(), hoursOut);
         // LOOKING IS NOT TAKING (#1026). This harvested on sight: it created the carried yield, marked the
         // trap sprung and destroyed its object, all inside the act of CHECKING. So there was no such thing as
         // a trap holding something — you could not look without taking, and you could not take without the
@@ -2548,7 +2550,7 @@ public class WildlifeEncounterService {
      * @param hoursOut    how long the set has stood since it was set or last reset
      * @param baitPotency the catalogued potency of what is in it, or 0 for a bare set
      */
-    static int chanceOfACatch(long hoursOut, int baitPotency) {
+    public static int chanceOfACatch(long hoursOut, int baitPotency) {
         int standing = (int) Math.min(UNBAITED_CEILING, 15 + Math.max(0, hoursOut) * 6);
         if (baitPotency <= 0) return standing;
         return Math.min(BAITED_CEILING, standing + baitPotency);
