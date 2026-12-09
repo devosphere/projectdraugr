@@ -4416,7 +4416,16 @@ public class ChronicleActionService {
             // the knife" is still putting the edge back on a tool.
             ||SHAPING_A_NEW_THING.matcher(value).find();
         if((mendsSomething&&!buildingOne&&!namesAnAssembly(value) || fixesSomething)
-           &&!value.contains("shelter")&&!value.contains("frame")&&!value.contains("lean")) return Intent.REPAIR_ITEM;
+           &&!value.contains("shelter")&&!value.contains("frame")&&!value.contains("lean")
+           // GIVING A STONE AN EDGE IS NOT PUTTING ONE BACK (#916). This rule owns "sharpen" and "put an
+           // edge on" because they mean a tool gone blunt -- and a raw field stone is not a tool gone
+           // blunt, it is a blank that never had an edge. Measured: `sharpen the stone` and `put an edge
+           // on the stone` both reached REPAIR_ITEM and were answered "You have nothing by that name
+           // within reach to mend", while the stone in the player's hand was exactly the thing the
+           // sentence meant. `sharpen my knife on the stone` names a knife and stays here.
+           &&!onlyARawStoneIsNamed(value)) return Intent.REPAIR_ITEM;
+
+
         // "fishing net" / "weave a fish net" contain "fish" but are CRAFTING a net, not angling (#36/#43/#44).
         // Making a net is an explicit craft (CRAFT_NET) — a mesh knotted from cordage — distinct from USING a
         // net to fish, which stays FISH. The using verbs (cast/throw/haul/set/with the net) keep it angling.
@@ -6916,6 +6925,42 @@ public class ChronicleActionService {
         return value.toLowerCase(Locale.ROOT).replace("what's", "what is").replace("whats", "what is")
             .replace("i'm", "i am").replace("im ", "i am ").replace("don't", "do not")
             .replaceAll("[^a-z ]+", " ").replaceAll("\s+", " ").trim();
+    }
+
+    /**
+     * Whether a loose STONE is the only thing the sentence names (#916).
+     *
+     * <p>The one guard that lets a stone be given an edge rather than have one put back. Whole-word through
+     * {@link com.devosphere.draugr.item.StoneShaping#namesAStone}, so "whetstone", "cornerstone" and
+     * "millstone" are not stones for this purpose -- they are one word each, and a whetstone is emphatically
+     * a tool somebody is sharpening something ON.
+     *
+     * <p>The list is of OTHER THINGS, not of stones, and it is the narrow half of the question on purpose: a
+     * sentence naming a tool, a garment or a built thing keeps its mending whatever else it mentions. Only a
+     * sentence whose single noun is a stone comes out of this rule.
+     *
+     * <p><b>WHOLE WORDS, and the first cut of this was not.</b> Written with {@code value.contains}, which is
+     * how every substring defect in this file began, the word "pen" in the list matched <i>shar-PEN</i> --
+     * so {@code sharpen the stone} was still refused as a mending while {@code put an edge on the stone}
+     * worked, and the two differ in nothing a player could see. "line" inside "outline" and "saw" inside
+     * "sawdust" were waiting behind it. Measured, not reasoned about.
+     */
+    private static boolean onlyARawStoneIsNamed(String value) {
+        if (!com.devosphere.draugr.item.StoneShaping.namesAStone(value)) return false;
+        for (String somethingElse : new String[]{
+                // tools and weapons, which really do go blunt and really are mended
+                "knife", "blade", "axe", "adze", "chisel", "hatchet", "maul", "spear", "arrow", "awl",
+                "scraper", "burin", "sickle", "scythe", "saw", "needle", "hook", "pick", "hoe", "shovel",
+                "bow", "sword", "club", "hammer", "pestle", "mortar", "quern", "whetstone", "sling",
+                // worn and carried things
+                "boot", "shoe", "shirt", "cloak", "coat", "hood", "mitten", "glove", "belt", "pouch",
+                "basket", "net", "rope", "cord", "line", "sack", "bag", "pack", "waterskin", "pot", "bowl",
+                // hafts and the things stone gets built into
+                "haft", "handle", "shaft", "wall", "hearth", "pit", "ring", "fence", "pen", "floor",
+                "course", "oven", "kiln", "forge", "chimney", "roof", "door", "path", "step", "bridge"})
+            if (com.devosphere.draugr.item.StoneShaping.saidAs(value, somethingElse)
+                || com.devosphere.draugr.item.StoneShaping.saidAs(value, somethingElse + "s")) return false;
+        return true;
     }
 
     private static boolean asksWhatYouHave(String value) {
