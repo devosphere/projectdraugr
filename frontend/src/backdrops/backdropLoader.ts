@@ -12,6 +12,7 @@
  *   - An image that fails to load or decode is rejected for the session and the next choice is taken, so a missing
  *     or corrupt file degrades to a valid neutral scene rather than a blank one.
  */
+import { ASSET_DIR, loadableName, whyUnloadable } from './assetNaming';
 import { decodeArt } from './latestScene';
 import { namesTheGround, pickBackdrop, type RuntimeRecord } from './resolveBackdrop';
 
@@ -31,10 +32,39 @@ function loadRecords(): Promise<RuntimeRecord[]> {
   return records;
 }
 
+// The pattern is spelled out because Vite reads this argument from the source text at build time; a computed
+// one resolves to nothing. `ASSET_GLOB` in ./assetNaming is the one statement of what it must say, and
+// everyDeclaredBackdropIsOneTheAppCanLoad.test.ts reads this line to hold the two together — three copies of this
+// rule drifting apart is how a declared backdrop can become one the application is unable to load (#238).
 const ASSET_URLS = import.meta.glob('../assets/playthrough-*.png', { query: '?url', import: 'default' }) as
   Record<string, () => Promise<string>>;
-const assetPath = (filename: string) => `../assets/${filename}`;
-const available = (filename: string) => assetPath(filename) in ASSET_URLS;
+const assetPath = (filename: string) => `${ASSET_DIR}${filename}`;
+
+/**
+ * Whether this image can be shown: a name the glob could match, AND a file that is actually in the build.
+ *
+ * The name check is not redundant with the lookup. Both failures read as `false` here, but they are different
+ * facts and only one of them is fine: art absent from a checkout is routine and falls back by design, while a
+ * name the glob can never match is a registry claiming an image it cannot produce — silently, for the life of the
+ * build. {@link unloadableNames} is how that one gets said out loud instead of looking like missing art.
+ */
+const available = (filename: string) => loadableName(filename) && assetPath(filename) in ASSET_URLS;
+
+/**
+ * Declared backdrops whose names the application could never load, whatever art is present, with the reason.
+ *
+ * Empty in a healthy registry, including one with none of the art — which is the point: it separates "not in this
+ * checkout" from "not loadable by any checkout", and only the second is a defect.
+ */
+export function unloadableNames(records: readonly { filename: string }[]): string[] {
+  return records.filter(r => !loadableName(r.filename))
+    .map(r => `${r.filename} — ${whyUnloadable(r.filename)}`);
+}
+
+/** The backdrop filenames this build actually carries. Exported so a budget or a gate can count them. */
+export function filenamesInThisBuild(): string[] {
+  return Object.keys(ASSET_URLS).map(p => p.slice(ASSET_DIR.length));
+}
 
 /**
  * How many scenes the cache remembers (#243). A long journey passes through many places, and an unbounded cache

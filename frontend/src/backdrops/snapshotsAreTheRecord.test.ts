@@ -36,7 +36,14 @@ type Entry = {
 const entries: Entry[] = (Array.isArray(manifest) ? manifest : ((manifest as Record<string, unknown>).backdrops
   ?? (manifest as Record<string, unknown>).entries)) as Entry[];
 
-const snapshotNameFor = (filename: string) => filename.replace(/\.(png|jpe?g|webp)$/i, '') + '.webp';
+/**
+ * A snapshot's name, derived from the asset's. Only the one asset extension is stripped, deliberately: this used
+ * to accept `.jpg`, `.jpeg` and `.webp` too, which made it the widest of the three places the asset-naming rule
+ * was written and the one that made the gap reachable (#238). A declared `.webp` would have been snapshotted
+ * here, passed the bijection below and the review gates above it, and been invisible to the loader forever. Now
+ * an asset the application cannot load fails `everyDeclaredBackdropIsOneTheAppCanLoad` instead of passing here.
+ */
+const snapshotNameFor = (filename: string) => filename.replace(/\.(png)$/i, '') + '.webp';
 
 const onDisk = () => (fs.existsSync(SNAPSHOTS) ? fs.readdirSync(SNAPSHOTS).filter(f => f.endsWith('.webp')) : []);
 
