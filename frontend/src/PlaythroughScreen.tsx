@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { latestOnly, sceneToFadeFrom } from './backdrops/latestScene';
 import { loadScene } from './backdrops/backdropLoader';
+import { CENTRED_POSITION } from './backdrops/cropFraming';
 import { playerWords, setAsideLine, setAsideSteps } from './playerWords';
 
 const previewBody = [
@@ -119,20 +120,28 @@ export function PlaythroughScreen({ apiUrl, onReturnToMainMenu }: { apiUrl?: str
   // guess the player saw on grassland.
   // `named` is whether the scene's label is a PLACE (#932). The registry root is a stand-in image, so its
   // label — "Forest" — is not a locality and is not shown as one.
-  const [location, setLocation] = useState<{ art: string | null; label: string; terrain: string | null; named: boolean }>(
-    { art: null, label: 'Uncharted ground', terrain: null, named: false });
+  const [location, setLocation] = useState<{ art: string | null; label: string; terrain: string | null; named: boolean; focus: string }>(
+    { art: null, label: 'Uncharted ground', terrain: null, named: false, focus: CENTRED_POSITION });
   // #239: the scene a new one fades in over. The new art has already decoded before setLocation (#237), so the
   // fade never starts on a blank frame; the old scene stays as the ground underneath until it is fully covered.
   // Someone who has asked for reduced motion gets the change at once, with no fade at all.
   const [fadingFrom, setFadingFrom] = useState<string | null>(null);
   const shownArt = useRef(location.art);
+  // AND WHERE THE OUTGOING SCENE WAS ANCHORED (#239). During a fade two different images are on screen at
+  // once — the old one as the ground, the new one fading in above it — and they need not share an anchor.
+  // Carrying only the outgoing URL would paint the old picture at the NEW one's focal point for the length
+  // of the fade, which reads as the scene lurching just before it is replaced.
+  const shownFocus = useRef(location.focus);
+  const [fadingFromFocus, setFadingFromFocus] = useState(CENTRED_POSITION);
   useEffect(() => {
     if (shownArt.current === location.art) return;
     const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // Nothing to fade from before the first scene: it simply appears.
     setFadingFrom(sceneToFadeFrom(shownArt.current, location.art, reduced));
+    setFadingFromFocus(shownFocus.current);
     shownArt.current = location.art;
+    shownFocus.current = location.focus;
   }, [location.art]);
   const [environment, setEnvironment] = useState({ time: 'Early morning', weather: 'Light rain', season: 'Early spring' });
   const [panel, setPanel] = useState<Panel>('none');
@@ -200,7 +209,8 @@ export function PlaythroughScreen({ apiUrl, onReturnToMainMenu }: { apiUrl?: str
       // The GROUND is taken whether or not a scene could be shown. A backdrop that fails to load must never
       // leave the heading describing the last place the Chronicle stood — that is how "Forest" survived a walk
       // onto open grassland and back.
-      if (scene) setLocation({ art: scene.art, label: scene.label, terrain, named: scene.namesTheGround });
+      if (scene) setLocation({ art: scene.art, label: scene.label, terrain, named: scene.namesTheGround,
+                               focus: scene.focus });
       else setLocation(previous => ({ ...previous, terrain }));
     }).catch(() => undefined);
   }
@@ -396,8 +406,11 @@ export function PlaythroughScreen({ apiUrl, onReturnToMainMenu }: { apiUrl?: str
   const menuItems = (prototypeMode ? [['chronicle','Chronicle'],['equipment','Equipment'],['load','Load'],['storage','Storage'],['crafting','Crafting'],['construction','Construction'],['knowledge','Knowledge'],['map','Chronicle Map'],['literature','Literature']] : [['chronicle','Chronicle'],['equipment','Equipment'],['load','Load'],...(items?.containers.length ? [['storage','Storage']] : []),...(discoveries?.discoveries.includes('WOVEN_BASKET') ? [['crafting','Crafting']] : []),...(discoveries?.constructions.length ? [['construction','Construction']] : []),...(discoveries?.discoveries.length ? [['knowledge','Knowledge']] : [])]) as [Panel,string][];
 
   const groundArt = fadingFrom ?? location.art;
-  return <main className="playthrough" style={groundArt ? { backgroundImage: `url(${groundArt})` } : undefined}>
-    {fadingFrom && <div key={location.art} className="scene-fade" aria-hidden="true" style={{ backgroundImage: `url(${location.art})` }} onAnimationEnd={() => setFadingFrom(null)} />}
+  // #239: each layer is anchored to ITS OWN image. While a fade runs the ground is the outgoing scene and
+  // the layer above is the incoming one, so they take different focal points; once it ends they are the same.
+  const groundFocus = fadingFrom ? fadingFromFocus : location.focus;
+  return <main className="playthrough" style={groundArt ? { backgroundImage: `url(${groundArt})`, backgroundPosition: groundFocus } : undefined}>
+    {fadingFrom && <div key={location.art} className="scene-fade" aria-hidden="true" style={{ backgroundImage: `url(${location.art})`, backgroundPosition: location.focus }} onAnimationEnd={() => setFadingFrom(null)} />}
     <div className="playthrough-vignette" />
     {/* #239: what a sighted player reads off the picture, said for a screen reader. Built only from the general
         place label, the time and the weather — never a site the Chronicle has not been told about. */}

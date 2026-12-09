@@ -13,6 +13,7 @@
  *     or corrupt file degrades to a valid neutral scene rather than a blank one.
  */
 import { ASSET_DIR, loadableName, whyUnloadable } from './assetNaming';
+import { backgroundPositionFor } from './cropFraming';
 import { decodeArt } from './latestScene';
 import { namesTheGround, pickBackdrop, type RuntimeRecord } from './resolveBackdrop';
 
@@ -26,6 +27,9 @@ function loadRecords(): Promise<RuntimeRecord[]> {
       backdropKey: b.backdropKey, filename: b.filename, contentHash: b.contentHash, label: b.label,
       lifecycle: b.lifecycle, fallbackKey: b.fallbackKey, precedenceWeight: b.precedenceWeight,
       contexts: b.contexts ?? [],
+      // #239. Absent on every record today, and read field-by-field like the rest so that the day one
+      // carries an anchor it is one number in the manifest and no code change at all.
+      focalPoint: (b as { focalPoint?: { x: number; y: number } | null }).focalPoint ?? null,
     })));
     records.catch(() => { records = null; }); // a failed fetch is retried next time rather than remembered
   }
@@ -71,26 +75,57 @@ export function filenamesInThisBuild(): string[] {
  * would hold a reference to every image the browser ever decoded. Least-recently-used is evicted; an evicted URL is
  * simply fetched again, and the browser's own HTTP cache usually answers that without touching the network.
  */
-const MAX_CACHED_SCENES = 12;
+export const MAX_CACHED_SCENES = 12;
 const urlCache = new Map<string, Promise<string>>();
 const rejected = new Set<string>();
 
-function urlFor(record: RuntimeRecord): Promise<string> {
-  const cacheKey = `${record.filename}#${record.contentHash}`;
-  const cached = urlCache.get(cacheKey);
-  if (cached) {
-    urlCache.delete(cacheKey);       // re-insert so Map iteration order stays least-recently-used first
-    urlCache.set(cacheKey, cached);
+/** The key a scene is cached under. Content hash included, so a replaced image is never served from the cache. */
+export function sceneCacheKey(record: { filename: string; contentHash: string }): string {
+  return `${record.filename}#${record.contentHash}`;
+}
+
+/**
+ * THE EVICTION ITSELF, AS ARITHMETIC ON A MAP (#243).
+ *
+ * Pulled out of `urlFor` so that the bound this project promises — "long navigation does not retain unbounded
+ * decoded images" — is something a test can actually hold it to. It was unobservable before: the cache was a
+ * module-private Map with no reader, so the 12-scene limit was a number in a comment that nothing checked.
+ * Nothing about the behaviour changed here; what changed is that it can now be proved.
+ *
+ * `Map` iterates in insertion order, so the oldest key is simply the first. A hit is deleted and re-inserted to
+ * move it to the young end — which is what makes this least-RECENTLY-used rather than least-recently-ADDED, and
+ * is the difference between a scene you keep returning to surviving and being dropped on its twelfth neighbour.
+ */
+export function rememberInCache<T>(cache: Map<string, T>, key: string, make: () => T, limit: number): T {
+  const cached = cache.get(key);
+  if (cached !== undefined) {
+    cache.delete(key);               // re-insert so Map iteration order stays least-recently-used first
+    cache.set(key, cached);
     return cached;
   }
-  const url = ASSET_URLS[assetPath(record.filename)]();
-  urlCache.set(cacheKey, url);
-  while (urlCache.size > MAX_CACHED_SCENES) {
-    const oldest = urlCache.keys().next();
+  const made = make();
+  cache.set(key, made);
+  while (cache.size > limit) {
+    const oldest = cache.keys().next();
     if (oldest.done) break;
-    urlCache.delete(oldest.value);
+    cache.delete(oldest.value);
   }
-  return url;
+  return made;
+}
+
+/** Which scenes the cache is holding, oldest first. The only reader of this is the test that bounds it. */
+export function scenesHeldInMemory(): string[] {
+  return [...urlCache.keys()];
+}
+
+/** Empties the cache, so a test owns what it measures instead of inheriting another test's journey. */
+export function forgetCachedScenes(): void {
+  urlCache.clear();
+}
+
+function urlFor(record: RuntimeRecord): Promise<string> {
+  return rememberInCache(urlCache, sceneCacheKey(record),
+    () => ASSET_URLS[assetPath(record.filename)](), MAX_CACHED_SCENES);
 }
 
 export interface Scene {
@@ -106,6 +141,15 @@ export interface Scene {
    * symptom #878 was filed about. The ground is already named above it; a stand-in needs no name.
    */
   namesTheGround: boolean;
+  /**
+   * The CSS `background-position` this scene is painted with (#239).
+   *
+   * `50% 50%` for everything in the registry today, because everything in it survives a centred crop. It
+   * is carried on the scene rather than left to the stylesheet so that an anchored image is anchored in
+   * BOTH places it is painted — the ground and the cross-fade layer above it — which is the kind of thing
+   * that otherwise gets fixed in one and not the other and shows as a jump mid-fade.
+   */
+  focus: string;
 }
 
 /**
@@ -121,7 +165,8 @@ export async function loadScene(candidates: string[]): Promise<Scene | null> {
       const art = await urlFor(pick.record);
       await decodeArt(art);
       return { backdropKey: pick.record.backdropKey, label: pick.record.label, art,
-               namesTheGround: namesTheGround(pick) };
+               namesTheGround: namesTheGround(pick),
+               focus: backgroundPositionFor(pick.record) };
     } catch {
       rejected.add(pick.record.filename);
       urlCache.delete(`${pick.record.filename}#${pick.record.contentHash}`);

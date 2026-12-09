@@ -685,6 +685,26 @@ public class PhysicalItemService {
             lowerText, lowerText, lowerText, lowerText, padded, lowerText);
     }
 
+    /**
+     * WHAT IS ACTUALLY IN IT (#952) — the substance, not just the fact that there is one.
+     *
+     * <p>{@link #isPoisonousForage} answers "will this hurt me"; this answers "with what", which is the
+     * question the body's own history is kept against. A death cap and a fly agaric both return true from
+     * the boolean and they are not the same event: one is never learned and ruins a liver, the other is
+     * survivable and genuinely does get easier.
+     *
+     * <p>V508's CHECK constraint keeps the two in step — a flora is poisonous if and only if it names a
+     * toxin — so this returning null for something {@code isPoisonousForage} calls true is not a case the
+     * database permits. The caller still treats null as "no known substance" rather than assuming.
+     */
+    @Transactional(readOnly = true)
+    public String toxinOfForage(String itemKey) {
+        return jdbc.query(
+            "SELECT fd.toxin_key FROM flora_drop d JOIN flora_definition fd ON fd.flora_key = d.flora_key "
+          + "WHERE d.item_key = ? AND fd.toxin_key IS NOT NULL LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, itemKey);
+    }
+
     /** True if eating this item is dangerous — it drops from a flora marked poisonous (e.g. death cap, fly agaric). */
     @Transactional(readOnly = true)
     public boolean isPoisonousForage(String itemKey) {
