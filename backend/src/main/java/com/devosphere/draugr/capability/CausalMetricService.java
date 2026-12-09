@@ -275,6 +275,11 @@ public class CausalMetricService {
             case "HEAT_ACCLIMATION" -> rose
                 ? " You are working through the heat of the day without having to stop and sit in the shade of it. The sweat comes sooner and does more."
                 : " The heat is telling on you again. You are standing in the shade more than the work allows for.";
+            // #950. Said in terms a body can actually notice about itself. Nobody feels an immune system;
+            // what they feel is that the small sicknesses stopped arriving, or that they have started to.
+            case "IMMUNE_HEALTH" -> rose
+                ? " You have stopped catching things. The chill that would have put you on your back for two days last month passes through you now and goes."
+                : " You are picking up every little sickness that comes near you, and holding on to each one longer than you should.";
             default -> rose ? " Something in you has strengthened." : " Something in you has slackened.";
         };
     }
