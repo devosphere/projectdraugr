@@ -213,9 +213,21 @@ public class ChroniclePhysiologyService {
             // WHAT THIS BODY IS USED TO (#951). A Chronicle who has wintered defends their set point in air
             // that would have taken ground off them on their first morning. Read as it stands at the start of
             // the span, with the rest of the raw state, so the weather acts on the body that met it.
+            //
+            // AND HOW WELL IT RESISTS A SICKNESS (#950), read in the same breath for the same reason: the
+            // span acts on the body that met it. Defaulted to the ordinary 0.5 and not to 0, matching the
+            // column — a body with no row is an ordinary body, never an undefended one.
             double[] used = jdbc.query(
-                "SELECT cold_acclimation, heat_acclimation FROM chronicle_capability_adaptation WHERE chronicle_id=?",
-                r -> r.next() ? new double[]{r.getDouble(1), r.getDouble(2)} : new double[]{0, 0}, id);
+                "SELECT cold_acclimation, heat_acclimation, immune_health FROM chronicle_capability_adaptation WHERE chronicle_id=?",
+                r -> r.next() ? new double[]{r.getDouble(1), r.getDouble(2), r.getDouble(3)}
+                              : new double[]{0, 0, ORDINARY_DEFENCE}, id);
+            double defended = used[2];
+            // HOW BROAD THE DIET HAS BEEN, counted from the families eaten inside the window and nothing
+            // else. One row per family per Chronicle (V507), so this is a count over at most twenty-three
+            // rows and the tenth helping of one root is worth exactly what the first was.
+            double variedFare = howVariedTheFare(jdbc.queryForObject(
+                "SELECT count(*) FROM chronicle_recent_fare WHERE chronicle_id=? AND last_eaten_at >= ?",
+                Integer.class, id, Timestamp.from(now.minus(FARE_WINDOW))));
             // AND THE WHOLE SPAN AT ONCE, in closed form, because the air, the body and the fire are all
             // pulling at one temperature and were being applied as three independent fractions of it (#1067).
             Thermal warmth = thermoregulate(core, hours, environment.ambient(), effectiveWind,
@@ -258,8 +270,13 @@ public class ChroniclePhysiologyService {
             // These are rates per hour and they are kept as rates now. The sum goes through integrate()
             // below with a carry, which is how starvation, reserves and nutrition have always done it —
             // illness was the last counter still rounding, and the only one that kills at a hundred.
-            double illnessPressure = (hygiene <= 10 ? hours * .4 : 0) + (wetness >= 70 && core < 36.0 ? hours * .6 : 0)
+            double rawIllnessPressure = (hygiene <= 10 ? hours * .4 : 0) + (wetness >= 70 && core < 36.0 ? hours * .6 : 0)
                                    + (injury >= 60 ? hours * .15 : 0) + smokePressure + refusePressure;
+            // AND WHAT THE BODY HAS BUILT UP AGAINST ALL OF IT (#950). A Chronicle who has been kept warm,
+            // dry, clean, fed on a varied diet and rested for weeks is harder to make ill than one who has
+            // not — which was true of nothing until now, because howWellKept() reads only this instant.
+            // Eased by at most 40%: the filthy camp still gets you, it just takes longer.
+            double illnessPressure = pressureAgainstDefence(rawIllnessPressure, defended);
             // AND THE BODY MENDS (#909). Illness only ever rose. Every source of it above is answerable —
             // wash, get dry, get warm, vent the hearth, dig a latrine, dress the wound that is feeding it —
             // and answering every one of them left the Chronicle exactly as sick as before, with illness
@@ -272,8 +289,12 @@ public class ChroniclePhysiologyService {
             // Warm, dry, clean, fed and watered, rested: three of those to mend at all, and all five to mend
             // at the speed the worst single pressure above would have raised it. Deliberately slow. Getting
             // out of this is days of looking after yourself, which is the point.
+            int keptHowWell = howWellKept(core, wetness, hygiene, reserves, nutrition, starvation, water, sleepDebt);
+            // And thrown off FASTER by a body that has built something up (#950), by up to half again. The
+            // other half of the same idea as the pressure above: #909 decided what good care is worth per
+            // hour, and #950 decides what a history of it is worth on top.
             double mending = illnessPressure > 0 || illness <= 0 ? 0
-                        : illnessMended(hours, howWellKept(core, wetness, hygiene, reserves, nutrition, starvation, water, sleepDebt));
+                        : mendingWithDefence(illnessMended(hours, keptHowWell), defended);
             // WHICH WAY IT IS GOING, written down by the one piece of code that knows (#909). The reading
             // repeats this rather than working it out a second time against a partial view of the world.
             //
@@ -514,6 +535,34 @@ public class ChroniclePhysiologyService {
                         taught.heat() > 0 ? "heat endured and come through" : why, exposed, ableToAdapt, now);
             }
 
+            // AND WHAT THE SPAN DID TO ITS DEFENCE AGAINST SICKNESS (#950). Judged on the span that has just
+            // happened: how well the body was kept through it, how broad the diet behind it has been, whether
+            // a sickness was being carried or thrown off, and whether anything was straining it. Through
+            // move() like the two above, so each change lands on #953's ledger with its cause and the state
+            // it happened under, and so a meaningful shift is FELT rather than merely stored.
+            //
+            // There is deliberately no per-meal term anywhere: the ticket requires that repeated consumption
+            // in a short period must not erase a severe illness, and the way that is guaranteed is that food
+            // reaches this number only through sustained nutrition and distinct families -- both of which a
+            // tenth helping in one hour moves by nothing at all.
+            double defenceMoved = whatCareDidForDefence(hours, keptHowWell, variedFare, illness,
+                                                        illnessTrend < 0, stress, sleepDebt, defended);
+            if (defenceMoved != 0) {
+                boolean built = defenceMoved > 0;
+                boolean cameThrough = illnessTrend < 0 && illness >= ILLNESS_WORTH_SURVIVING;
+                metrics.move(id, "IMMUNE_HEALTH", defenceMoved,
+                    built ? (cameThrough ? "RECOVERY" : "NOURISHMENT")
+                          : whatCostTheDefence(illness, keptHowWell,
+                                               isFedEnoughToMend(reserves, nutrition, starvation)),
+                    null,
+                    built ? (cameThrough ? "a sickness fought off and come through"
+                                         : "being properly kept, on food with some breadth to it")
+                          : illness > 0 ? "the cost of carrying a sickness"
+                          : keptHowWell <= KEPT_SO_BADLY_IT_COSTS ? "cold, filth, hunger and no rest"
+                          : "a body run past what it had to give",
+                    (int) Math.max(1, Math.round(hours * 60)), variedFare, now);
+            }
+
             int energyCeiling = 20 + (int) Math.round(reserves * 0.8);
             if (energy > energyCeiling) energy = energyCeiling;
             // Deep starvation takes the ceiling down further: a body this far gone has nothing to give.
@@ -720,6 +769,23 @@ public class ChroniclePhysiologyService {
      */
     @Transactional
     public void eatOneOf(UUID chronicleId, String itemKey, com.devosphere.draugr.quality.QualityGrade grade) {
+        // WHICH FAMILY OF FOOD THIS WAS, written down (#950). food_family has been catalogued for every food
+        // since V482 and read by nothing; a diet of one root and a diet of six kinds of food were the same
+        // diet to this simulation. One row per family per Chronicle, so eating the same thing again moves a
+        // timestamp and adds nothing -- which is precisely what stops repeated eating from being a cure.
+        String family = jdbc.query("SELECT food_family FROM food_nourishment WHERE item_key=?",
+            rs -> rs.next() ? rs.getString(1) : null, itemKey);
+        if (nourishingFamily(family)) {
+            // Timed by the WORLD clock, taken in the statement itself rather than passed in. eatOneOf has no
+            // Instant, and giving it one would mean changing every caller in ChronicleActionService; the
+            // simulated time is a fact the database already holds, and reading it here keeps a meal's date in
+            // step with the span that will count it — a wall-clock `now()` would not be.
+            jdbc.update("INSERT INTO chronicle_recent_fare (chronicle_id, food_family, last_eaten_at) "
+                      + "VALUES (?, ?, (SELECT simulated_at FROM simulation_clock WHERE id = 1)) "
+                      + "ON CONFLICT (chronicle_id, food_family) "
+                      + "DO UPDATE SET last_eaten_at = EXCLUDED.last_eaten_at",
+                chronicleId, family.trim().toUpperCase(java.util.Locale.ROOT));
+        }
         var worth = jdbc.query(
             "SELECT d.unit_volume_ml, d.unit_mass_grams, f.kcal_per_100g, f.water_percent, " +
             "       f.digestion_ml_per_hour, f.settles_the_nerves " +
@@ -1475,6 +1541,170 @@ public class ChroniclePhysiologyService {
      */
     static double illnessMended(double hours, int howWellKept) {
         return howWellKept < 3 ? 0 : hours * .2 * (howWellKept - 2);
+    }
+
+    // =================================================================================================
+    // WHAT KEEPS A BODY FROM FALLING ILL (#950)
+    //
+    // #909 made a well-kept body mend, and howWellKept() reads the body AS IT IS THIS INSTANT. So three
+    // months of being warm, dry, clean, fed and rested bought exactly what ten minutes of it bought:
+    // nothing that outlasted the hour. Everything below is the part that lasts.
+    //
+    // Pure and static, every one of them, so the rates can be read and held to account without a
+    // database or a world -- the same reason illnessMended() above is.
+    // =================================================================================================
+
+    /** The body a Chronicle arrives with: ordinarily well, not undefended. Matches V507's column default. */
+    public static final double ORDINARY_DEFENCE = 0.5;
+
+    /** How far back a diet is counted. A week: long enough that one day of variety is not a varied diet. */
+    static final java.time.Duration FARE_WINDOW = java.time.Duration.ofDays(7);
+
+    /** Distinct nourishing families in {@link #FARE_WINDOW} that count as a fully varied diet. */
+    static final int FAMILIES_THAT_MAKE_A_VARIED_DIET = 6;
+
+    /** Per hour of being properly kept, before diminishing returns. A fortnight of good care at best. */
+    static final double DEFENCE_GAINED_PER_HOUR = 0.0016;
+
+    /** Per hour of prolonged neglect. Faster than it is built, as health always is. */
+    static final double DEFENCE_LOST_PER_HOUR = 0.0022;
+
+    /** Per hour of carrying a sickness, at its full severity: fighting one spends what resists the next. */
+    static final double DEFENCE_SPENT_FIGHTING_PER_HOUR = 0.0012;
+
+    /** Per hour of actually mending from a real sickness. What a body comes through, it comes through. */
+    static final double DEFENCE_EARNED_RECOVERING_PER_HOUR = 0.0009;
+
+    /** An illness worth having survived. Below this, recovering teaches the body nothing it did not know. */
+    static final int ILLNESS_WORTH_SURVIVING = 25;
+
+    /** howWellKept at or above which care is building something. Four of the five, not merely most. */
+    static final int KEPT_WELL_ENOUGH_TO_BUILD = 4;
+
+    /** howWellKept at or below which neglect is taking something. */
+    static final int KEPT_SO_BADLY_IT_COSTS = 2;
+
+    /** How much of the pressure toward illness a perfect defence eases. NOT 1.0, and never will be. */
+    static final double DEFENCE_EASES_PRESSURE_BY = 0.40;
+
+    /** How much faster a perfect defence throws a sickness off. A quickening, not a cure. */
+    static final double DEFENCE_SPEEDS_MENDING_BY = 0.50;
+
+    /**
+     * WHICH FOOD FAMILIES COUNT TOWARD A VARIED DIET, and the three that deliberately do not.
+     *
+     * <p>{@code food_family} is catalogued for every food (V482) and was read by nothing at all, so this is
+     * the first code to have an opinion about it. Twenty of the twenty-three families are food a person
+     * lives on and count. Three do not, and each for its own reason rather than by taste:
+     *
+     * <ul>
+     *   <li>{@code WATER} — hydration, which {@link #howWellKept} already counts separately. Counting it
+     *       here would pay a Chronicle twice for drinking and let water alone widen a diet of one root.</li>
+     *   <li>{@code BAIT} — not food for people. It is catalogued in {@code food_nourishment} because a
+     *       bait pouch has mass and bulk, not because anybody should be living on it.</li>
+     *   <li>{@code FLOUR} — an ingredient. The bread it becomes is BREAD and counts; counting the flour as
+     *       well would make one grain into two kinds of eating.</li>
+     * </ul>
+     *
+     * <p>Held as an explicit exclusion rather than an inclusion list on purpose: a family added to the
+     * catalogue later counts by default, so a new kind of food broadens a diet without anybody having to
+     * remember this method exists. A test holds the live catalogue to this, so a new family that genuinely
+     * should NOT count cannot slip in unexamined either.
+     */
+    public static final java.util.Set<String> FAMILIES_THAT_ARE_NOT_A_MEAL =
+        java.util.Set.of("WATER", "BAIT", "FLOUR");
+
+    /** Whether eating this family broadens a diet. */
+    public static boolean nourishingFamily(String foodFamily) {
+        return foodFamily != null && !foodFamily.isBlank()
+            && !FAMILIES_THAT_ARE_NOT_A_MEAL.contains(foodFamily.trim().toUpperCase(java.util.Locale.ROOT));
+    }
+
+    /**
+     * HOW BROAD A DIET IS, 0..1, from the number of distinct nourishing families eaten in the window.
+     *
+     * <p>Six families is a varied diet and more than six is not better than varied — the ceiling is there
+     * because the thing being measured is breadth, and a body eating roots, fish, greens, nuts, eggs and
+     * berries is nourished whether or not it also had shellfish. Linear up to that, so the second family
+     * matters as much as the sixth: going from one food to two is the real change.
+     */
+    static double howVariedTheFare(int familiesInTheWindow) {
+        return Math.max(0, Math.min(1, familiesInTheWindow / (double) FAMILIES_THAT_MAKE_A_VARIED_DIET));
+    }
+
+    /**
+     * WHAT THE SPAN DID TO THIS BODY'S DEFENCE AGAINST SICKNESS, as a signed change.
+     *
+     * <p>Four forces, and they are summed rather than ranked because a body can be doing two of them at
+     * once — mending from a fever in a warm dry camp is gaining on three counts and losing on one:
+     *
+     * <ol>
+     *   <li><b>CARE BUILDS IT.</b> Four of {@link #howWellKept}'s five, a diet with some breadth to it, and
+     *       nothing straining the body. Scaled by how good the care actually is, so five-of-five with a
+     *       varied diet builds at the full rate and four-of-five on one food builds slowly.</li>
+     *   <li><b>NEGLECT TAKES IT.</b> Two or fewer of the five. Faster than care builds it.</li>
+     *   <li><b>A SICKNESS SPENDS IT</b> while it lasts, in proportion to how bad it is. This is why a
+     *       second illness on the heels of a first lands on a body less able to answer it.</li>
+     *   <li><b>AND COMING THROUGH ONE EARNS IT BACK</b> — but only while actually mending, and only from an
+     *       illness bad enough to have been a real fight. A sniffle teaches nothing.</li>
+     * </ol>
+     *
+     * <p>Gains carry {@code (1 - held)} and losses carry {@code held}, so both ends are hard to reach and
+     * neither is reachable at all: a body cannot be made immune, and a living body is never defenceless.
+     *
+     * @param mending  whether illness is actually going DOWN this span — the trend, not the hope
+     */
+    static double whatCareDidForDefence(double hours, int howWellKept, double variedFare, int illness,
+                                        boolean mending, int stress, double sleepDebt, double held) {
+        if (hours <= 0) return 0;
+        double gain = 0, loss = 0;
+
+        boolean strained = stress >= 70 || sleepDebt >= 36;
+        if (howWellKept >= KEPT_WELL_ENOUGH_TO_BUILD && !strained) {
+            // How good the care is, not merely that it passes: the fifth point of howWellKept and the
+            // breadth of the diet each carry half of it.
+            double quality = 0.5 * (howWellKept - KEPT_WELL_ENOUGH_TO_BUILD + 1) / 2.0 + 0.5 * variedFare;
+            gain += hours * DEFENCE_GAINED_PER_HOUR * Math.max(0, Math.min(1, quality));
+        }
+        if (howWellKept <= KEPT_SO_BADLY_IT_COSTS) loss += hours * DEFENCE_LOST_PER_HOUR;
+        if (strained && howWellKept < KEPT_WELL_ENOUGH_TO_BUILD) loss += hours * DEFENCE_LOST_PER_HOUR * 0.5;
+        if (illness > 0) loss += hours * DEFENCE_SPENT_FIGHTING_PER_HOUR * (illness / 100.0);
+        if (mending && illness >= ILLNESS_WORTH_SURVIVING) gain += hours * DEFENCE_EARNED_RECOVERING_PER_HOUR;
+
+        double room = Math.max(0, Math.min(1, held));
+        return gain * (1 - room) - loss * room;
+    }
+
+    /**
+     * THE PRESSURE TOWARD ILLNESS, EASED BY WHAT THE BODY HAS BUILT.
+     *
+     * <p>Bounded at {@link #DEFENCE_EASES_PRESSURE_BY}, which is 0.40 and not 1.0. A filthy camp in the wet
+     * still makes a Chronicle ill however well they have been kept beforehand; it takes longer about it.
+     * This is the clause of the ticket that says the effects are bounded, and it is enforced by arithmetic
+     * that cannot reach zero rather than by a rule somebody has to remember.
+     */
+    static double pressureAgainstDefence(double pressure, double defended) {
+        return pressure * (1 - DEFENCE_EASES_PRESSURE_BY * Math.max(0, Math.min(1, defended)));
+    }
+
+    /** And the other side: a built-up body throws a sickness off faster. Up to half again, never more. */
+    static double mendingWithDefence(double mending, double defended) {
+        return mending * (1 + DEFENCE_SPEEDS_MENDING_BY * Math.max(0, Math.min(1, defended)));
+    }
+
+    /**
+     * WHY A DEFENCE FELL, named from V474's allowed causes.
+     *
+     * <p>The same shape as {@link #whatHeldTheBodyBack}: the ledger's vocabulary is a closed CHECK
+     * constraint, so the reason has to be chosen from it rather than invented, and the binding one is
+     * whichever is actually worst. ILLNESS when a sickness is doing it, NOURISHMENT when the body has
+     * nothing to build with, EXPOSURE for the cold, the wet and the filth that {@code howWellKept} counts.
+     */
+    static String whatCostTheDefence(int illness, int howWellKept, boolean fedEnough) {
+        if (illness >= ILLNESS_WORTH_SURVIVING) return "ILLNESS";
+        if (!fedEnough) return "NOURISHMENT";
+        if (howWellKept <= KEPT_SO_BADLY_IT_COSTS) return "EXPOSURE";
+        return "NEGLECT";
     }
 
 
