@@ -3,6 +3,7 @@ package com.devosphere.draugr.ai;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -88,6 +89,12 @@ public class IntentReader {
     }
 
     /**
+     * Whether the reader would consult a model at all. With AI off it is never asked, and nothing is recorded
+     * about a reading that was never taken: the deterministic game is unchanged and the receipt table says so.
+     */
+    public boolean isActive() { return props.isInterpreterActive(); }
+
+    /**
      * The one act the words ask for, or {@link Reading#NOTHING}.
      *
      * @param actionText     what the player typed
@@ -135,21 +142,40 @@ public class IntentReader {
      *
      * <p>Append-only by trigger (V359), and never load-bearing: the row is a record of a decision already made.
      *
-     * <p>IN ITS OWN TRANSACTION, which is what makes "never load-bearing" true rather than merely intended.
-     * Joining the action's transaction would mean a bad row — a reason code the CHECK does not name, say —
-     * marking that transaction rollback-only, and the Chronicle would lose a perfectly good action because the
-     * note about it could not be filed. Caught at the call site as well, because a REQUIRES_NEW failure still
-     * propagates to the caller; the two together are the whole guarantee.
+     * <p>BEHIND A SAVEPOINT, which is what makes "never load-bearing" true rather than merely intended. A bad
+     * row — a reason code the CHECK does not name, say — rolls back to the savepoint and leaves the action's own
+     * transaction usable, so the Chronicle never loses a good action because the note about it could not be
+     * filed. Caught at the call site as well, because the failure still propagates; the two together are the
+     * whole guarantee.
+     *
+     * <p>NOT {@code REQUIRES_NEW}, and this is why. The caller holds {@code SELECT ... FROM chronicle ... FOR
+     * UPDATE} for the whole action, and this row has a foreign key to that chronicle, so the insert needs a KEY
+     * SHARE lock on the very row its own caller has locked. In a second transaction on a second connection that
+     * waits for the caller to commit, while the caller waits in Java for this to return: a deadlock Postgres
+     * cannot see, because only one side of it is a lock. It hung all four integration shards of #1105 for six
+     * hours. A savepoint is the same transaction, so the lock is already its own.
+     *
+     * <p>And a SQL savepoint rather than {@code Propagation.NESTED}, because NESTED is refused under the JPA
+     * transaction manager this application runs: {@code HibernateJpaDialect}'s transaction data is not a
+     * {@code SavepointManager}, so Spring throws "JpaDialect does not support savepoints". The JdbcTemplate
+     * shares the action's connection, so the savepoint is taken on exactly the transaction that holds the lock.
      */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void recordReading(java.util.UUID chronicle, String actionText, Reading reading, java.time.Instant at) {
         if (jdbc == null || chronicle == null) return;
         boolean named = reading != null && !reading.isEmpty();
-        jdbc.update("INSERT INTO ai_procedure_receipt (chronicle_id, action_text, candidate_key, step_index, " +
-            "verdict, reason_code, confidence, cited_context, occurred_at) VALUES (?,?,?,1,?,?,?,?,?)",
-            chronicle, actionText, named ? reading.act() : "NONE",
-            named ? "ACCEPTED" : "REJECTED", named ? "FILLED_A_VOID" : "NO_READING",
-            reading == null ? 0 : reading.confidence(), new String[0], java.sql.Timestamp.from(at));
+        boolean inATransaction = TransactionSynchronizationManager.isActualTransactionActive();
+        if (inATransaction) jdbc.execute("SAVEPOINT intent_reading_receipt");
+        try {
+            jdbc.update("INSERT INTO ai_procedure_receipt (chronicle_id, action_text, candidate_key, step_index, " +
+                "verdict, reason_code, confidence, cited_context, occurred_at) VALUES (?,?,?,1,?,?,?,?,?)",
+                chronicle, actionText, named ? reading.act() : "NONE",
+                named ? "ACCEPTED" : "REJECTED", named ? "FILLED_A_VOID" : "NO_READING",
+                reading == null ? 0 : reading.confidence(), new String[0], java.sql.Timestamp.from(at));
+            if (inATransaction) jdbc.execute("RELEASE SAVEPOINT intent_reading_receipt");
+        } catch (RuntimeException unfiled) {
+            if (inATransaction) jdbc.execute("ROLLBACK TO SAVEPOINT intent_reading_receipt");
+            throw unfiled;
+        }
     }
 
     /**

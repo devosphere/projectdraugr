@@ -551,11 +551,12 @@ public class ChronicleActionService {
         // Placed here on purpose: after the people gates (words meant for people who are not there keep their
         // own refusal, which is a better answer than any act) and BEFORE the duration is read off the act,
         // so a read act costs what that act costs rather than what a miss costs.
-        if (intent == Intent.UNKNOWN && !meantForPeople && reader != null) {
+        // Only when the reader is ACTIVE: with AI off it is never consulted, so there is no reading to record.
+        if (intent == Intent.UNKNOWN && !meantForPeople && reader != null && reader.isActive()) {
             com.devosphere.draugr.ai.IntentReader.Reading reading = reader.read(text, ACTS_A_READER_MAY_NAME);
-            // The note about the reading may never cost the Chronicle the reading. recordReading runs in its
-            // own transaction so a bad row cannot mark this one rollback-only, and is caught here because a
-            // REQUIRES_NEW failure still propagates — the two together are what make the record non-load-bearing.
+            // The note about the reading may never cost the Chronicle the reading. recordReading runs behind a
+            // savepoint so a bad row cannot mark this transaction rollback-only, and is caught here because the
+            // failure still propagates — the two together are what make the record non-load-bearing.
             try { reader.recordReading(chronicle.id(), text, reading, ticks.current().simulatedAt()); }
             catch (RuntimeException unrecorded) { /* the decision stands; only the note was lost */ }
             if (!reading.isEmpty()) intent = Intent.valueOf(reading.act());
