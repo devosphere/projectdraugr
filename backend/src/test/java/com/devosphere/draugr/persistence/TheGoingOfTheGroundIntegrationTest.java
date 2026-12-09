@@ -288,6 +288,11 @@ class TheGoingOfTheGroundIntegrationTest {
     private long journey(UUID chronicle, UUID origin, UUID destination, List<Map<String,Object>> line, String biome) {
         for (Map<String,Object> chunk : line) jdbc.update("UPDATE world_chunk SET biome=? WHERE id=?", biome, chunk.get("id"));
         jdbc.update("UPDATE world_object SET current_location_id=? WHERE id=?", origin, chronicle);
+        // Rested before every leg (#1042): a spent body now walks slower (TravelPace), and the fen wade before
+        // the causeway leg can leave the shared Chronicle tired enough to bite. This test measures the GROUND,
+        // so each journey starts from the same full strength and differs only in what it crosses.
+        jdbc.update("UPDATE chronicle_physiology SET energy_level=100, last_metabolic_update=" +
+            "(SELECT simulated_at FROM simulation_clock ORDER BY id LIMIT 1) WHERE chronicle_id=?", chronicle);
 
         Instant before = ticks.current().simulatedAt();
         var travelled = actions.resolve("travel to Stonewell");

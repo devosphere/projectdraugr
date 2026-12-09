@@ -2,6 +2,7 @@ package com.devosphere.draugr.persistence;
 
 import com.devosphere.draugr.audit.PersistentStateAuditor;
 import com.devosphere.draugr.chronicle.ChronicleService;
+import com.devosphere.draugr.ecology.TrapDraw;
 import com.devosphere.draugr.ecology.WildlifeEncounterService;
 import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
@@ -163,43 +164,77 @@ class ACrayfishTrapIsSetNotRebuiltIntegrationTest {
     }
 
     /**
-     * A SET crayfish trap fishes for crayfish (#908's remainder). Before: the check drew uniformly from every water
-     * species of the biome, so a crayfish trap at a wetland came up with carp, pike and sturgeon. Now its throat
-     * admits only crayfish-sized and small fish, and crayfish are at least half of what it takes.
+     * A SET crayfish trap fishes for crayfish (#908's remainder), and <b>exactly</b> (#1051).
+     *
+     * <p>THIS TEST USED TO BE AN EXPERIMENT. Sixty rounds of set-check-empty through the database, counting
+     * catches and asserting that crayfish were at least forty per cent of them. The true share is
+     * {@code TrapDraw.quarryShare(1, 9) = 55.5%} over a mean of forty-two catches, so <b>the assertion failed
+     * 2.08% of CI runs with nothing wrong anywhere</b> -- measured over 200,000 simulated runs of its own loop
+     * -- and one of those reds landed on a PR whose change cannot reach this code at all.
+     *
+     * <p>#1051's rule: extract the arithmetic and assert the closed form, never cut the sample. The
+     * proportions now live in {@code TrapDrawTest}, where the sample is four hundred thousand draws instead of
+     * sixty and runs in milliseconds. What is left here is the WIRING, and it is asserted EXACTLY rather than
+     * statistically: for each round, {@code TrapDraw} is asked what should have happened and the row is
+     * required to say the same thing. A stronger check than the proportion it replaces, and one that cannot
+     * flake, because there is no longer anything random about it.
      */
     @Test
     void aSetCrayfishTrapTakesCrayfishAndNothingTooBigForItsThroat() {
         UUID water = atCrayfishWater();
         items.createCarriedItem(me, "crayfish_trap", "Crayfish trap", now, "TEST_SEED");
-        java.util.Random rnd = new java.util.Random(9080);
-        int catches = 0, crayfish = 0;
-        for (int i = 0; i < 60; i++) {
+        final long hoursOut = 12;
+        final int chance = WildlifeEncounterService.chanceOfACatch(hoursOut, 0);
+        int predicted = 0, held = 0, quarryRounds = 0;
+        for (int i = 0; i < 12; i++) {
             jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL WHERE NOT sprung AND chunk_id=?", water);
             var set = wildlife.setTrap(me, water, now, "set a crayfish trap");
             assertEquals("SUCCEEDED", set.outcome(), () -> "the crayfish trap must set again after each check: " + set.narration());
             UUID trap = jdbc.queryForObject("SELECT object_id FROM placed_trap WHERE set_by=? AND NOT sprung", UUID.class, me);
-            var checked = wildlife.checkTrap(me, water, new UUID(rnd.nextLong(), rnd.nextLong()), now.plusSeconds(12 * 3600));
-            // Since V493 a look RECORDS the catch and takes nothing, so what the trap took is its hold.
+            var checked = wildlife.checkTrap(me, water, UUID.randomUUID(), now.plusSeconds(hoursOut * 3600));
             String caught = jdbc.queryForObject("SELECT holding_species FROM placed_trap WHERE object_id=?", String.class, trap);
+
+            // WHETHER it caught is TrapDraw's answer, and the row must agree with it.
+            boolean shouldHold = TrapDraw.hasCaught(trap.toString(), hoursOut, chance);
+            assertEquals(shouldHold, caught != null,
+                () -> "TrapDraw says hasCaught=" + shouldHold + " and the trap holds " + caught + ": " + checked.narration());
+            predicted++;
             if (caught == null) {
-                // An empty check leaves the trap standing; take it back so the next round sets the same one.
                 wildlife.liftTrap(me, water, now);
                 continue;
             }
-            // Emptying is the act that takes the catch out and hands the made trap back whole to set again.
-            var emptied = wildlife.emptyTrap(me, water, now.plusSeconds(12 * 3600));
+            held++;
+
+            // WHAT it caught: a quarry draw must be the quarry this trap is named for, every time. No
+            // proportion is asserted here -- TrapDrawTest owns the proportions over 400,000 draws.
+            if (TrapDraw.takesItsQuarry(trap.toString(), hoursOut)) {
+                quarryRounds++;
+                assertEquals("crayfish", caught,
+                    () -> "a quarry draw on a crayfish trap must be a crayfish, was " + caught);
+            }
+            var emptied = wildlife.emptyTrap(me, water, now.plusSeconds(hoursOut * 3600));
             assertEquals("SUCCEEDED", emptied.outcome(), () -> "a holding crayfish trap must empty: " + emptied.narration());
-            catches++;
-            if (caught.equals("crayfish")) crayfish++;
+
+            // The throat is cut for its quarry, so nothing much bigger than that can get in.
             String tier = jdbc.queryForObject("SELECT size_tier FROM wildlife_species WHERE species_key=?", String.class, caught);
             assertTrue(tier.equals("TINY") || tier.equals("SMALL"),
                 () -> "a crayfish trap's throat takes nothing bigger than a small fish, but held a " + caught + " (" + tier + "): " + checked.narration());
             assertTrue(checked.narration().contains(caught.replace('_', ' ')),
                 () -> "the check names what was in it: " + checked.narration());
         }
-        final int took = catches, cray = crayfish;
-        assertTrue(took >= 20, () -> "a crayfish trap left twelve hours should take something most times, took " + took + " of 60");
-        assertTrue(cray * 10 >= took * 4, () -> "crayfish should be most of what a crayfish trap takes, were " + cray + " of " + took);
+        assertEquals(12, predicted, "every round must have been predicted, not skipped");
+        assertTrue(held > 0, "twelve twelve-hour sets at a " + chance + "% chance must catch something");
+        assertTrue(quarryRounds > 0, "and at least one of them must have been a quarry draw");
+
+        // THE CLOSED FORM, where the live catalogue supplies the figures: a crayfish trap at this water names
+        // one species out of the nine its throat admits, so most of what it takes is crayfish. Asserted as the
+        // formula it is, with no rounds counted.
+        int admitted = jdbc.queryForObject(
+            "SELECT count(*) FROM wildlife_species s WHERE s.movement_class='AQUATIC' AND s.size_tier IN ('TINY','SMALL') " +
+            "   AND s.biome_affinity ILIKE '%'||(SELECT biome FROM world_chunk WHERE id=?)||'%'", Integer.class, water);
+        assertTrue(admitted >= 2, "the throat must admit more than the quarry, or there is no bycatch to speak of");
+        assertTrue(TrapDraw.quarryShare(1, admitted) > 0.5,
+            "most of what a crayfish trap takes must be crayfish: " + TrapDraw.quarryShare(1, admitted));
         assertTrue(auditor.inspect().consistent(), () -> "world must stay Auditor-consistent: " + auditor.inspect().violations());
     }
 
