@@ -5134,4 +5134,48 @@ class IntentClassificationRegressionTest {
         // inventing a fix for a sentence nobody has complained about.
         assertNotEquals("RESET_TRAP", classify("put bait down here"), "bait with no set named is not a reset");
     }
+
+    /**
+     * #916 — GIVING A STONE AN EDGE IS NOT PUTTING ONE BACK.
+     *
+     * <p>REPAIR_ITEM owns "sharpen" and "put an edge on" because they mean a tool gone blunt. A raw field
+     * stone is not a tool gone blunt; it is a blank that never had an edge. Measured on the shipped
+     * classifier: {@code sharpen the stone} and {@code put an edge on the stone} both reached REPAIR_ITEM and
+     * were answered "You have nothing by that name within reach to mend" — while the stone in the player's
+     * hand was exactly the thing the sentence meant.
+     *
+     * <p>UNKNOWN is the right answer here, not an intent: these fall through to the material matcher, where
+     * {@code PhysicalItemService.shapeStone} (V512) works the stone the recipes read.
+     */
+    @Test void aRawStoneIsGivenAnEdgeRatherThanHavingOnePutBack() throws Exception {
+        for (String said : new String[]{"put an edge on the stone", "sharpen the stone", "sharpen the cobble",
+                                        "work an edge on the stone", "edge the stone",
+                                        "work the stone to an edge", "sharpen the stones"})
+            assertEquals("UNKNOWN", classify(said),
+                said + " must fall through to the material matcher, where the stone can be worked");
+    }
+
+    /**
+     * #916 — AND EVERY MENDING IS UNTOUCHED, which is the half that would catch the guard reaching too far.
+     *
+     * <p><b>The first cut of the guard failed exactly here, and quietly.</b> Its list of other-things was
+     * matched with {@code value.contains} — the substring defect this file's comments name four times over —
+     * so "pen" matched <i>shar-PEN</i> and {@code sharpen the stone} was still refused as a mending while
+     * {@code put an edge on the stone} worked. Two sentences a player would call identical, behaving
+     * differently, for a reason nothing visible explained. "line" inside "outline" and "saw" inside "sawdust"
+     * were queued up behind it. The list is whole-word now, and these are what hold it so.
+     */
+    @Test void mendingWhatYouCarryIsStillMending() throws Exception {
+        for (String said : new String[]{"sharpen my knife", "sharpen my knife on the stone", "hone the blade",
+                                        "put an edge on the axe", "repair my stone knife", "mend the woven basket",
+                                        "repair my boots", "sharpen the adze", "whet the blade", "strop the knife",
+                                        "grind the axe", "rehaft the hammer", "take the burr off the chisel",
+                                        "repair my stone axe", "mend my cloak", "sharpen the stone chisel"})
+            assertEquals("REPAIR_ITEM", classify(said), said);
+        // And a built thing stays a built thing: the structure rule sits above both of these.
+        assertEquals("REPAIR_STRUCTURE", classify("fix the stone wall"));
+        assertEquals("REPAIR_STRUCTURE", classify("repair the hearth"));
+        assertEquals("REPAIR_STRUCTURE", classify("repair the stone pen"),
+            "the word that broke the first cut of the guard, and it was never this rule's to take");
+    }
 }

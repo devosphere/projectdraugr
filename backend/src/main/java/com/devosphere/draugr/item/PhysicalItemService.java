@@ -1035,6 +1035,130 @@ public class PhysicalItemService {
         return StoneSuitability.refusal(namedInTheCatalogue(itemKey), have.size(), wrongWith, want.asks());
     }
 
+
+    // =========================================================================================================
+    // WORKING A STONE TO A PURPOSE (#916, V512).
+    //
+    // V510 made eighteen processes read a stone's properties and refuse the wrong stone, naming the one thing
+    // most wrong with it. This is the answer to that refusal: a Chronicle told "too blunt" can now put an edge
+    // on the stone they are holding instead of walking uphill to look for another.
+    //
+    // ONE READER. The gate that refuses, the prose that explains and the update that writes all go through
+    // StoneShaping, which is a pure static for the same reason Exertion and StoneSuitability are: three
+    // readers of one question is how this project gets a stone that is heavy to the pack and light to the
+    // basket. The table decides what each operation does; nothing here holds a second opinion about it.
+    // =========================================================================================================
+
+    /** One stone in reach, with its own properties — or V504's reading of a stone that has none. */
+    private record StoneInReach(UUID id, Stoneness is) { }
+
+    /**
+     * Work a stone, if that is what the words asked for. Null when they did not, so the caller falls through
+     * to the ordinary process matcher and nothing about the rest of the game changes.
+     *
+     * <p>TWO CONDITIONS TO REACH IT, and both were measured against the live catalogue before either was
+     * claimed. The sentence must name a stone, and it must name one of these operations by the PROPERTY it
+     * works — "put an edge on", "flatten", "smooth off". The bare verbs are all taken: {@code knap} by
+     * knap_tool_stone and knap_arrowheads, {@code grind} by three grindings, {@code dress} by four dressings,
+     * {@code shape} by six. So "put an edge on the stone" is a different request from "knap a tool stone"
+     * rather than a theft of it, and "sharpen the knife" reaches none of it.
+     */
+    @Transactional
+    public String[] shapeStone(UUID chronicle, UUID location, String actionText, Instant at) {
+        if (!StoneShaping.namesAStone(actionText)) return null;
+        StoneShaping.Op op = shapingAskedFor(actionText);
+        if (op == null) return null;
+
+        List<StoneInReach> stones = jdbc.query(REACHABLE_CTE +
+            "SELECT r.id, COALESCE(sp.mass_grams,750) m, COALESCE(sp.volume_ml,300) v, " +
+            "       COALESCE(sp.shape,'IRREGULAR') s, COALESCE(sp.sharpness,0) sh, COALESCE(sp.smoothness,0) sm " +
+            "  FROM reachable r JOIN item_instance i ON i.object_id=r.id " +
+            "  LEFT JOIN stone_properties sp ON sp.object_id=r.id " +
+            " WHERE i.item_key='field_stone' ORDER BY COALESCE(sp.mass_grams,750) DESC",
+            (rs, n) -> new StoneInReach((UUID) rs.getObject("id"),
+                new Stoneness(rs.getInt("m"), rs.getInt("v"), rs.getString("s"), rs.getInt("sh"), rs.getInt("sm"))),
+            chronicle, location);
+        if (stones.isEmpty()) return new String[]{"FAILED",
+            "You have no field stone in reach to work. This wants a loose stone in the hand first — the ground "
+            + "gives them up readily enough in most country."};
+
+        // HEAVIEST FIRST, because mass is what the work spends and a heavier stone survives more of it. The
+        // same ordering decides the refusal, so "there would be too little left" names the BIGGEST stone they
+        // have rather than an arbitrary one — V510's rule, kept here so the two refusals read alike.
+        StoneInReach working = null;
+        for (StoneInReach stone : stones)
+            if (StoneShaping.whyItCannotBeWorked(stone.is(), op) == null) { working = stone; break; }
+        if (working == null) return new String[]{"FAILED",
+            "You turn the best stone you have over and give it up: " + StoneShaping.whyItCannotBeWorked(stones.get(0).is(), op) + "."};
+
+        // THE TOOL MUST BE A DIFFERENT STONE. You cannot knap a stone with itself, and a Chronicle carrying
+        // exactly one stone is told so rather than being refused for a reason they cannot see.
+        final UUID blank = working.id();
+        UUID tool = jdbc.query(REACHABLE_CTE +
+            "SELECT r.id FROM reachable r JOIN item_instance i ON i.object_id=r.id " +
+            " WHERE i.item_key = ANY(?) AND r.id <> ? LIMIT 1",
+            rs -> rs.next() ? (UUID) rs.getObject(1) : null,
+            chronicle, location, op.toolItems().toArray(new String[0]), blank);
+        if (tool == null) return new String[]{"FAILED",
+            "Your hands alone will not do this. You want " + op.toolAsks() + "."};
+
+        Stoneness now = StoneShaping.after(working.is(), op);
+        jdbc.update("INSERT INTO stone_properties (object_id,mass_grams,volume_ml,shape,sharpness,smoothness) " +
+                    "VALUES (?,?,?,?,?,?) ON CONFLICT (object_id) DO UPDATE SET " +
+                    "mass_grams=EXCLUDED.mass_grams, volume_ml=EXCLUDED.volume_ml, shape=EXCLUDED.shape, " +
+                    "sharpness=EXCLUDED.sharpness, smoothness=EXCLUDED.smoothness",
+            blank, now.grams(), now.volume(), now.shape(), now.sharpness(), now.smoothness());
+        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) " +
+                    "VALUES (?,?,'SHAPED',jsonb_build_object('shaping',?,'shape',?,'sharpness',?,'smoothness',?))",
+            blank, Timestamp.from(at), op.key(), now.shape(), now.sharpness(), now.smoothness());
+
+        // WHAT CAME OFF. Knapping throws real flakes, which is where a flake knife comes from; pecking and
+        // abrading make dust, which is not a thing a Chronicle carries, so those operations yield nothing and
+        // the table says so by holding no item key at all.
+        int flakes = StoneShaping.flakesFrom(working.is(), op);
+        for (int i = 0; i < flakes; i++)
+            createCarriedItem(chronicle, op.yieldsItem(), namedInTheCatalogue(op.yieldsItem()), at, "KNAPPED");
+
+        String gathered = flakes == 0 ? ""
+            : flakes == 1 ? " One flake worth keeping has come off it, and you pick that up."
+            : " Flakes worth keeping have come off it, and you gather those up.";
+        return new String[]{"SUCCEEDED", op.narration() + " " + StoneShaping.asItIsNow(now) + gathered,
+                            "SHAPING:" + op.key()};
+    }
+
+    /**
+     * Which operation the words asked for, by longest matching phrase — the same tie rule the process keyword
+     * matcher keeps (V318), because an equal-length tie silently running the lexically-first row is a defect
+     * this project has already shipped once and paid for.
+     */
+    private StoneShaping.Op shapingAskedFor(String actionText) {
+        StoneShaping.Op best = null;
+        int longest = -1;
+        for (StoneShaping.Op op : everyShapingOperation())
+            for (String keyword : op.keywordList())
+                if (keyword.length() > longest && StoneShaping.saidAs(actionText, keyword)) {
+                    best = op; longest = keyword.length();
+                }
+        return best;
+    }
+
+    /** The operations as the table holds them. Pure data: a new one is playable by migration alone. */
+    @Transactional(readOnly = true)
+    public List<StoneShaping.Op> everyShapingOperation() {
+        return jdbc.query(
+            "SELECT shaping_key, display_name, keywords, becomes_shape, sharpness_delta, smoothness_delta, " +
+            "       mass_removed_pct, min_mass_after, max_smoothness_in, tool_items, tool_asks, " +
+            "       duration_minutes, yields_item, narration FROM stone_shaping ORDER BY shaping_key",
+            (rs, n) -> new StoneShaping.Op(
+                rs.getString("shaping_key"), rs.getString("display_name"), rs.getString("keywords"),
+                rs.getString("becomes_shape"), rs.getInt("sharpness_delta"), rs.getInt("smoothness_delta"),
+                rs.getInt("mass_removed_pct"), rs.getInt("min_mass_after"),
+                rs.getObject("max_smoothness_in") == null ? null : rs.getInt("max_smoothness_in"),
+                List.of((String[]) rs.getArray("tool_items").getArray()),
+                rs.getString("tool_asks"), rs.getInt("duration_minutes"),
+                rs.getString("yields_item"), rs.getString("narration")));
+    }
+
     /** A {@code TEXT[]} column as a set, because JDBC hands it back as a java.sql.Array or a String. */
     static java.util.Set<String> shapesOf(Object column) {
         if (column == null) return null;
@@ -3557,6 +3681,13 @@ public class PhysicalItemService {
      */
     @Transactional
     public String[] runProcess(UUID chronicle, UUID location, String actionText, Instant at) {
+        // WORKING A STONE IS NOT MAKING A THING OF IT (#916, V512). Tried first, and safe to try first
+        // because every phrase it answers to was measured against the live catalogue and found unclaimed:
+        // the bare verbs belong to eighteen processes and these name the PROPERTY instead. A sentence that
+        // does not name a stone AND one of those properties gets null back and falls straight through, so
+        // nothing else in the catalogue can be reached any differently than before.
+        String[] worked = shapeStone(chronicle, location, actionText, at);
+        if (worked != null) return worked;
         // A process may run only when the text agrees with it on the kind of work, the
         // verb, and the material — see ProcessMatcher, which holds the rule and the
         // reasoning. Keyword alone was how "split the fish" reached split_planks, and
