@@ -534,6 +534,26 @@ public class ChronicleActionService {
                 : agreementAct == com.devosphere.draugr.people.AgreementService.Act.DO_WORK ? Intent.WORK_FOR_PEOPLE
                 : agreementAct != null ? Intent.AGREE_WITH_PEOPLE : tradeAct != null ? Intent.TRADE_WITH_PEOPLE : Intent.CONTACT_PEOPLE;
         }
+        // HOW FAST THIS BODY WALKS (#1042, requirement 3). Read before the minutes are computed, because
+        // the going of the country is only half of how long a journey takes -- the other half is the pack on
+        // the back and what is left in the legs. applyLabor has scaled the ENERGY of every action by the load
+        // since #77 and the CLOCK never asked, so a Chronicle hauling forty kilos across a fen arrived at the
+        // same minute as one walking empty-handed and paid double for it. TravelPace.ladenness is now the one
+        // definition of laden, called from applyLabor as well as from here.
+        // WHICH_WAY is here because "how far is the marsh" is one of its triggers and it never answered the
+        // "how far" half -- see whichWay. The crossing time it quotes must be this body's, not an abstract
+        // walker's, or the estimate would be wrong for exactly the Chronicle who most needs it.
+        boolean onTheMove = intent == Intent.TRAVEL || intent == Intent.MOVE || intent == Intent.WHICH_WAY;
+        double ladenness = 0;
+        int strengthLeft = 100;
+        if (onTheMove) {
+            var carrying = items.currentLoad(chronicle.id());
+            ladenness = com.devosphere.draugr.world.TravelPace.ladenness(
+                carrying.massGrams(), carrying.sustainedMassCapacityGrams());
+            Integer left = jdbc.queryForObject(
+                "SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicle.id());
+            if (left != null) strengthLeft = left;
+        }
         // Travel time is resolved before the tick advances, because it scales with
         // the distance to a place the chronicle can actually find its way to.
         TravelPlan travel = intent == Intent.TRAVEL ? planTravel(chronicle, text) : null;
@@ -555,7 +575,8 @@ public class ChronicleActionService {
                 ? (travel == null ? 20
                     : mount != null ? Math.max(10, (int) Math.round(travel.distance() * travel.minutesPerChunk()
                                                                     * (RIDDEN_MINUTES_PER_DISTANCE / (double) FLAT_MINUTES_PER_DISTANCE)))
-                                    : Math.max(15, travel.distance() * travel.minutesPerChunk()))
+                                    : Math.max(15, com.devosphere.draugr.world.TravelPace.minutesFor(
+                                          travel.distance() * travel.minutesPerChunk(), ladenness, strengthLeft)))
                 // ONE TILE IS ONE TILE, WHOEVER ASKS FOR IT (#1042). MOVE took a flat thirty minutes from its
                 // activity card while TRAVEL crossed the same ground by terrain_going, so the two paths
                 // disagreed about the identical journey — and in both directions:
@@ -566,7 +587,8 @@ public class ChronicleActionService {
                 // A player making short out-and-back supply trips by compass paid double over open meadow and
                 // was undercharged for a fen. Both now read the one table, so equivalent journeys cost the
                 // same however they were asked for, which is #1042's second requirement.
-                : intent == Intent.MOVE ? goingOfTheStep(chronicle.location(), text)
+                : intent == Intent.MOVE ? com.devosphere.draugr.world.TravelPace.minutesFor(
+                      goingOfTheStep(chronicle.location(), text), ladenness, strengthLeft)
                 : durationFor(text, intent));
         // A completed tool shed at the settlement keeps tools and made stock to hand and out of the weather, so a
         // Chronicle no longer opens each fabrication or repair by hunting for what they need — the setting-up is
@@ -725,6 +747,12 @@ public class ChronicleActionService {
                 String met = arrived == null || arrived.equals(chronicle.location()) ? null : conduct.onArrival(chronicle.id(), arrived, resolvedAt, actionId);
                 if (met != null) perception = perception + " " + met;
             }
+            // A LADEN STEP IS NOW A LONGER STEP, so it must say so (#1042, requirement 6). The clock moved
+            // further than the ground accounts for and nothing explained the difference, which is worse than
+            // a long walk: it reads as the world being arbitrary. Said only when it bit -- an unladen step by
+            // a rested body adds nothing, because walking is not a failure.
+            String cost = com.devosphere.draugr.world.TravelPace.whatSlowedYou(ladenness, strengthLeft);
+            if (cost != null) perception = perception + " " + cost;
             perception = withCompanion(chronicle.id(), perception, resolvedAt);
         }
         else if (intent == Intent.TRAVEL) {
@@ -745,7 +773,7 @@ public class ChronicleActionService {
                 perception = withCompanion(chronicle.id(), perception, resolvedAt);
             }
             else {
-                String[] r = travelTo(chronicle, travel, resolvedAt); outcome = r[0]; perception = r[1];
+                String[] r = travelTo(chronicle, travel, resolvedAt, minutes, ladenness, strengthLeft); outcome = r[0]; perception = r[1];
                 // A haul used to tire the team in silence, which made draft gear that does not fit the animal
                 // indistinguishable from gear that does (#106). Only on a journey that happened.
                 String hauled = items.workDraftBeasts(chronicle.id());
@@ -869,7 +897,7 @@ public class ChronicleActionService {
         else if (intent == Intent.HARVEST_CROP) { String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location(), chronicle.id());
         else if (intent == Intent.READ_THE_SKY) perception = skyReading(chronicle.location(), resolvedAt);
-        else if (intent == Intent.WHICH_WAY) perception = whichWay(chronicle.location(), text, resolvedAt);
+        else if (intent == Intent.WHICH_WAY) perception = whichWay(chronicle.location(), text, resolvedAt, ladenness, strengthLeft);
         else if (intent == Intent.CHECK_FIRE) perception = fire.fireReading(chronicle.id(), chronicle.location(), resolvedAt, darkHoursLeft(resolvedAt));
         else if (intent == Intent.CHECK_CROP) { String[] r = items.cropStanding(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.CHECK_STANDING) {
@@ -3410,6 +3438,10 @@ public class ChronicleActionService {
         return average == null ? FLAT_MINUTES_PER_DISTANCE : Math.max(5, (int) Math.round(average));
     }
     private String[] travelTo(ActiveChronicle chronicle, TravelPlan plan, Instant at) {
+        return travelTo(chronicle, plan, at, 0, 0, 100);
+    }
+    private String[] travelTo(ActiveChronicle chronicle, TravelPlan plan, Instant at,
+                              int minutes, double ladenness, int strengthLeft) {
         if (plan == null) return new String[]{"FAILED", "You try to fix the place in your mind and make for it, but you cannot call the way to mind clearly enough to set out. Some places, once, are not places you can find again."};
         if (plan.destination().equals(chronicle.location())) return new String[]{"SUCCEEDED", "You are already at the place you meant to reach."};
         // Water on the way stops a journey as surely as it stops a step (#77). Knowing where a place is has never
@@ -3433,7 +3465,21 @@ public class ChronicleActionService {
         String country = plan.minutesPerChunk() <= 17 ? ", over ground that gave you no trouble,"
             : plan.minutesPerChunk() >= 34 ? ", and the country between took everything you had,"
             : plan.minutesPerChunk() >= 26 ? ", over ground that made you work for it," : ",";
-        return new String[]{"SUCCEEDED", "You set out, " + how + country + " and come at last to the place you meant to reach."};
+        // AND IT SAYS HOW FAR AND HOW LONG (#1042, requirement 6). The journey reported the COUNTRY it
+        // crossed and nothing else: a Chronicle who had just lost three hours to a nine-kilometre wade was
+        // told "you set out, holding the place firmly in memory, and the country between took everything you
+        // had, and come at last to the place you meant to reach" -- true, and no use at all for learning what
+        // a tile costs or for planning the next trip. The scale has been stated in the code since the going
+        // was unified; this is the first place the player hears it.
+        //
+        // Both figures are the ones already spent, not a second estimate: the distance is the plan the route
+        // was sampled along and the span is the minutes the clock was actually advanced by, so the sentence
+        // cannot disagree with the time the Chronicle lost. In words, never in figures, as all narration here.
+        String reckoning = minutes <= 0 ? ""
+            : " It was " + com.devosphere.draugr.world.TravelPace.farInWords(plan.distance())
+              + ", and it took you " + com.devosphere.draugr.world.TravelPace.longInWords(minutes) + ".";
+        String told = com.devosphere.draugr.world.TravelPace.whatSlowedYou(ladenness, strengthLeft);
+        return new String[]{"SUCCEEDED", "You set out, " + how + country + " and come at last to the place you meant to reach." + reckoning + (told == null ? "" : " " + told)};
     }
     /**
      * Leave a physical marker at the current place — a blaze carved on a tree, a
@@ -7063,6 +7109,23 @@ public class ChronicleActionService {
      * <p>Bearings come from {@link com.devosphere.draugr.world.Compass}, the one place the convention lives.
      */
     private String whichWay(UUID location, String actionText, Instant at) {
+        return whichWay(location, actionText, at, 0, 100);
+    }
+    /**
+     * AND "HOW FAR" IS ANSWERED WITH A DISTANCE (#1042, requirement 6).
+     *
+     * <p>"how far is the marsh" is one of this rule's own triggers, and the answer was a bearing: "west lies
+     * marshland". The comment above it already recorded that this question was taken off MEASURE because
+     * MEASURE announced a reckoning and delivered no figure -- and then delivered no figure itself. A
+     * reckoning announced and not delivered, twice over.
+     *
+     * <p>Only where the eye reaches. Ground beyond the next tile stays "a thing to be scouted rather than
+     * guessed at", unchanged: the world must not hand over knowledge the Chronicle has no way to have. What
+     * it can say is how far the ground it can SEE lies, and what crossing it would cost THIS body under THIS
+     * load -- the going of the tile being entered, through the same TravelPace the walk itself is charged by,
+     * so the estimate and the journey can never disagree.
+     */
+    private String whichWay(UUID location, String actionText, Instant at, double ladenness, int strengthLeft) {
         String v = actionText == null ? "" : actionText.toLowerCase(Locale.ROOT);
         String asked = null, biomes = null;
         for (String[] kind : GROUND_ASKED_FOR)
@@ -7101,6 +7164,9 @@ public class ChronicleActionService {
         if (dark) return "It is too dark to make out the shape of the country beyond this ground. By daylight you "
             + "could see which way it lies; now you would be going on memory and guesswork.";
 
+        // The question asked, as asked. "which way is the marsh" wants a bearing and nothing more; "how far
+        // is the marsh" wants the figure its own words ask for.
+        boolean askedHowFar = v.contains("how far") || v.contains("how long") || v.contains("how many hours");
         java.util.List<String> seen = new java.util.ArrayList<>();
         for (java.util.Map<String,Object> n : jdbc.queryForList(
                 "SELECT n.biome, n.elevation, n.grid_x - ? AS dx, n.grid_y - ? AS dy, " +
@@ -7110,7 +7176,8 @@ public class ChronicleActionService {
                 (freshWaterAsked
                     ? "(SELECT e.site_kind FROM ecology_site e WHERE e.chunk_id=n.id AND "
                       + com.devosphere.draugr.ecology.FreshWater.sites("e") + " ORDER BY e.site_kind LIMIT 1)"
-                    : "NULL") + " AS water_site FROM world_chunk n " +
+                    : "NULL") + " AS water_site, g.minutes_per_chunk AS going FROM world_chunk n " +
+                " JOIN terrain_going g ON g.biome = n.biome " +
                 "WHERE n.world_id=? AND abs(n.grid_x-?)+abs(n.grid_y-?)=1 ORDER BY dy, dx",
                 here.get("grid_x"), here.get("grid_y"), here.get("world_id"), here.get("grid_x"), here.get("grid_y"))) {
             String b = (String) n.get("biome");
@@ -7124,7 +7191,14 @@ public class ChronicleActionService {
             int rise = ((Number) n.get("elevation")).intValue() - ((Number) here.get("elevation")).intValue();
             // The ground's own name when the ground IS the water, and the water's name when it merely stands
             // there: "west lies marshland" against "west lies a freshwater spring".
+            // One tile is one kilometre, so the next ground over is a kilometre off -- and what that
+            // kilometre costs is the going of the ground being entered, which is where the effort is spent.
+            String howFar = !askedHowFar ? ""
+                : ", a kilometre off and " + com.devosphere.draugr.world.TravelPace.longInWords(
+                      com.devosphere.draugr.world.TravelPace.minutesFor(
+                          ((Number) n.get("going")).intValue(), ladenness, strengthLeft)) + " to cross";
             seen.add(bearing + " lies " + (wanted ? groundSpoken(b) : "a " + waterSite.toLowerCase(Locale.ROOT))
+                + howFar
                 + (rise > 40 ? ", and the ground rises to it" : rise < -40 ? ", and the ground falls away to it" : ""));
         }
 
