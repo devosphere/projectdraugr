@@ -1465,7 +1465,30 @@ public class ChronicleActionService {
         // cost 18. Heavy labour was 1.48x sedentary per hour. Worse, the mean was 17.9 points per waking hour
         // against a best possible 16.65 per sleeping hour, so no body could break even however it was played.
         // The tiers were always in the data; see com.devosphere.draugr.chronicle.Exertion for what they buy now.
-        double spent = com.devosphere.draugr.chronicle.Exertion.costOf(labor.energy(), labor.minutes());
+        // CHARGED BY THE CLOCK, NOT BY THE CARD (#1042 requirement 4).
+        //
+        // #987 made the tier decide an hourly rate, and then took the hours from the activity card's own
+        // duration_minutes. A card's duration is a guess about a typical instance; `minutes` above is what this
+        // act actually took, after the terrain, the tool shed and the player's own stated duration have all had
+        // their say. Measured, the gap was not subtle:
+        //
+        //   MOVE's card says 30 minutes, so EVERY step was charged for half an hour --
+        //     a 15-minute grassland stride cost 3.50 where it should cost 1.75,
+        //     a 40-minute mountain haul cost 3.50 where it should cost 4.67.
+        //
+        //   TRAVEL's card says FIVE minutes, whatever the distance. So five chunks of wetland --
+        //     three solid hours of wading -- cost 0.58 points, while walking the identical
+        //     ground as five separate `move` steps cost 17.50. A THIRTYFOLD gap between two
+        //     ways of asking for the same journey, which is the segmentation exploit #1042 names.
+        //
+        // #1046 already made the two paths agree about TIME. They now agree about EXERTION as well, because
+        // both read the same clock: five wetland steps and one five-chunk wetland journey both cost 21.00, and
+        // three hours of wading is repaid by about an hour and twenty minutes of good sleep.
+        //
+        // The tier/clock split is also what keeps travel labour separate from baseline metabolism, which is the
+        // other half of requirement 4: the hours are charged at the tier's rate, and RESTING's rate is zero, so
+        // time spent not working costs only what being alive costs.
+        double spent = com.devosphere.draugr.chronicle.Exertion.costOf(labor.energy(), minutes);
         boolean heavyWork = com.devosphere.draugr.chronicle.Exertion.isHeavy(labor.energy()) && !failed;
         if (!diedInTheSpan) physiology.applyLabor(chronicle.id(), items, failed ? spent / 2 : spent,
             failed ? labor.hygiene() / 2 : labor.hygiene(), heavyWork);
@@ -8979,7 +9002,16 @@ public class ChronicleActionService {
     }
 
     /** The physical cost of an action beyond the passive tick (GitHub #27): energy spent, hygiene lost. */
-    private record Labor(int energy, int hygiene, int minutes) { }
+    /**
+     * What the act costs the body per hour of it — the TIER only, never how long it took.
+     *
+     * <p>#987 made the tier decide an hourly rate, and this record briefly carried the card's own
+     * {@code duration_minutes} alongside it so the charge could be rate x hours. That was the wrong source and
+     * #1042 measured what it cost: a card's duration is a guess about a typical instance, while {@code minutes}
+     * at the call site is what the act actually took. Two readers of "how long was this?", and the charge was
+     * asking the one that could not know.
+     */
+    private record Labor(int energy, int hygiene) { }
 
     /**
      * What the act costs the body, from its impact card (#216).
@@ -9000,9 +9032,9 @@ public class ChronicleActionService {
      */
     private Labor laborOf(Intent intent) {
         Labor card = jdbc.query(
-            "SELECT labor_energy, labor_hygiene, COALESCE(duration_minutes, 0) FROM activity_impact WHERE intent_key = ?",
-            rs -> rs.next() ? new Labor(rs.getInt(1), rs.getInt(2), rs.getInt(3)) : null, intent.name());
-        return card == null ? new Labor(0, 0, 0) : card;
+            "SELECT labor_energy, labor_hygiene FROM activity_impact WHERE intent_key = ?",
+            rs -> rs.next() ? new Labor(rs.getInt(1), rs.getInt(2)) : null, intent.name());
+        return card == null ? new Labor(0, 0) : card;
     }
     /**
      * Fresh water the Chronicle can reach here — a wetland, a river bank, or a freshwater spring/stream site
