@@ -173,6 +173,13 @@ class LookingAtATrapIsNotWorkingItIntegrationTest {
         // SET_TRAP is real work and keeps its cost: siting, bending, baiting, covering the sign.
         Integer set = jdbc.queryForObject(
             "SELECT labor_energy FROM activity_impact WHERE intent_key='SET_TRAP'", Integer.class);
-        assertEquals(6, set, "setting a trap is nearer to fishing than to looking");
+        // Stated as the relation the message names, not as a pinned number: V509 (#987) regraded SET_TRAP 6 -> 7
+        // when a rate model made emptying a trap (now 6) its own grade, and an exact value here broke on that.
+        assertTrue(Math.abs(fish - set) < Math.abs(set - look),
+            () -> "setting a trap (" + set + ") is nearer to fishing (" + fish + ") than to looking (" + look + ")");
+        Integer empty = jdbc.queryForObject(
+            "SELECT labor_energy FROM activity_impact WHERE intent_key='EMPTY_TRAP'", Integer.class);
+        assertTrue(set > empty,
+            () -> "building a trap from nothing (" + set + ") is harder than emptying one (" + empty + ")");
     }
 }
