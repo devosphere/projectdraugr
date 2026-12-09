@@ -23,6 +23,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -95,6 +96,7 @@ class WhoseWorkStandsHereIntegrationTest {
     @Autowired ChronicleService chronicles;
     @Autowired ChronicleActionService actions;
     @Autowired PersistentStateAuditor auditor;
+    @Autowired com.devosphere.draugr.item.PhysicalItemService items;
     @Autowired JdbcTemplate jdbc;
 
     private UUID awaken() {
@@ -286,9 +288,13 @@ class WhoseWorkStandsHereIntegrationTest {
         assertFalse(said.contains("none of it is made yet"),
             () -> "a stocktake that can see two structures must not report bare ground: " + said);
         assertFalse(said.contains("what you have raised here"), () -> "it raised neither: " + said);
-        assertTrue(said.contains("none of it your doing"), () -> "the latrine is accounted for: " + said);
+        // AND IT SAYS THE SAME THING THE LOOK-AROUND SAYS (#1013, third pass). This used to read "none of it
+        // your doing", which was two groups where the look-around had three — so one camp was narrated two
+        // different ways depending on which act you took on it, and the stocktake's version asserted somebody
+        // else's work of structures with no recorded maker at all. Both now ask WhoseWork.
+        assertTrue(said.contains("Left by an earlier Chronicle"), () -> "the latrine is accounted for: " + said);
         assertTrue(said.toLowerCase(Locale.ROOT).contains("camp latrine"), () -> "by name: " + said);
-        assertTrue(said.contains("left part-built by someone else"), () -> "and so is the cabin: " + said);
+        assertTrue(said.contains("part-built by someone who came before you"), () -> "and so is the cabin: " + said);
         assertTrue(said.toLowerCase(Locale.ROOT).contains("log cabin (40"), () -> "with how far along it is: " + said);
     }
 
@@ -316,5 +322,213 @@ class WhoseWorkStandsHereIntegrationTest {
             () -> "its own marker still reads as its own: " + own.perception());
 
         assertTrue(auditor.inspect().consistent(), () -> "and the world stays consistent: " + auditor.inspect().violations());
+    }
+
+    // =============================================================================================
+    // THE REST OF THE TICKET (#1013, third pass)
+    //
+    // What #1044 left open, in the ticket's own words: "the acceptance asks for maker provenance on
+    // crafted items too, wherever narration attributes makers", and narrating ruins separately from
+    // what still stands. And one thing #1044 introduced: standingHere grew a third group and
+    // campStocktake did not, so the same camp read two ways.
+    // =============================================================================================
+
+    /** A thing in the hand, made by whoever the fixture says, and what the look-over makes of it. */
+    private UUID anObjectMadeBy(UUID maker, UUID holder, String itemKey, String name, String origin) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM',?,?)",
+            id, name, holder);
+        jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state,quality_grade,made_by) " +
+            "VALUES (?,?,'SOUND','SOUND',?)", id, itemKey, maker);
+        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type) " +
+            "SELECT ?,simulated_at,? FROM simulation_clock WHERE id=1", id, origin);
+        return id;
+    }
+
+    /**
+     * CLEAR ONE KIND OF THING OUT OF THE PACK, and nothing else.
+     *
+     * <p>My first version of this destroyed every item the Chronicle owned, which left four
+     * {@code equipment_attachment} rows pointing at inactive objects — an Auditor violation that then failed
+     * five tests in this class including one I had not touched. The shared world is shared: a fixture that
+     * breaks it answers its neighbours' questions as well as its own.
+     *
+     * <p>So the attachment and containment rows go first, and only the one item key is taken, and it ends the
+     * way every object in this game ends — destroyed, recording where and why.
+     */
+    private void nothingOfThisKindInThePack(UUID chronicle, String itemKey) {
+        jdbc.update("DELETE FROM equipment_attachment WHERE item_id IN " +
+            " (SELECT i.object_id FROM item_instance i JOIN world_object w ON w.id=i.object_id " +
+            "   WHERE i.item_key=? AND w.current_owner_id=?)", itemKey, chronicle);
+        jdbc.update("DELETE FROM item_containment WHERE item_id IN " +
+            " (SELECT i.object_id FROM item_instance i JOIN world_object w ON w.id=i.object_id " +
+            "   WHERE i.item_key=? AND w.current_owner_id=?)", itemKey, chronicle);
+        jdbc.update("UPDATE world_object SET lifecycle_state='DESTROYED', destroyed_at=now(), " +
+            " destroyed_location_id=(SELECT current_location_id FROM world_object WHERE id=?), " +
+            " destroyed_cause='TEST_TEARDOWN', current_owner_id=NULL, current_location_id=NULL " +
+            " WHERE id IN (SELECT i.object_id FROM item_instance i JOIN world_object w2 ON w2.id=i.object_id " +
+            "               WHERE i.item_key=? AND w2.current_owner_id=? AND w2.lifecycle_state='ACTIVE')",
+            chronicle, itemKey, chronicle);
+    }
+
+    private String lookOver(String what) {
+        ChronicleActionService.ActionResult r = actions.resolve("examine the " + what);
+        assertEquals("SUCCEEDED", r.outcome(), () -> "the look-over must find it: " + r.perception());
+        return r.perception();
+    }
+
+    /**
+     * THE OTHER HALF OF THE TICKET: a thing in your hand knows whose hands made it.
+     *
+     * <p>Nothing recorded it, so a knife a predecessor knapped read exactly like one knapped this morning and
+     * <i>"it was crafted by hand"</i> was the most the game could say about either. Four truths, and the old
+     * prose could tell none of them apart.
+     */
+    @Test
+    void aThingInYourHandSaysWhoseHandsMadeIt() {
+        UUID chronicle = awaken();
+        UUID dead = aPredecessor(chronicle);
+        nothingOfThisKindInThePack(chronicle, "stone_knife");
+
+        anObjectMadeBy(chronicle, chronicle, "stone_knife", "Stone knife", "CRAFTED");
+        String mine = lookOver("stone knife");
+        assertTrue(mine.contains("This is your own work"), () -> "it knapped this one: " + mine);
+
+        // CARRYING IT IS NOT HAVING MADE IT, which the ticket names as a thing to keep apart. The predecessor
+        // made this and the current Chronicle holds it — current_owner_id is theirs and made_by is not.
+        nothingOfThisKindInThePack(chronicle, "stone_knife");
+        anObjectMadeBy(dead, chronicle, "stone_knife", "Stone knife", "CRAFTED");
+        String theirs = lookOver("stone knife");
+        assertFalse(theirs.contains("your own work"), () -> "it knapped nothing: " + theirs);
+        assertTrue(theirs.contains("Someone was here before you"), () -> "and the sentence says so: " + theirs);
+
+        // AN UNRECORDED MAKER CLAIMS NOTHING EITHER WAY, which is the rule the ticket writes out in full.
+        nothingOfThisKindInThePack(chronicle, "stone_knife");
+        anObjectMadeBy(null, chronicle, "stone_knife", "Stone knife", "CRAFTED");
+        String nobodyKnows = lookOver("stone knife");
+        assertFalse(nobodyKnows.contains("your own work"), () -> nobodyKnows);
+        assertFalse(nobodyKnows.contains("Someone was here before you"),
+            () -> "and must not be asserted to be a predecessor's for want of a record: " + nobodyKnows);
+        assertTrue(nobodyKnows.contains("nothing about it to say who"), () -> nobodyKnows);
+
+        // AND THE PRODUCTION PATH RECORDS IT, which the three cases above take on trust because they set
+        // made_by themselves. This is the line that was actually missing: createCarriedItem has had the
+        // maker as its first argument all along and was throwing it away.
+        nothingOfThisKindInThePack(chronicle, "fiber_cordage");
+        UUID crafted = items.createCarriedItem(chronicle, "fiber_cordage", "Fiber cordage",
+            jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1",
+                java.sql.Timestamp.class).toInstant(), "CRAFTED");
+        assertEquals(chronicle, jdbc.queryForObject(
+            "SELECT made_by FROM item_instance WHERE object_id=?", UUID.class, crafted),
+            "a thing the game itself made must record the hands that made it");
+
+        // And a thing the game GATHERED must not, however plainly the gatherer is known.
+        nothingOfThisKindInThePack(chronicle, "pine_resin");
+        UUID found = items.createCarriedItem(chronicle, "pine_resin", "Pine resin",
+            jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1",
+                java.sql.Timestamp.class).toInstant(), "FORAGED_FROM_GROUND");
+        assertNull(jdbc.queryForObject("SELECT made_by FROM item_instance WHERE object_id=?", UUID.class, found),
+            "picking a thing up is not making it, and the column must not be used as 'who acquired it'");
+
+        assertTrue(auditor.inspect().consistent(), () -> auditor.inspect().violations().toString());
+    }
+
+    /**
+     * AND NOBODY MADE A BERRY. The distinction that makes the three sentences above safe: a thing taken out
+     * of the world has no maker, so it gets no sentence about one. Attributing a hillside stone to the person
+     * who bent down for it would be the original bug in a new place.
+     */
+    @Test
+    void somethingTakenFromTheWorldIsGivenNoMakerAtAll() {
+        UUID chronicle = awaken();
+        nothingOfThisKindInThePack(chronicle, "field_stone");
+
+        UUID stone = anObjectMadeBy(null, chronicle, "field_stone", "Field stone", "FORAGED_FROM_GROUND");
+        assertNotNull(stone);
+        String said = lookOver("field stone");
+        assertFalse(said.contains("your own work"), () -> "nobody made it: " + said);
+        assertFalse(said.contains("Someone was here before you"), () -> said);
+        assertFalse(said.contains("nothing about it to say who"),
+            () -> "there is no maker to be unknown about, so the sentence must not be said at all: " + said);
+
+        // AND THE HISTORY READER FINALLY KNOWS THE ORIGIN. Twenty-one origins are written and three were
+        // read, so a foraged stone was told "its beginning is not written plainly on it" about a beginning
+        // written down exactly.
+        String history = actions.resolve("investigate the field stone").perception();
+        assertTrue(history.toLowerCase(Locale.ROOT).contains("gathered, not made"),
+            () -> "the record says where it came from, so the prose can: " + history);
+        assertFalse(history.contains("not written plainly"), () -> history);
+
+        assertTrue(auditor.inspect().consistent(), () -> auditor.inspect().violations().toString());
+    }
+
+    /**
+     * ONE CAMP, ONE STORY. {@code standingHere} sorted into three groups and {@code campStocktake} into two,
+     * so a camp with structures of unknown provenance read "with nothing to say who raised them" when looked
+     * at and "none of it your doing" when walked round — and the second of those asserts somebody else's
+     * work, which the ticket forbids in as many words.
+     */
+    @Test
+    void theLookAroundAndTheStocktakeTellTheSameStoryAboutOneCamp() {
+        UUID chronicle = awaken();
+        clearGround(chronicle);
+        UUID dead = aPredecessor(chronicle);
+
+        raiseFor(chronicle, chronicle, "SMOKE_VENT", "Roof smoke-vent", "COMPLETED", 100, 100);
+        raiseFor(dead, chronicle, "LATRINE", "Camp latrine", "COMPLETED", 100, 100);
+        // The commonest case in the live world: standing, sound, and no record of who raised it.
+        raiseFor(dead, chronicle, "GROUND_BED", "Bedding pallet", "COMPLETED", 100, 100);
+        jdbc.update("UPDATE construction_project SET built_by=NULL, created_from_action_id=NULL " +
+            "WHERE project_kind='GROUND_BED' AND object_id IN " +
+            " (SELECT id FROM world_object WHERE current_location_id=?)", where(chronicle));
+
+        String looked = actions.resolve("look around").perception();
+        String walked = actions.resolve("take stock of the camp").perception();
+
+        for (String said : new String[]{looked, walked}) {
+            String low = said.toLowerCase(Locale.ROOT);
+            assertTrue(low.contains("roof smoke-vent"), () -> "its own vent is named: " + said);
+            assertTrue(low.contains("camp latrine"), () -> "the predecessor's latrine is named: " + said);
+            assertTrue(low.contains("bedding pallet"), () -> "and the unattributed pallet: " + said);
+            assertTrue(said.contains("Left by an earlier Chronicle") || said.contains("left by an earlier Chronicle"),
+                () -> "the predecessor's work is said to be a predecessor's: " + said);
+            assertTrue(said.contains("nothing to say who raised"),
+                () -> "and the unattributed work claims nothing either way, in BOTH readings -- which is the "
+                    + "whole of this test: " + said);
+        }
+        assertTrue(auditor.inspect().consistent(), () -> auditor.inspect().violations().toString());
+    }
+
+    /**
+     * RUINS ARE NARRATED, AND NEVER OFFERED AS SHELTER (#1013: "exclude destroyed predecessors from lists of
+     * active usable structures; narrate ruins separately if visible").
+     *
+     * <p>The first half was already right — every standing list requires an ACTIVE object above zero
+     * integrity. The second was simply missing: two structures have collapsed on the live world's wetland camp
+     * and a Chronicle walking that ground was told nothing about either, so a camp that had been lived in and
+     * lost read exactly like open country.
+     */
+    @Test
+    void aCollapsedStructureIsNarratedAsARuinAndNotAsShelter() {
+        UUID chronicle = awaken();
+        clearGround(chronicle);
+        UUID dead = aPredecessor(chronicle);
+
+        raiseFor(dead, chronicle, "DEBRIS_HUT", "Debris hut", "COMPLETED", 100, 100);
+        jdbc.update("UPDATE construction_project SET integrity_percent=0 WHERE project_kind='DEBRIS_HUT' " +
+            " AND object_id IN (SELECT id FROM world_object WHERE current_location_id=?)", where(chronicle));
+
+        String looked = actions.resolve("look around").perception();
+        assertFalse(looked.toLowerCase(Locale.ROOT).contains("debris hut"),
+            () -> "a hut that has come down does not stand here and must not be listed as standing: " + looked);
+
+        String walked = actions.resolve("take stock of the camp").perception();
+        assertTrue(walked.toLowerCase(Locale.ROOT).contains("debris hut"),
+            () -> "but going round the camp is where a person finds the wreck of one: " + walked);
+        assertTrue(walked.contains("ruin"), () -> "and it is called what it is: " + walked);
+        assertFalse(walked.contains("Left by an earlier Chronicle: a debris hut"),
+            () -> "a ruin is not part of what a predecessor left standing: " + walked);
+
+        assertTrue(auditor.inspect().consistent(), () -> auditor.inspect().violations().toString());
     }
 }

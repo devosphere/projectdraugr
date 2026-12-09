@@ -75,9 +75,9 @@ public class ExaminationService {
         }
         if (item != null) {
             String out = switch (mode) {
-                case INSPECT     -> inspectItem(item, tier(perception + insight));
+                case INSPECT     -> inspectItem(item, tier(perception + insight), chronicle);
                 case ANALYZE     -> analyzeItem(item, tier(insight));
-                case INVESTIGATE -> investigateItem(item, tier(perception + insight + knowledge));
+                case INVESTIGATE -> investigateItem(item, tier(perception + insight + knowledge), chronicle);
             };
             return new String[]{"SUCCEEDED", out};
         }
@@ -400,7 +400,7 @@ public class ExaminationService {
             }
             case FEEL -> {
                 Map<String, Object> item = resolveItem(chronicle, actionText == null ? "" : actionText.toLowerCase(Locale.ROOT));
-                if (item != null) { b.append("You run your hands over it. ").append(inspectItem(item, tier(capability.familiarity(chronicle, "ATTENTION")))); }
+                if (item != null) { b.append("You run your hands over it. ").append(inspectItem(item, tier(capability.familiarity(chronicle, "ATTENTION")), chronicle)); }
                 else {
                     // The air first, then the ground (#37). A Chronicle who asked how cold it was, or what season
                     // it had got to, was told nothing at all: the world computes the felt temperature of the exact
@@ -723,7 +723,13 @@ public class ExaminationService {
         List<Map<String, Object>> items = jdbc.queryForList(
             "WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' " +
             "UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE') " +
-            "SELECT DISTINCT i.item_key, d.display_name, d.category, d.unit_mass_grams, i.quality_grade, i.condition_state, i.object_id " +
+            // AND WHOSE HANDS MADE IT, AND HOW IT CAME TO BE (#1013, V506). Read here with the rest of the
+            // object rather than in a second query per sentence: three narration modes want them, and the
+            // maker question is only answerable alongside the origin -- nobody knapped a berry, and a knife
+            // with no recorded maker was knapped by SOMEBODY.
+            "SELECT DISTINCT i.item_key, d.display_name, d.category, d.unit_mass_grams, i.quality_grade, i.condition_state, i.object_id, " +
+            "       i.made_by, (SELECT t.transition_type FROM object_transition t WHERE t.object_id=i.object_id " +
+            "                    ORDER BY t.occurred_at LIMIT 1) AS origin " +
             "FROM reachable r JOIN item_instance i ON i.object_id=r.id JOIN item_definition d ON d.item_key=i.item_key ORDER BY d.display_name", chronicle);
         for (Map<String, Object> it : items) {
             String key = ((String) it.get("item_key")).replace('_', ' ');
@@ -819,10 +825,14 @@ public class ExaminationService {
 
     // ---- item ----------------------------------------------------------------------------------------
 
-    private String inspectItem(Map<String, Object> it, int tier) {
+    private String inspectItem(Map<String, Object> it, int tier, UUID chronicle) {
         String name = (String) it.get("display_name");
         String cond = condition((String) it.get("condition_state"));
         StringBuilder b = new StringBuilder("You take up the ").append(name.toLowerCase(Locale.ROOT)).append(" and look it over. ").append(cond);
+        // AND WHOSE WORK IT IS (#1013). A knife a predecessor knapped read exactly like one knapped this
+        // morning, because nothing recorded who made anything. The thing in your hand is the first place a
+        // person would know it, so it is the first place the game says it.
+        b.append(makerLine(it, chronicle));
         b.append(features(it.get("object_id")));
         // AND WHAT THIS STONE IS, as against what stones are (#916). Every field stone was one item
         // definition, so a player could not look for a bigger one to hollow or an edge to knap. They have
@@ -851,12 +861,13 @@ public class ExaminationService {
         return b.toString();
     }
 
-    private String investigateItem(Map<String, Object> it, int tier) {
+    private String investigateItem(Map<String, Object> it, int tier, UUID chronicle) {
         String name = ((String) it.get("display_name")).toLowerCase(Locale.ROOT);
-        String origin = jdbc.query(
-            "SELECT transition_type FROM object_transition WHERE object_id=? ORDER BY occurred_at LIMIT 1",
-            rs -> rs.next() ? rs.getString(1) : null, it.get("object_id"));
+        // The origin comes with the object now (#1013) rather than from a query of its own here, so the
+        // history this reads and the maker the look-over reports cannot come from two different readings.
+        String origin = (String) it.get("origin");
         StringBuilder b = new StringBuilder("You turn the ").append(name).append(" over, reading it for its history. ").append(originLine(origin));
+        b.append(makerLine(it, chronicle));
         if (tier >= 2) b.append(" ").append(gradeLine((String) it.get("quality_grade")));
         b.append(modificationHistory(it.get("object_id"))).append(features(it.get("object_id")));
         if (tier >= 3) b.append(" You are as sure of this as of anything you have not seen with your own eyes.");
@@ -979,12 +990,68 @@ public class ExaminationService {
             default -> "Its use is whatever a working hand can make of it.";
         };
     }
-    private static String originLine(String transition) {
+    /**
+     * HOW THIS THING CAME TO BE — all of it, not three kinds of it (#1013).
+     *
+     * <p>The game writes twenty-one origins and this switch knew three, so an assembled basket, a cooked
+     * dish, a fish out of a weir, an egg lifted from a nest, milk off a kept goat and a hide off a carcass
+     * were every one of them told <i>"its beginning is not written plainly on it"</i> — about objects whose
+     * beginning was written down exactly, in the row this very method reads.
+     *
+     * <p>That default is kept, and it is now what it always claimed to be: the answer for a thing whose
+     * record really says nothing.
+     */
+    static String originLine(String transition) {
         return switch (transition == null ? "" : transition) {
-            case "GATHERED" -> "It came from the land — gathered, not made.";
+            // Made by the Chronicle's own hands. makerLine then says whose hands those were.
             case "CRAFTED" -> "It was crafted by hand; the shaping is deliberate.";
             case "PROCESSED" -> "It was worked from something rawer than itself.";
+            case "ASSEMBLED" -> "It was put together out of parts, and the joins show where.";
+            case "COOKED_AT_FIRE" -> "It has been through the heat of a fire, and changed by it.";
+            // Taken from the world. Nobody made these, and nothing is attributed for them.
+            case "GATHERED", "FORAGED_FROM_GROUND" -> "It came from the land — gathered, not made.";
+            case "COLLECTED" -> "It was picked up as it was found, and nothing has been done to it since.";
+            case "COPPICED" -> "It was cut from living growth, and the cut is clean and deliberate.";
+            case "HARVESTED_CROP" -> "It was taken off a crop at its season.";
+            case "CAUGHT_FROM_WATER" -> "It came out of the water.";
+            case "HARVESTED_FROM_CARCASS" -> "It was taken off a carcass, and it shows the knife.";
+            case "RECOVERED_FROM_TRAP", "TAKEN_FROM_TRAP", "TAKEN_FROM_SNARE", "TAKEN_FROM_WEIR" ->
+                "It came out of a set left waiting for it.";
+            case "TAKEN_FROM_A_NEST" -> "It was lifted out of a nest.";
+            case "TAKEN_FROM_TAMED_ANIMAL" -> "It came off a beast that is kept, and kept well enough to give it.";
+            case "SALVAGED" -> "It was stripped out of something else that had stopped being any use.";
+            // Made or held by other people entirely (#109), and the Chronicle knows it: they were handed it.
+            case "MADE_BY_COMMUNITY", "MADE_BY_THEIR_OWN_HANDS" ->
+                "It was made by hands that were not yours, and made by someone who knew the work.";
+            case "SHARED_LABOUR" -> "It came of work shared with others, and the share of it is yours.";
+            case "GATHERED_BY_COMMUNITY" -> "It was gathered by other hands than yours.";
+            case "PUT_BY_COMMUNITY" -> "It came out of somebody else's store, put by against a hard season.";
             default -> "Its beginning is not written plainly on it.";
+        };
+    }
+
+    /**
+     * WHOSE HANDS MADE IT (#1013) — and nothing claimed beyond what the records say.
+     *
+     * <p>Four answers, because there are four truths and the old prose could tell none of them apart. The
+     * one the ticket insists on is the third: <i>"an unknown maker should be described as unknown ... never
+     * asserted to be someone else's work."</i> The fourth is the one that is easiest to get wrong — a stone
+     * off a hillside has no maker at all, and a sentence about its maker would be an invention.
+     *
+     * <p>No Chronicle is NAMED. Accurate provenance in the database is not knowledge in the character's
+     * head; a predecessor is "someone who was here before you" and never "Chronicle 55".
+     */
+    private String makerLine(Map<String, Object> it, UUID chronicle) {
+        String origin = (String) it.get("origin");
+        UUID maker = (UUID) it.get("made_by");
+        if (com.devosphere.draugr.chronicle.WhoseWork.anotherPeopleShapedIt(origin))
+            return " It is not your work, and you know whose it is: you were handed it.";
+        return switch (com.devosphere.draugr.chronicle.WhoseWork.of(origin, maker, chronicle)) {
+            case MINE -> " This is your own work. Your hands shaped it, and you remember doing it.";
+            case ANOTHERS -> " This is not your work. Someone was here before you, and this came out of "
+                           + "their hands.";
+            case UNKNOWN -> " Somebody shaped this, and there is nothing about it to say who.";
+            case NOBODYS -> "";
         };
     }
     private static String biomeSurface(String biome) {

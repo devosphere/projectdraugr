@@ -9073,8 +9073,15 @@ public class ChronicleActionService {
                 String said = integrity < com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW ? "a " + name + " that is coming apart"
                             : integrity < 70 ? "a weathered " + name
                             : "a " + name;
-                UUID builder = rs.getObject("built_by", UUID.class);
-                (builder == null ? unknown : chronicleId.equals(builder) ? mine : predecessor).add(said);
+                // Asked of WhoseWork rather than decided here (#1013). The stocktake below asked the same
+                // question of the same ground and answered it with two groups instead of three -- so one
+                // camp read "with nothing to say who raised them" when looked at and "none of it your
+                // doing" when walked round. One question, one answer.
+                switch (com.devosphere.draugr.chronicle.WhoseWork.of(rs.getObject("built_by", UUID.class), chronicleId)) {
+                    case MINE -> mine.add(said);
+                    case ANOTHERS -> predecessor.add(said);
+                    default -> unknown.add(said);
+                }
             }, location);
         if (mine.isEmpty() && predecessor.isEmpty() && unknown.isEmpty()) return "";
         java.util.List<String> said = new java.util.ArrayList<>();
@@ -9250,7 +9257,8 @@ public class ChronicleActionService {
      * stocktake that counts nothing is the one sentence a stocktake must never get wrong.
      */
     private String campStocktake(UUID location, UUID chronicleId) {
-        java.util.List<String> sound = new java.util.ArrayList<>(), inheritedSound = new java.util.ArrayList<>();
+        java.util.List<String> sound = new java.util.ArrayList<>(), inheritedSound = new java.util.ArrayList<>(),
+                               unknownSound = new java.util.ArrayList<>();
         jdbc.query(
             // Parenthesised, not comma'd: in a joined list "drying rack, coming apart, well, weathered, and the
             // latrine" reads as five things rather than three.
@@ -9262,9 +9270,16 @@ public class ChronicleActionService {
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
             "ORDER BY cp.integrity_percent, ck.display_name",
-            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? sound : inheritedSound).add(rs.getString(1)); },
+            rs -> {
+                switch (com.devosphere.draugr.chronicle.WhoseWork.of(rs.getObject("builder", UUID.class), chronicleId)) {
+                    case MINE -> sound.add(rs.getString(1));
+                    case ANOTHERS -> inheritedSound.add(rs.getString(1));
+                    default -> unknownSound.add(rs.getString(1));
+                }
+            },
             location);
-        java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>();
+        java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>(),
+                               unknownStarted = new java.util.ArrayList<>();
         jdbc.query(
             "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)', " +
             "       cp.built_by AS builder " +
@@ -9272,23 +9287,63 @@ public class ChronicleActionService {
             "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state <> 'COMPLETED' AND w.lifecycle_state='ACTIVE' " +
             "ORDER BY cp.progress_percent DESC, ck.display_name",
-            rs -> { (chronicleId.equals(rs.getObject("builder", UUID.class)) ? started : inheritedStarted).add(rs.getString(1)); },
+            rs -> {
+                switch (com.devosphere.draugr.chronicle.WhoseWork.of(rs.getObject("builder", UUID.class), chronicleId)) {
+                    case MINE -> started.add(rs.getString(1));
+                    case ANOTHERS -> inheritedStarted.add(rs.getString(1));
+                    default -> unknownStarted.add(rs.getString(1));
+                }
+            },
             location);
+        // AND THE RUINS, WHICH NOTHING NARRATED AT ALL (#1013: "exclude destroyed predecessors from lists of
+        // active usable structures; narrate ruins separately if visible"). The first half was already right --
+        // every list above requires an ACTIVE object at better than zero integrity, so a collapsed hut has
+        // never been offered as shelter. The second half was simply missing: two structures have collapsed on
+        // the live world's wetland camp and a Chronicle walking that ground was told nothing about either, so
+        // a camp that had been lived in and lost read exactly like open country.
+        //
+        // Said HERE and not in the look-around, which is the split this method's own note already drew: a ruin
+        // does not stand, so it is not part of what stands here; going round the camp deliberately is when a
+        // person finds the wreck of one.
+        //
+        // ASKED OF destroyed_location_id AS WELL, which is the whole difficulty: collapsing sets
+        // current_location_id to NULL and records where it ended in destroyed_location_id, so a query that
+        // asks only where a thing IS can never find a ruin. My first version of this query asked exactly
+        // that and found nothing on ground carrying one, which a probe run caught.
+        //
+        // AND ONLY WHAT CAME DOWN. A structure taken apart on purpose is not a ruin — its materials were
+        // recovered and the ground is clear — so this asks for the collapse cause rather than for destruction
+        // in general. The ACTIVE-at-zero case is the moment after it fails and before the tick clears it.
+        java.util.List<String> ruins = new java.util.ArrayList<>();
+        jdbc.query(
+            "SELECT lower(ck.display_name) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+            "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
+            "WHERE COALESCE(w.current_location_id, w.destroyed_location_id)=? " +
+            "  AND (w.destroyed_cause='CONSTRUCTION_COLLAPSED' " +
+            "       OR (w.lifecycle_state='ACTIVE' AND cp.state='COMPLETED' AND cp.integrity_percent<=0)) " +
+            "ORDER BY ck.display_name LIMIT 6",
+            rs -> { ruins.add(rs.getString(1)); }, location);
 
-        if (sound.isEmpty() && started.isEmpty() && inheritedSound.isEmpty() && inheritedStarted.isEmpty())
+        if (sound.isEmpty() && started.isEmpty() && inheritedSound.isEmpty() && inheritedStarted.isEmpty()
+                && unknownSound.isEmpty() && unknownStarted.isEmpty() && ruins.isEmpty())
             return "You walk the ground over and there is nothing of yours on it — no shelter, no pit, no pen, "
                  + "nothing begun. Whatever you make of this place, none of it is made yet.";
         StringBuilder s = new StringBuilder();
         if (!sound.isEmpty()) s.append("You go round what you have raised here: ").append(joinAnd(sound)).append(". ");
-        else if (!inheritedSound.isEmpty() || !inheritedStarted.isEmpty())
+        else if (!inheritedSound.isEmpty() || !inheritedStarted.isEmpty() || !unknownSound.isEmpty() || !unknownStarted.isEmpty())
             s.append("You go round the ground and none of what stands on it is yours. ");
         if (!started.isEmpty()) s.append("Still unfinished: ").append(joinAnd(started)).append(". ");
         // "BEFORE EVER YOU CAME" IS A CLAIM, and for most of this world there is nothing behind it (#1013,
         // reopened): sixty-two of ninety-five structures record no maker, so grouping unknown provenance with
-        // a predecessor's work asserts something the records do not support. Said as what is actually known —
-        // that it is not this Chronicle's doing — and no further.
-        if (!inheritedSound.isEmpty()) s.append("Standing here, and none of it your doing: ").append(joinAnd(inheritedSound)).append(". ");
-        if (!inheritedStarted.isEmpty()) s.append("And left part-built by someone else: ").append(joinAnd(inheritedStarted)).append(". ");
+        // a predecessor's work asserts something the records do not support.
+        if (!inheritedSound.isEmpty()) s.append("Left by an earlier Chronicle: ").append(joinAnd(inheritedSound)).append(". ");
+        if (!inheritedStarted.isEmpty()) s.append("And left part-built by someone who came before you: ").append(joinAnd(inheritedStarted)).append(". ");
+        if (!unknownSound.isEmpty()) s.append("Standing here with nothing to say who raised ")
+            .append(unknownSound.size() == 1 ? "it" : "them").append(": ").append(joinAnd(unknownSound)).append(". ");
+        if (!unknownStarted.isEmpty()) s.append("And part-built, with nothing to say by whom: ").append(joinAnd(unknownStarted)).append(". ");
+        if (!ruins.isEmpty()) s.append(ruins.size() == 1 ? "There is a ruin on this ground too: " : "There are ruins on this ground too: ")
+            .append(joinAnd(ruins)).append(", come down and good for nothing but what can be stripped out of ")
+            .append(ruins.size() == 1 ? "it" : "them").append(". ");
         return s.toString().trim();
     }
 

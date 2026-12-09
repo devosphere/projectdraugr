@@ -976,10 +976,27 @@ public class PhysicalItemService {
     public UUID createCarriedItem(UUID chronicle, String itemKey, String displayName, Instant occurredAt, String transitionType, QualityGrade grade) {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM',?,?)", id, displayName, chronicle);
-        jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state,quality_grade) VALUES (?,?,'SOUND',?)", id, itemKey, grade.name());
+        jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state,quality_grade,made_by) VALUES (?,?,'SOUND',?,?)",
+            id, itemKey, grade.name(), whoseHandsThese(chronicle, transitionType));
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,?,jsonb_build_object('itemKey',?))", id, Timestamp.from(occurredAt), transitionType, itemKey);
         assertCarryCapacity(chronicle);
         return id;
+    }
+
+    /**
+     * WHOSE HANDS MADE IT (#1013, V506) — recorded where it is known, and nowhere else.
+     *
+     * <p>The maker is the first argument to every one of these creation methods and was being thrown away,
+     * so a knife a predecessor knapped read exactly like one knapped this morning and <i>"it was crafted by
+     * hand"</i> was the most the game could say about either.
+     *
+     * <p>Only for what a Chronicle SHAPED. {@code current_owner_id} is who holds it NOW, which is the thing
+     * the ticket is most insistent must not be confused with this: picking a thing up makes you its bearer
+     * and never its maker. And nobody made a berry — a foraged thing gets no maker at all rather than being
+     * credited to whoever bent down for it.
+     */
+    private static UUID whoseHandsThese(UUID chronicle, String transitionType) {
+        return com.devosphere.draugr.chronicle.WhoseWork.aChronicleShapedIt(transitionType) ? chronicle : null;
     }
 
     /** The Chronicle's current sustained mass-carrying capacity in grams, including any equipped carrying aid (#57). */
@@ -2552,7 +2569,8 @@ public class PhysicalItemService {
      */
     public boolean createCraftedItem(UUID chronicle, UUID location, UUID id, String itemKey, String displayName, Instant occurredAt, String transitionType, QualityGrade grade) {
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_owner_id) VALUES (?,'ITEM',?,?)", id, displayName, chronicle);
-        jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state,quality_grade) VALUES (?,?,'SOUND',?)", id, itemKey, grade.name());
+        jdbc.update("INSERT INTO item_instance (object_id,item_key,condition_state,quality_grade,made_by) VALUES (?,?,'SOUND',?,?)",
+            id, itemKey, grade.name(), whoseHandsThese(chronicle, transitionType));
         // If this kind is a container with a declared default capacity, give the new object its container
         // properties so it can actually hold things (#56). Process-made containers (bark_container, leather_pouch,
         // burden_basket, and the V75 batch) used to be created without this and so could store nothing.
