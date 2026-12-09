@@ -647,6 +647,25 @@ public class ChroniclePhysiologyService {
      */
     @Transactional
     public void applyLabor(UUID chronicleId, PhysicalItemService items, int energyCost, int hygieneCost) {
+        applyLabor(chronicleId, items, (double) energyCost, hygieneCost, energyCost >= 12);
+    }
+
+    /**
+     * WHAT THE WORK COST, AT ITS OWN RATE AND WITHOUT ROUNDING IT AWAY (#987).
+     *
+     * <p>{@code energyCost} arrives as a FRACTION, because {@link Exertion} charges a tier's hourly rate for
+     * the job's duration and a sedentary ten-minute job is a third of a point. Rounded per action that is
+     * zero, so a hundred small jobs would cost a body nothing. {@code labour_carry} keeps the remainder, the
+     * fifth carry on this table and the same {@link #integrate} the other four use.
+     *
+     * <p>{@code heavyWork} is passed rather than inferred from the cost. It used to be {@code energyCost >= 12},
+     * which worked only because the flat per-action charge happened to equal the tier; under a rate an hour of
+     * felling costs twelve and twenty minutes of it costs four, and inferring from the number would have
+     * quietly switched off #217's sweat and thirst for every heavy job shorter than an hour.
+     */
+    @Transactional
+    public void applyLabor(UUID chronicleId, PhysicalItemService items, double energyCost, int hygieneCost,
+                           boolean heavyWork) {
         if (energyCost <= 0 && hygieneCost <= 0) return;
         // #77 — the load on your back. Until now the pack was free: a Chronicle hauled ninety kilos of stone across
         // a mountainside and tired exactly as much as one walking empty-handed, because nothing between the carry
@@ -659,7 +678,7 @@ public class ChroniclePhysiologyService {
         // lightens it most of all, because the capacity it adds is capacity the body is not bearing. The beast
         // carries the load, so the body does not pay for it: that falls out of this rather than being written.
         double laden = loadFraction(items, chronicleId);
-        energyCost = (int) Math.round(energyCost * (1 + laden));
+        energyCost = energyCost * (1 + laden);
         // AND THE AIR IT IS DONE IN (#951 asks for exertion as well as temperature). Splitting wood at 40 C in
         // the sun cost exactly what splitting it at 15 C cost; it costs more now. The sky is read where the
         // body STANDS, through local_sky, because that is the one weather reader (#912) -- and the Chronicle's
@@ -676,7 +695,7 @@ public class ChroniclePhysiologyService {
             r -> r.next() && r.getObject(1) != null
                 ? new Object[]{r.getObject(1, UUID.class), r.getDouble(2), r.getDouble(3)} : null, chronicleId);
         if (here != null)
-            energyCost = workInTheWeather(energyCost,
+            energyCost *= weatherTaxOnWork(
                 com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, (UUID) here[0]).temperatureC(),
                 (Double) here[1], (Double) here[2]);
         // #217 — heavy exertion taxes the body beyond the energy it spends. Hard work (the Labor(12,·) heavy tier;
@@ -685,10 +704,18 @@ public class ChroniclePhysiologyService {
         // — and it dries the body from within, so a labouring Chronicle thirsts sooner than a resting one and must
         // drink more to keep up. New exposure/hydration vectors: the passive metabolism only ever dampened the body
         // from rain and only ever thirsted it with the passage of time, never from the labour itself.
-        int sweat = energyCost >= 12 ? 3 : 0;
-        double exertionThirst = energyCost >= 12 ? 0.5 : 0.0;
-        jdbc.update("UPDATE chronicle_physiology SET energy_level=GREATEST(0,energy_level-?), hygiene_level=GREATEST(0,hygiene_level-?), wetness_level=LEAST(100,wetness_level+?), hours_without_water=hours_without_water+? WHERE chronicle_id=?",
-            Math.max(0, energyCost), Math.max(0, hygieneCost), sweat, exertionThirst, chronicleId);
+        int sweat = heavyWork ? 3 : 0;
+        double exertionThirst = heavyWork ? 0.5 : 0.0;
+        // AND THE REMAINDER IS KEPT (#987). Read, integrated and written back, so a third of a point owed by
+        // a ten-minute job is owed rather than rounded away — the same integrate() the other four carries use.
+        Object[] held = jdbc.query(
+            "SELECT energy_level, labour_carry FROM chronicle_physiology WHERE chronicle_id=? FOR UPDATE",
+            r -> r.next() ? new Object[]{r.getInt(1), r.getDouble(2)} : null, chronicleId);
+        int energyNow = held == null ? 0 : (Integer) held[0];
+        double carried = held == null ? 0 : (Double) held[1];
+        Carried spent = integrate(energyNow, carried, -Math.max(0, energyCost), 0, 100);
+        jdbc.update("UPDATE chronicle_physiology SET energy_level=?, labour_carry=?, hygiene_level=GREATEST(0,hygiene_level-?), wetness_level=LEAST(100,wetness_level+?), hours_without_water=hours_without_water+? WHERE chronicle_id=?",
+            spent.value(), spent.carry(), Math.max(0, hygieneCost), sweat, exertionThirst, chronicleId);
         refreshBody(chronicleId);
     }
     /**
@@ -2103,6 +2130,20 @@ public class ChroniclePhysiologyService {
      */
     static int workInTheWeather(int energyCost, double ambient, double coldHardened, double heatHardened) {
         if (energyCost <= 0) return energyCost;
+        return (int) Math.round(energyCost * weatherTaxOnWork(ambient, coldHardened, heatHardened));
+    }
+
+    /**
+     * THE WEATHER'S MULTIPLIER ON A PIECE OF WORK, on its own.
+     *
+     * <p>Pulled out of {@link #workInTheWeather} so the fractional labour charge (#987) and the integer one
+     * can share ONE definition of what the air costs. The alternative was rounding the cost up to a whole
+     * point before the weather could be applied, which would have thrown away the very fraction V509's
+     * carry exists to keep — and two definitions of a weather tax is how they start disagreeing.
+     *
+     * @return 1.0 in weather that asks nothing extra, more when it does
+     */
+    static double weatherTaxOnWork(double ambient, double coldHardened, double heatHardened) {
         double tax = 0, eased = 0;
         if (ambient >= HOT_ENOUGH_TO_TEACH_C) {
             tax = Math.min(1.0, (ambient - HOT_ENOUGH_TO_TEACH_C) / 14.0);
@@ -2111,8 +2152,8 @@ public class ChroniclePhysiologyService {
             tax = Math.min(1.0, -ambient / 20.0);
             eased = Math.max(0, Math.min(1, coldHardened));
         }
-        if (tax <= 0) return energyCost;
-        return (int) Math.round(energyCost * (1 + tax * WEATHER_TAXES_WORK_BY * (1 - HARDENING_EASES_THE_TAX_BY * eased)));
+        if (tax <= 0) return 1.0;
+        return 1 + tax * WEATHER_TAXES_WORK_BY * (1 - HARDENING_EASES_THE_TAX_BY * eased);
     }
 
     /**
