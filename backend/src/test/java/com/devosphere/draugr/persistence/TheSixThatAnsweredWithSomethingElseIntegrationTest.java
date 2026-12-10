@@ -1,11 +1,10 @@
 package com.devosphere.draugr.persistence;
 
+import com.devosphere.draugr.testsupport.DraugrDatabase;
 import com.devosphere.draugr.action.ChronicleActionService;
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,8 +12,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.util.List;
 import java.util.UUID;
@@ -53,29 +50,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 class TheSixThatAnsweredWithSomethingElseIntegrationTest {
 
-    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
     /** The six sentences, each of which used to run something unrelated. */
     private static final List<String> THE_SIX = List.of(
         "build a swine water trough", "build a rainwater trough supply", "build a stone boundary wall",
         "build a root fodder cache", "build a cart shed", "build a wheel repair stand");
 
     @BeforeAll
-    static void startDatabase() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for this integration test");
-        System.setProperty("java.awt.headless", "true");
-        postgres.start();
-    }
-
-    @AfterAll
-    static void stopDatabase() { if (postgres.isRunning()) postgres.stop(); }
+    static void startDatabase() { DraugrDatabase.start(); }
 
     @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
+    static void datasource(DynamicPropertyRegistry registry) { DraugrDatabase.register(registry); }
 
     @Autowired WorldGenesisService worldGenesis;
     @Autowired WorldEcologyGenesisService ecology;
