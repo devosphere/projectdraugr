@@ -31,6 +31,25 @@ import org.testcontainers.containers.PostgreSQLContainer;
 public final class DraugrDatabase {
 
     /**
+     * A POSTGRES THAT IS ALREADY RUNNING, named by DRAUGR_TEST_PG_URL, is used instead of a container.
+     *
+     * <p>Testcontainers cannot reach the Docker daemon on some developer machines -- on this project's own
+     * Windows checkout it never has -- so every one of the 502 database tests silently SKIPS there, and the
+     * only way to exercise one before pushing was to push. That is how three defects in this very change
+     * reached CI before anyone saw them.
+     *
+     * <p>Since the work above already reduced "a database for a test" to a URL and a clone, honouring a URL
+     * from the environment costs nothing and makes the whole suite runnable anywhere there is a Postgres:
+     *
+     * <pre>
+     *   docker run -d -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:16
+     *   DRAUGR_TEST_PG_URL=jdbc:postgresql://localhost:55432/postgres \
+     *   DRAUGR_TEST_PG_PASSWORD=pw mvn test -Dtest=SomeIntegrationTest
+     * </pre>
+     *
+     * <p>CI sets nothing and keeps the container path, so what CI runs is unchanged.
+     */
+    /**
      * ONE SERVER MEANS ONE CONNECTION BUDGET, which is the bill that comes with sharing a container.
      *
      * <p>While every class had its own container it also had its own default 100 connections, and no class
@@ -79,15 +98,36 @@ public final class DraugrDatabase {
      * <p>Skips the calling class when Docker is not reachable, exactly as the per-class fixtures did.
      */
     public static synchronized void start() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(),
-            "Docker is required for this integration test");
+        if (template != null) return;
         System.setProperty("java.awt.headless", "true");
-        if (!CONTAINER.isRunning()) CONTAINER.start();
-        if (template == null) {
-            template = new TemplateDatabase(CONTAINER.getJdbcUrl(), CONTAINER.getUsername(), CONTAINER.getPassword());
-            template.buildOnce();
+
+        String server = System.getenv("DRAUGR_TEST_PG_URL");
+        if (server != null && !server.isBlank()) {
+            serverUser = valueOr(System.getenv("DRAUGR_TEST_PG_USER"), "postgres");
+            serverPassword = valueOr(System.getenv("DRAUGR_TEST_PG_PASSWORD"), "postgres");
+        } else {
+            Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(),
+                "Docker is required for this integration test");
+            if (!CONTAINER.isRunning()) CONTAINER.start();
+            server = CONTAINER.getJdbcUrl();
+            serverUser = CONTAINER.getUsername();
+            serverPassword = CONTAINER.getPassword();
         }
+
+        template = new TemplateDatabase(server, serverUser, serverPassword);
+        template.buildOnce();
     }
+
+    private static String valueOr(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    /**
+     * WHERE THE SERVER IS, once {@link #start()} has settled it. Read rather than asked of the container,
+     * because the container is only one of the two ways to get one.
+     */
+    private static String serverUser;
+    private static String serverPassword;
 
     /**
      * A fresh copy of the migrated database for a test that drives JDBC itself rather than through Spring.
@@ -118,9 +158,9 @@ public final class DraugrDatabase {
         throw new IllegalStateException("could not tell which test class asked for a database");
     }
 
-    public static String user() { return CONTAINER.getUsername(); }
+    public static String user() { start(); return serverUser; }
 
-    public static String password() { return CONTAINER.getPassword(); }
+    public static String password() { start(); return serverPassword; }
 
     /**
      * Point one test class's Spring context at its own fresh copy of the migrated database.
@@ -133,8 +173,8 @@ public final class DraugrDatabase {
         start();
         final String url = BY_TEST_CLASS.computeIfAbsent(callingTestClass(), ignored -> template.freshDatabase());
         registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.datasource.username", CONTAINER::getUsername);
-        registry.add("spring.datasource.password", CONTAINER::getPassword);
+        registry.add("spring.datasource.username", () -> serverUser);
+        registry.add("spring.datasource.password", () -> serverPassword);
         // See POOL_SIZE: cached contexts hold their pools open, so each must ask for little.
         registry.add("spring.datasource.hikari.maximum-pool-size", () -> POOL_SIZE);
         // Idle connections on a context nobody is using are pure cost against the shared ceiling.
