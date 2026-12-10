@@ -328,6 +328,38 @@ public class SkillProgressionService {
      */
     @Transactional(readOnly = true)
     public String exercisedDomainOf(String intentKey, String processKey) {
+        return exercisedDomainOf(intentKey, processKey, null);
+    }
+
+    /**
+     * The same, and told WHICH ACT it was, so a thing done five ways is not one demand (#954 item 2, V513).
+     *
+     * <p>FISHING is one skill and its catalogued mix is one mix, so spearing a pike, setting a trap in a
+     * run, hauling a net and feeling for a take on a hand-line all credited the same four faculties in the
+     * same proportions. The method was never in doubt and was never asked for: V489 has recorded
+     * {@code fishing_attempt.resolved_method} at every one of the six exits since #1014, under the very
+     * action id this credit is being written for, and the learning side simply never read it.
+     *
+     * <p>So it is read here, from {@code fishing_method_demand} — not from a list in Java, for the reason
+     * {@link #weaponInHand} gives about the weapon: a method added to the one CHECK must be able to say
+     * what it asks of the body, and V513 refuses a method that cannot.
+     *
+     * <p>FIRST IN THE CHAIN, ahead of the process and the intent card, on the same principle that puts the
+     * process ahead of the intent: the more specific reading of what actually happened wins. Nothing is
+     * lost when it is silent — a null action, an act that was not fishing, or the one exit that resolves no
+     * method at all ({@code TARGET_ABSENT}, refused before the gear is ever read) all fall straight through
+     * to the answer this method gave before.
+     */
+    @Transactional(readOnly = true)
+    public String exercisedDomainOf(String intentKey, String processKey, java.util.UUID action) {
+        if (action != null) {
+            String fromMethod = jdbc.query(
+                "SELECT d.evidence_domain FROM fishing_attempt f " +
+                "  JOIN fishing_method_demand d ON d.resolved_method = f.resolved_method " +
+                " WHERE f.action_id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, action);
+            if (fromMethod != null) return fromMethod;
+        }
         if (processKey != null && !processKey.isBlank()) {
             String fromTool = jdbc.query(
                 "SELECT t.evidence_domain FROM material_process mp " +

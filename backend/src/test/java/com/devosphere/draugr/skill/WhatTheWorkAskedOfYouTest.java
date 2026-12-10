@@ -113,4 +113,124 @@ class WhatTheWorkAskedOfYouTest {
         assertEquals(pot * 0.5, unrelated.get("STRENGTH_ENDURANCE"), 1e-12,
             "lowering everything by the same fraction and renormalising is the catalogued split again");
     }
+
+    // =================================================================================================
+    // #954 item 2 — FIVE WAYS TO TAKE A FISH (V513)
+    // =================================================================================================
+
+    /** FISHING as V513 leaves it: perception first, then aim, the hands and what is known, and a tenth of haul. */
+    private static Map<String, Double> fishing() {
+        Map<String, Double> w = new LinkedHashMap<>();
+        w.put("PERCEPTION", 0.32);
+        w.put("AIM", 0.22);
+        w.put("DEXTERITY", 0.18);
+        w.put("KNOWLEDGE", 0.18);
+        w.put("STRENGTH_ENDURANCE", 0.10);
+        return w;
+    }
+
+    private static Map<String, String> fishingFaculties() {
+        Map<String, String> d = new LinkedHashMap<>();
+        d.put("PERCEPTION", "ATTENTION");
+        d.put("AIM", "AIM");
+        d.put("DEXTERITY", "FINE_MOTOR");
+        d.put("KNOWLEDGE", "KNOWLEDGE");
+        d.put("STRENGTH_ENDURANCE", "LOAD");
+        return d;
+    }
+
+    /** V513's five rows, mirrored. theTableSaysWhatThisTestAssumes holds the mirror to the migration. */
+    private static final Map<String, String> DEMAND_OF_METHOD = new LinkedHashMap<>(Map.of(
+        "SPEAR", "AIM", "LINE", "ATTENTION", "TRAP", "KNOWLEDGE", "NET", "LOAD", "BARE_HAND", "FINE_MOTOR"));
+    private static final Map<String, String> APTITUDE_OF_METHOD = new LinkedHashMap<>(Map.of(
+        "SPEAR", "AIM", "LINE", "PERCEPTION", "TRAP", "KNOWLEDGE", "NET", "STRENGTH_ENDURANCE",
+        "BARE_HAND", "DEXTERITY"));
+
+    private static String largestShareIn(Map<String, Double> shares) {
+        return shares.entrySet().stream().max(Map.Entry.comparingByValue()).orElseThrow().getKey();
+    }
+
+    /**
+     * THE HEADLINE FOR ITEM 2: five ways of taking a fish, five different faculties credited.
+     *
+     * <p>This is the ticket's own verification — "that distinct fishing methods use the appropriate skills"
+     * — asserted as arithmetic. Before V513 every one of these five rows was identical, because
+     * {@code activity_impact} maps the whole FISH intent to one skill with one catalogued mix and nothing
+     * read {@code fishing_attempt.resolved_method}, which the world has recorded since #1014.
+     */
+    @Test void eachWayOfTakingAFishCreditsADifferentFaculty() {
+        java.util.Set<String> winners = new java.util.LinkedHashSet<>();
+        for (Map.Entry<String, String> method : DEMAND_OF_METHOD.entrySet()) {
+            Map<String, Double> shares = SkillProgressionService.tiltedShares(
+                fishing(), fishingFaculties(), method.getValue(), 0.04);
+            String expected = APTITUDE_OF_METHOD.get(method.getKey());
+            assertEquals(expected, largestShareIn(shares),
+                () -> "fishing by " + method.getKey() + " must credit " + expected + " most, got " + shares);
+            winners.add(largestShareIn(shares));
+        }
+        assertEquals(5, winners.size(),
+            () -> "five methods must not collapse onto fewer faculties: " + winners);
+    }
+
+    /**
+     * AND NETTING IS THE CASE THAT PROVES THE TWO HALVES OF V513 ARE ONE CHANGE.
+     *
+     * <p>Hauling a seine is the one fishing method whose work is mostly its weight, so NET asks for LOAD.
+     * But FISHING declared no STRENGTH_ENDURANCE at all before V513, and
+     * {@link #aFacultyTheSkillDoesNotDrawOnTiltsNothingTowardItself} is the measured reason that a NET row
+     * on its own would have been pure decoration: the tilt lowers every other weight by the same fraction
+     * and renormalises straight back to the catalogued split. Silently. No error, no warning, no effect.
+     *
+     * <p>Which is why the migration widens the support mix as well as declaring the demand, and why a
+     * guard in V513 refuses any method whose domain no supporting aptitude of FISHING can feel.
+     */
+    @Test void nettingCreditsTheHaulOnlyBecauseFishingCanFeelOne() {
+        Map<String, Double> withStrength = SkillProgressionService.tiltedShares(
+            fishing(), fishingFaculties(), "LOAD", 0.04);
+        assertEquals("STRENGTH_ENDURANCE", largestShareIn(withStrength));
+
+        // The same net haul against the pre-V513 mix, which had no STRENGTH_ENDURANCE in it.
+        Map<String, Double> before = fishing();
+        before.remove("STRENGTH_ENDURANCE");
+        Map<String, Double> hauled = SkillProgressionService.tiltedShares(before, fishingFaculties(), "LOAD", 0.04);
+        Map<String, Double> untilted = SkillProgressionService.tiltedShares(before, fishingFaculties(), null, 0.04);
+        for (String aptitude : before.keySet())
+            assertEquals(untilted.get(aptitude), hauled.get(aptitude), 1e-12,
+                () -> "without a strength aptitude to tilt toward, a NET row changes nothing at all -- "
+                    + aptitude + " is identical, which is why V513 is two changes and not one");
+    }
+
+    /** The pot is preserved for the fishing mix too, for every method. No method is worth more practice. */
+    @Test void noWayOfFishingIsWorthMorePracticeThanAnother() {
+        double pot = 0.04;
+        for (String demand : DEMAND_OF_METHOD.values())
+            assertEquals(pot, sum(SkillProgressionService.tiltedShares(
+                    fishing(), fishingFaculties(), demand, pot)), 1e-12,
+                () -> "the method decides how the credit is divided, never how much there is: " + demand);
+        // And the method-blind case is still exactly the catalogued split, which is what an act that
+        // resolved no method at all (TARGET_ABSENT) falls back to.
+        Map<String, Double> blind = SkillProgressionService.tiltedShares(fishing(), fishingFaculties(), null, pot);
+        assertEquals("PERCEPTION", largestShareIn(blind),
+            "with no method resolved, fishing is what the catalogue says it is");
+    }
+
+    /**
+     * THE MIRROR ABOVE IS HELD TO THE MIGRATION, so these figures cannot drift away from the rows that
+     * actually ship. Read out of V513 and V472 rather than restated, because a test that asserts its own
+     * assumptions is not evidence about the game.
+     */
+    @Test void theTableSaysWhatThisTestAssumes() throws Exception {
+        String v513 = java.nio.file.Files.readString(java.nio.file.Path.of(
+            "src/main/resources/db/migration/V513__the_method_decides_what_the_fishing_asked_of_you.sql"));
+        for (Map.Entry<String, String> e : DEMAND_OF_METHOD.entrySet())
+            assertTrue(v513.contains("('" + e.getKey() + "','" + e.getValue() + "'"),
+                () -> "V513 must declare " + e.getKey() + " -> " + e.getValue());
+        for (Map.Entry<String, Double> e : fishing().entrySet()) {
+            String figure = String.format("%.2f", e.getValue());
+            assertTrue(v513.contains("weight = " + figure + " WHERE skill_key = 'FISHING' AND aptitude_key = '" + e.getKey() + "'")
+                    || v513.contains("('FISHING', '" + e.getKey() + "', " + figure + ")"),
+                () -> "V513 must set FISHING/" + e.getKey() + " to " + figure);
+        }
+        assertEquals(1.0, sum(fishing()), 1e-9, "and the mirror must be shares of one, as the suite requires");
+    }
 }
