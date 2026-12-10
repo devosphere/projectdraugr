@@ -36,7 +36,14 @@ eligible() {
                    -o -name '*TestCase.java' \) -type f | sort
 }
 
-# The three annotations/types that stand a PostgreSQL container or a Spring context up. Asked of
+# DraugrDatabase is in this list because of #1051. Classes used to be spotted by the container they
+# declared; since they share one, 502 of them no longer mention PostgreSQLContainer at all. Nearly all
+# still carry @SpringBootTest and were classified right anyway -- but WorldEventArchiveIntegrationTest
+# drives raw JDBC with no Spring context, so it quietly fell into the no-database lane and tried to
+# start a container there. The lane guard caught it by name. Whatever asks DraugrDatabase for a
+# database needs a database, which is the honest thing to key on now.
+#
+# The annotations/types that stand a PostgreSQL container or a Spring context up. Asked of
 # every file in ONE grep rather than one grep per file: the per-file loop spawned 559 processes per
 # call and three calls per audit, which took three quarters of a minute.
 #
@@ -44,7 +51,7 @@ eligible() {
 # under `set -e` it would otherwise report a healthy run as a broken script.
 needing_a_database() {
   eligible | tr '\n' '\0' \
-    | xargs -0 grep -lE '@SpringBootTest|@Testcontainers|PostgreSQLContainer' 2>/dev/null || true
+    | xargs -0 grep -lE '@SpringBootTest|@Testcontainers|PostgreSQLContainer|DraugrDatabase' 2>/dev/null || true
 }
 
 classes_of() { sed -e 's#.*/##' -e 's#\.java$##' | sort; }

@@ -1,5 +1,6 @@
 package com.devosphere.draugr.persistence;
 
+import com.devosphere.draugr.testsupport.DraugrDatabase;
 import com.devosphere.draugr.action.ChronicleActionService;
 import com.devosphere.draugr.audit.PersistentStateAuditor;
 import com.devosphere.draugr.chronicle.ChronicleService;
@@ -7,7 +8,6 @@ import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -16,8 +16,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -45,24 +43,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 class WaterMustBeCrossedIntegrationTest {
 
-    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
     @BeforeAll
-    static void startDatabase() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for this integration test");
-        System.setProperty("java.awt.headless", "true");
-        postgres.start();
-    }
-
-    @AfterAll
-    static void stopDatabase() { if (postgres.isRunning()) postgres.stop(); }
+    static void startDatabase() { DraugrDatabase.start(); }
 
     @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
+    static void datasource(DynamicPropertyRegistry registry) { DraugrDatabase.register(registry); }
 
     @Autowired WorldGenesisService worldGenesis;
     @Autowired WorldEcologyGenesisService ecology;
@@ -78,6 +63,20 @@ class WaterMustBeCrossedIntegrationTest {
             worldGenesis.generate(WorldGenesisService.GenesisRequest.mvpDefault());
             ecology.seed();
         }
+        // JUNE, MIDDAY: this class is about load and timber, and never meant to be about the season.
+        //
+        // The simulated clock is seeded from the real one, so what this fixture measured depended on the month
+        // it was run in. Every test here wades a laden body into cold water, which in December is survivable in
+        // the narration and fatal in the physiology: the Chronicle died of Severe Hypothermia between being
+        // loaded and taking the step, and the causeway test then failed with "No living Chronicle exists" --
+        // a death from weather reported as a verdict on carpentry. All seven tests share one body, so which
+        // one died first moved with the hour, and the class failed differently from run to run.
+        //
+        // Set on every test and not only when the world is first laid down. The clock is shared too, and each
+        // test that acts leaves it further along; pinning once would have left the later tests in whatever
+        // season the earlier ones walked into. Each test now starts in the same summer, and time still runs
+        // forward within it exactly as it does in play.
+        jdbc.update("UPDATE simulation_clock SET simulated_at = TIMESTAMPTZ '2031-06-10T12:00:00Z' WHERE id=1");
     }
 
     private UUID chronicle() {

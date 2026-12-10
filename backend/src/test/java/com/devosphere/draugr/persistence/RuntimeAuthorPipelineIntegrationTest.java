@@ -1,5 +1,6 @@
 package com.devosphere.draugr.persistence;
 
+import com.devosphere.draugr.testsupport.DraugrDatabase;
 import com.devosphere.draugr.ai.AiProperties;
 import com.devosphere.draugr.ai.LanguageModel;
 import com.devosphere.draugr.ai.RuntimeAuthoringService;
@@ -9,8 +10,6 @@ import com.devosphere.draugr.item.PhysicalItemService;
 import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,8 +21,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -73,24 +70,11 @@ class RuntimeAuthorPipelineIntegrationTest {
         }
     }
 
-    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
     @BeforeAll
-    static void startDatabase() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for this integration test");
-        System.setProperty("java.awt.headless", "true");
-        postgres.start();
-    }
-
-    @AfterAll
-    static void stopDatabase() { if (postgres.isRunning()) postgres.stop(); }
+    static void startDatabase() { DraugrDatabase.start(); }
 
     @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
+    static void datasource(DynamicPropertyRegistry registry) { DraugrDatabase.register(registry); }
 
     @Autowired WorldGenesisService worldGenesis;
     @Autowired WorldEcologyGenesisService ecology;
