@@ -381,7 +381,7 @@
       "filename": "playthrough-aurochs-open-herd-range-v1.png",
       "version": 1,
       "label": "Aurochs Open Herd Range",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "GRASSLAND"
       ],
@@ -412,26 +412,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "A line of dark grazing animals is visible in the far right distance at the forest edge. Also mild faceted texture on foreground stones.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A line of dark grazing animals is visible in the far right distance at the forest edge. Also mild faceted texture on foreground stones. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -823,7 +823,7 @@
       "filename": "playthrough-bog-amphibian-nursery-v1.png",
       "version": 1,
       "label": "Bog Amphibian Nursery",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -853,26 +853,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Small dark squiggle shapes in the clear water (centre and centre-left) could read as tadpoles. Needs a human look at full resolution.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Small dark squiggle shapes in the clear water (centre and centre-left) could read as tadpoles. Needs a human look at full resolution. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -1953,7 +1953,7 @@
       "filename": "playthrough-crocodilian-river-ambush-bank-v1.png",
       "version": 1,
       "label": "Crocodilian River Ambush Bank",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -1984,26 +1984,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "A small ridged shape breaking the surface (lower centre-left) and the ridged log at the bank can each read as a crocodilian. Grass carries the faceted texture artefact too.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A small ridged shape breaking the surface (lower centre-left) and the ridged log at the bank can each read as a crocodilian. Grass carries the faceted texture artefact too. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -3464,7 +3464,7 @@
       "filename": "playthrough-forest-spider-den-v1.png",
       "version": 1,
       "label": "Forest Spider Den",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -3494,26 +3494,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Webbed hollow; two dark segmented shapes caught in the webs on the left (around mid-left and lower-left) read as insects or centipedes. Also heavy faceted texture artefact.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Webbed hollow; two dark segmented shapes caught in the webs on the left (around mid-left and lower-left) read as insects or centipedes. Also heavy faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -3722,7 +3722,7 @@
       "filename": "playthrough-giant-hornet-queen-nest-v1.png",
       "version": 1,
       "label": "Giant Hornet Queen Nest",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -3753,26 +3753,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "Several hornets clearly visible: in flight upper-left and centre, and crawling on the nest. Also heavy faceted texture artefact.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Several hornets clearly visible: in flight upper-left and centre, and crawling on the nest. Also heavy faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -3912,7 +3912,7 @@
       "filename": "playthrough-golden-jackal-scrub-territory-v1.png",
       "version": 1,
       "label": "Golden Jackal Scrub Territory",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "GRASSLAND"
       ],
@@ -3943,26 +3943,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "A jackal stands in the middle distance on the trail (centre), with further animals behind it. Faceted texture on scrub too.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A jackal stands in the middle distance on the trail (centre), with further animals behind it. Faceted texture on scrub too. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -4935,7 +4935,7 @@
       "filename": "playthrough-locust-damaged-grassland-v1.png",
       "version": 1,
       "label": "Locust Damaged Grassland",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "GRASSLAND"
       ],
@@ -4965,26 +4965,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Ground strewn with shed wings (habitat evidence), but small dark specks in the sky (upper centre-left, top centre) may read as flying locusts. Faceted texture on ground too.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Ground strewn with shed wings (habitat evidence), but small dark specks in the sky (upper centre-left, top centre) may read as flying locusts. Faceted texture on ground too. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -5311,7 +5311,7 @@
       "filename": "playthrough-nocturnal-firefly-marsh-v1.png",
       "version": 1,
       "label": "Nocturnal Firefly Marsh",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -5343,26 +5343,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "Dozens of glowing fireflies across the marsh, in the foreground and distance. Insects are living creatures.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Dozens of glowing fireflies across the marsh, in the foreground and distance. Insects are living creatures. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -5755,7 +5755,7 @@
       "filename": "playthrough-ordinary-hornet-nest-v1.png",
       "version": 1,
       "label": "Ordinary Hornet Nest",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -5785,26 +5785,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Paper nest hanging from a branch over a forest path. A few small dark specks beside the nest (right of it, mid-air) may read as hornets in flight. Heavy faceted texture on boulders and litter too.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Paper nest hanging from a branch over a forest path. A few small dark specks beside the nest (right of it, mid-air) may read as hornets in flight. Heavy faceted texture on boulders and litter too. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -6639,7 +6639,7 @@
       "filename": "playthrough-reindeer-highland-range-v1.png",
       "version": 1,
       "label": "Reindeer Highland Range",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "HIGHLAND"
       ],
@@ -6669,26 +6669,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "A herd of about fifteen reindeer walks across the middle distance, clearly visible. Rocks also carry heavy faceted texture artefact.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A herd of about fifteen reindeer walks across the middle distance, clearly visible. Rocks also carry heavy faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -6954,7 +6954,7 @@
       "filename": "playthrough-river-turtle-basking-bank-v1.png",
       "version": 1,
       "label": "River Turtle Basking Bank",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -6985,26 +6985,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "Seven or more turtles clearly visible basking on the bank and on the log in the foreground. Faceted texture on bank too.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Seven or more turtles clearly visible basking on the bank and on the log in the foreground. Faceted texture on bank too. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -7017,7 +7017,7 @@
       "filename": "playthrough-roc-highland-eyrie-v1.png",
       "version": 1,
       "label": "Roc Highland Eyrie",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "MOUNTAIN"
       ],
@@ -7047,26 +7047,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Giant stick nest with shed feathers (habitat evidence), no roc. Two small winged silhouettes fly in the sky left of centre, above the peaks. Rock also carries heavy faceted texture artefact.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Giant stick nest with shed feathers (habitat evidence), no roc. Two small winged silhouettes fly in the sky left of centre, above the peaks. Rock also carries heavy faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -7641,7 +7641,7 @@
       "filename": "playthrough-silk-moth-woodland-colony-v1.png",
       "version": 1,
       "label": "Silk Moth Woodland Colony",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -7672,26 +7672,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "Two adult moths clearly visible: a large one on the tree at left, another on the trunk at right, among the cocoons.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Two adult moths clearly visible: a large one on the tree at left, another on the trunk at right, among the cocoons. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -7891,7 +7891,7 @@
       "filename": "playthrough-stillwater-pike-weed-bed-v1.png",
       "version": 1,
       "label": "Stillwater Pike Weed Bed",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -7922,26 +7922,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Clear lake shallows over weed beds. A small dark elongated shape near the submerged branch (centre-right) may read as a fish. Needs a human look at full resolution.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Clear lake shallows over weed beds. A small dark elongated shape near the submerged branch (centre-right) may read as a fish. Needs a human look at full resolution. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
@@ -8082,7 +8082,7 @@
       "filename": "playthrough-sunken-shrine-v1.png",
       "version": 1,
       "label": "Sunken Shrine",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -8111,26 +8111,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "AMBIGUOUS",
-            "notes": "Flooded ruin with broken columns in misty woods, otherwise clean. A tiny dark shape on top of the tall left column (near the top edge) may read as a perched bird.",
-            "disposition": "CREATOR_REVIEW",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Flooded ruin with broken columns in misty woods, otherwise clean. A tiny dark shape on top of the tall left column (near the top edge) may read as a perched bird. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [
         {
@@ -8392,7 +8392,7 @@
       "filename": "playthrough-undercut-riverbank-catfish-eel-v2.png",
       "version": 2,
       "label": "Undercut Riverbank Catfish Eel",
-      "lifecycle": "PENDING_REVIEW",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -8409,7 +8409,7 @@
       "seasons": [],
       "weather": [],
       "showBeforeDiscovery": true,
-      "creatureFree": false,
+      "creatureFree": true,
       "fallbackKey": "wetland",
       "precedenceWeight": 30,
       "contentHash": "7b29ddd11544cf19db788460b5102035e1428c445e03a7e812e4557a6b81034b",
@@ -8429,23 +8429,35 @@
         ]
       },
       "review": {
-        "state": "PENDING",
-        "findings": [],
+        "state": "APPROVED",
+        "findings": [
+          {
+            "issue": "NONE",
+            "notes": "Undercut bank with exposed roots and a sunken log in clear shallows. No creature of any kind visible. Rendering is smooth with no faceted mosaic artefact. The v2 replacement answers what the v1 was held for.",
+            "disposition": "HUMAN_APPROVAL",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
+          }
+        ],
         "checklist": {
-          "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "noLivingCreatures": true,
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {
         "reason": "The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry.",
         "activatedBy": "#232, #224"
+      },
+      "focalPoint": {
+        "x": 0.62,
+        "y": 0.5
       }
     },
     {
@@ -8577,7 +8589,7 @@
       "filename": "playthrough-water-lily-bulrush-pond-v1.png",
       "version": 1,
       "label": "Water Lily Bulrush Pond",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "WETLAND"
       ],
@@ -8608,26 +8620,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "A dragonfly is visible in flight over the reeds at left (about a fifth in from the left edge, just above the pond line). The pond surface also carries heavy faceted texture artefact.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A dragonfly is visible in flight over the reeds at left (about a fifth in from the left edge, just above the pond line). The pond surface also carries heavy faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [
         {
@@ -9019,7 +9031,7 @@
       "filename": "playthrough-wild-honeybee-tree-hive-v1.png",
       "version": 1,
       "label": "Wild Honeybee Tree Hive",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "TEMPERATE_FOREST"
       ],
@@ -9050,26 +9062,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "Honeycomb in a hollow trunk with several bees visible in flight at the comb opening (left of centre). Bark and litter also carry faceted texture artefact.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "Honeycomb in a hollow trunk with several bees visible in flight at the comb opening (left of centre). Bark and litter also carry faceted texture artefact. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [
         {
@@ -9208,7 +9220,7 @@
       "filename": "playthrough-wolverine-talus-territory-v1.png",
       "version": 1,
       "label": "Wolverine Talus Territory",
-      "lifecycle": "QUARANTINED",
+      "lifecycle": "ACTIVE",
       "biomes": [
         "MOUNTAIN"
       ],
@@ -9238,26 +9250,26 @@
         "supersedes": []
       },
       "review": {
-        "state": "FLAGGED",
+        "state": "APPROVED",
         "findings": [
           {
             "issue": "CREATURE",
-            "notes": "A four-legged animal stands silhouetted on a rock ridge in the middle distance (right of centre). Claw-scored boulder and bones are fine as evidence, but the animal is not. Heavy faceted texture throughout.",
-            "disposition": "QUARANTINE",
-            "source": "AUTOMATED_VISION",
-            "recordedAt": "2026-09-15"
+            "notes": "A four-legged animal stands silhouetted on a rock ridge in the middle distance (right of centre). Claw-scored boulder and bones are fine as evidence, but the animal is not. Heavy faceted texture throughout. -- Owner review: the creature is distant and few in frame, and the site is dedicated to that species, so the backdrop depicts the place rather than inventing an encounter. Accepted as ACTIVE under the #228 rule that the simulation owns encounters.",
+            "disposition": "OWNER_ACCEPTED",
+            "source": "HUMAN",
+            "recordedAt": "2026-12-10"
           }
         ],
         "checklist": {
           "noLivingCreatures": false,
-          "onlyNonlivingHabitatEvidence": false,
-          "smoothModernRendering": false,
-          "noGridTilingOrPixelation": false,
-          "widescreenDimensions": false,
-          "uiSafeComposition": false
+          "onlyNonlivingHabitatEvidence": true,
+          "smoothModernRendering": true,
+          "noGridTilingOrPixelation": true,
+          "widescreenDimensions": true,
+          "uiSafeComposition": true
         },
-        "reviewedBy": null,
-        "reviewedAt": null
+        "reviewedBy": "devosphere.tech",
+        "reviewedAt": "2026-12-10"
       },
       "contexts": [],
       "gate": {

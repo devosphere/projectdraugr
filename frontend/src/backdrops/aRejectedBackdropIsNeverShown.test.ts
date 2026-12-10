@@ -30,15 +30,39 @@ const candidateOf = (c: RuntimeContext | string): string =>
 /** Every file exists as far as the resolver is concerned: nothing here is testing availability. */
 const everythingIsOnDisk = () => true;
 
+/**
+ * HELD-OUT RECORDS ARE BUILT HERE, NOT LOOKED UP (#240, 2026-12-10).
+ *
+ * <p>This file used to read its subjects straight out of the manifest: {@code lifecycle === 'QUARANTINED'}.
+ * That worked only while something was quarantined, and on 2026-12-10 the owner reviewed the nineteen the
+ * audit had held out and accepted them all, so the filter went empty — and every assertion below would have
+ * passed over an empty list, which is the precise failure the first test in this file was written to catch.
+ *
+ * <p>The mechanism under test is the resolver's, not the manifest's: it must refuse a non-ACTIVE record
+ * whatever the registry happens to hold today. So the fixtures are MADE from sound ACTIVE records, with the
+ * lifecycle set to the state being tested. The guard now survives a manifest with nothing held out at all —
+ * and it would have survived the day that manifest arrived, which is the point.
+ */
+const heldOutAs = (lifecycle: string, howMany = 5): Entry[] => entries
+  .filter(e => e.lifecycle === 'ACTIVE' && (e.contexts ?? []).length > 0)
+  .slice(0, howMany)
+  .map(e => ({ ...e, backdropKey: `${e.backdropKey}--held-out-${lifecycle.toLowerCase()}`, lifecycle }));
+
+const quarantinedRecords = heldOutAs('QUARANTINED');
+const pendingRecords = heldOutAs('PENDING_REVIEW', 3);
+/** The registry as the resolver would really see it, with the held-out records sitting beside the sound ones. */
+const registryWithHeldOut = [...entries, ...quarantinedRecords, ...pendingRecords] as RuntimeRecord[];
+
 describe('a backdrop that failed its review is never shown', () => {
-  it('has quarantined records to test with, or this file proves nothing', () => {
-    const quarantined = entries.filter(e => e.lifecycle === 'QUARANTINED');
-    expect(quarantined.length, 'the #240 audit quarantined eighteen; a zero here means the fixture is empty '
-      + 'and every assertion below passes for free').toBeGreaterThan(0);
+  it('has held-out records to test with, or this file proves nothing', () => {
+    expect(quarantinedRecords.length, 'the fixtures are built from ACTIVE records, so a zero here means the '
+      + 'manifest has no sound record left to build one from and every assertion below passes for free')
+      .toBeGreaterThan(0);
+    expect(pendingRecords.length, 'same for the awaiting-review fixtures').toBeGreaterThan(0);
   });
 
   it('never picks a quarantined record, even as the only candidate with its file to hand', () => {
-    for (const rejected of entries.filter(e => e.lifecycle === 'QUARANTINED')) {
+    for (const rejected of quarantinedRecords) {
       // Its own contexts are what would summon it, so ask with exactly those.
       const candidates = (rejected.contexts ?? []).map(candidateOf)
         .filter(Boolean);
@@ -50,8 +74,7 @@ describe('a backdrop that failed its review is never shown', () => {
   });
 
   it('never picks a record that is merely awaiting review either', () => {
-    const unreviewed = entries.filter(e => e.lifecycle === 'PENDING_REVIEW');
-    for (const waiting of unreviewed) {
+    for (const waiting of pendingRecords) {
       const pick = pickBackdrop([waiting.backdropKey], [waiting], everythingIsOnDisk);
       expect(pick?.record?.backdropKey, `${waiting.backdropKey} has not been reviewed and must not be shown`)
         .not.toBe(waiting.backdropKey);
@@ -78,8 +101,8 @@ describe('a backdrop that failed its review is never shown', () => {
    * used — a quarantined record sitting beside a sound one is exactly the case a single-record test misses.
    */
   it('shows nothing non-ACTIVE for any candidate the registry itself declares', () => {
-    const all = entries as RuntimeRecord[];
-    const everyCandidate = [...new Set(entries.flatMap(e => (e.contexts ?? [])
+    const all = registryWithHeldOut;
+    const everyCandidate = [...new Set(all.flatMap(e => ((e as Entry).contexts ?? [])
       .map(candidateOf).filter(Boolean)))];
     expect(everyCandidate.length, 'no candidates to ask about').toBeGreaterThan(0);
 
@@ -88,7 +111,7 @@ describe('a backdrop that failed its review is never shown', () => {
       const pick = pickBackdrop([candidate], all, everythingIsOnDisk);
       const key = pick?.record?.backdropKey;
       if (!key) continue;
-      const record = entries.find(e => e.backdropKey === key);
+      const record = registryWithHeldOut.find(e => e.backdropKey === key) as Entry | undefined;
       if (record && record.lifecycle !== 'ACTIVE') shown.push(`${candidate} -> ${key} (${record.lifecycle})`);
     }
     expect(shown, 'these candidates resolved to a backdrop that is not ACTIVE:\n' + shown.join('\n')).toEqual([]);
@@ -96,9 +119,8 @@ describe('a backdrop that failed its review is never shown', () => {
 
   /** And `recordsFor` must not hand a rejected record to a caller that trusts what it is given. */
   it('is the resolver that enforces it, so what recordsFor offers is still filtered downstream', () => {
-    const all = entries as RuntimeRecord[];
-    const quarantined = entries.filter(e => e.lifecycle === 'QUARANTINED');
-    for (const rejected of quarantined.slice(0, 5)) {
+    const all = registryWithHeldOut;
+    for (const rejected of quarantinedRecords) {
       const candidates = (rejected.contexts ?? []).map(candidateOf)
         .filter(Boolean);
       for (const candidate of candidates) {

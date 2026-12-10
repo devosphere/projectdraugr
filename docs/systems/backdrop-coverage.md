@@ -36,7 +36,7 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `dry-scrub` — GRASSLAND · REGIONAL · **gated**: The world has no site kind or biome for this feature yet. (#155)
 - `forest` — TEMPERATE_FOREST · REGIONAL · reached by `world.default`, `biome.temperate-forest`, `TEMPERATE_FOREST`
 - `highland` — HIGHLAND · REGIONAL · reached by `biome.highland`, `HIGHLAND`
-- `locust-damaged-grassland` — GRASSLAND · REGIONAL · QUARANTINED · **gated**: Needs a locust disturbance event on the ground. (#207)
+- `locust-damaged-grassland` — GRASSLAND · REGIONAL · **gated**: Needs a locust disturbance event on the ground. (#207)
 - `mountain-crag` — MOUNTAIN · REGIONAL · reached by `biome.mountain`, `MOUNTAIN`
 - `open-ocean` — OCEAN · REGIONAL · reached by `biome.ocean`, `OCEAN`
 - `plains` — GRASSLAND · REGIONAL · reached by `biome.grassland`, `GRASSLAND`
@@ -58,7 +58,7 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `alpine-headwater` — HIGHLAND · ADJACENT_VISIBLE · reached by `site.headwater-spring`
 - `beaver-colony` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.beaver-pool`, `site.beaver-lodge`
 - `crayfish-stony-shallows` — TEMPERATE_FOREST · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `crocodilian-river-ambush-bank` — WETLAND · ADJACENT_VISIBLE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `crocodilian-river-ambush-bank` — WETLAND · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `deep-slow-river-pool` — TEMPERATE_FOREST · REGIONAL · reached by `site.slow-river-reach`
 - `forest-lakebank` — TEMPERATE_FOREST · ADJACENT_VISIBLE · reached by `site.lake-margin in TEMPERATE_FOREST`
 - `highland-tarn` — HIGHLAND · ADJACENT_VISIBLE · reached by `site.still-pond in HIGHLAND`
@@ -67,13 +67,13 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `otter-waterway` — TEMPERATE_FOREST · REGIONAL · reached by `site.otter-waterway`
 - `river-floodplain` — WETLAND · REGIONAL · reached by `site.floodplain`
 - `river-ford` — TEMPERATE_FOREST · ADJACENT_VISIBLE · reached by `site.river-ford`, `site.shallow-ford`
-- `river-turtle-basking-bank` — TEMPERATE_FOREST · ADJACENT_VISIBLE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `river-turtle-basking-bank` — TEMPERATE_FOREST · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `sheltered-lake-reed-fishery` — WETLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `stillwater-pike-weed-bed` — TEMPERATE_FOREST · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `stillwater-pike-weed-bed` — TEMPERATE_FOREST · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `stream` — TEMPERATE_FOREST · REGIONAL · reached by `site.fast-stream`, `biome.river-bank`, `RIVER_BANK`
 - `trout-spawning-run` — TEMPERATE_FOREST · REGIONAL · reached by `site.river-fishing-run`
-- `undercut-riverbank-catfish-eel` — WETLAND · ADJACENT_VISIBLE · PENDING_REVIEW · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `water-lily-bulrush-pond` — WETLAND · REGIONAL · QUARANTINED · reached by `site.still-pond`
+- `undercut-riverbank-catfish-eel` — WETLAND · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `water-lily-bulrush-pond` — WETLAND · REGIONAL · reached by `site.still-pond`
 - `wooded-riverbank` — TEMPERATE_FOREST · ADJACENT_VISIBLE · reached by `site.riverside-withy-bed`
 - `woodland-spring` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.freshwater-spring`
 
@@ -132,7 +132,7 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `flooded-archive` — WETLAND · EXACT_SITE · discovery-gated · reached by `site.flooded-archive`
 - `overgrown-watchtower` — TEMPERATE_FOREST · EXACT_SITE · discovery-gated · reached by `site.overgrown-watchtower`
 - `ruin-archive-interior` — TEMPERATE_FOREST · EXACT_SITE · discovery-gated · **gated**: The world has no site kind or biome for this feature yet. (#155)
-- `sunken-shrine` — WETLAND · EXACT_SITE · discovery-gated · QUARANTINED · reached by `site.sunken-shrine`
+- `sunken-shrine` — WETLAND · EXACT_SITE · discovery-gated · reached by `site.sunken-shrine`
 
 ### FLORA_SITE (14)
 
@@ -155,11 +155,11 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 
 - `alpine-goat-range` — HIGHLAND · REGIONAL · reached by `site.goat-cliff-range`
 - `arctic-fox-snowfield-den` — HIGHLAND · EXACT_SITE · reached by `site.arctic-fox-den`
-- `aurochs-open-herd-range` — GRASSLAND · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `aurochs-open-herd-range` — GRASSLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `badger-sett` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.badger-sett`
 - `bear-den` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.bear-den`
 - `boar-wallow` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.boar-range`
-- `bog-amphibian-nursery` — WETLAND · EXACT_SITE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `bog-amphibian-nursery` — WETLAND · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `cricket-night-meadow` — GRASSLAND · REGIONAL · NIGHT · **gated**: Night-only scenery needs night eligibility per asset, and a habitat feature in the visual context. (#236, #232)
 - `deer-range` — TEMPERATE_FOREST · REGIONAL · reached by `site.deer-range`
 - `dire-wolf-pack-ground` — TEMPERATE_FOREST · REGIONAL · reached by `site.wolf-pack-ground`
@@ -167,28 +167,28 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `elk-range` — HIGHLAND · REGIONAL · reached by `site.elk-range`
 - `forest-ant-mound-colony` — TEMPERATE_FOREST · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `forest-rat-groundbird-edge` — TEMPERATE_FOREST · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `forest-spider-den` — TEMPERATE_FOREST · EXACT_SITE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `forest-spider-den` — TEMPERATE_FOREST · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `fox-earth` — TEMPERATE_FOREST · REGIONAL · reached by `site.fox-earth`
-- `giant-hornet-queen-nest` — TEMPERATE_FOREST · EXACT_SITE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `golden-jackal-scrub-territory` — GRASSLAND · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `giant-hornet-queen-nest` — TEMPERATE_FOREST · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `golden-jackal-scrub-territory` — GRASSLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `gopher-colony` — GRASSLAND · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `grassland-insect-colony` — GRASSLAND · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `herd-migration-corridor` — GRASSLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `nocturnal-firefly-marsh` — WETLAND · EXACT_SITE · NIGHT · QUARANTINED · **gated**: Night-only scenery needs night eligibility per asset, and a habitat feature in the visual context. (#236, #232)
+- `nocturnal-firefly-marsh` — WETLAND · EXACT_SITE · NIGHT · **gated**: Night-only scenery needs night eligibility per asset, and a habitat feature in the visual context. (#236, #232)
 - `nocturnal-owl-woodland` — TEMPERATE_FOREST · REGIONAL · NIGHT · **gated**: Night-only scenery needs night eligibility per asset, and a habitat feature in the visual context. (#236, #232)
-- `ordinary-hornet-nest` — TEMPERATE_FOREST · EXACT_SITE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `ordinary-hornet-nest` — TEMPERATE_FOREST · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `raptor-cliff-nesting-range` — HIGHLAND · ADJACENT_VISIBLE · reached by `site.eagle-eyrie`
 - `raven-scavenging-range` — TEMPERATE_FOREST · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `reindeer-highland-range` — HIGHLAND · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `reindeer-highland-range` — HIGHLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `reptile-basking-heath` — HIGHLAND · ADJACENT_VISIBLE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `seabird-island-colony` — OCEAN · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `silk-moth-woodland-colony` — TEMPERATE_FOREST · EXACT_SITE · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `silk-moth-woodland-colony` — TEMPERATE_FOREST · EXACT_SITE · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `squirrel-canopy-range` — TEMPERATE_FOREST · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `warren-ground` — GRASSLAND · REGIONAL · reached by `site.hare-warren`
 - `waterfowl-nesting-ground` — WETLAND · REGIONAL · reached by `site.marsh-fowl-nesting`
-- `wild-honeybee-tree-hive` — TEMPERATE_FOREST · EXACT_SITE · QUARANTINED · reached by `site.wild-bee-tree`
+- `wild-honeybee-tree-hive` — TEMPERATE_FOREST · EXACT_SITE · reached by `site.wild-bee-tree`
 - `wild-water-buffalo-range` — GRASSLAND · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
-- `wolverine-talus-territory` — MOUNTAIN · REGIONAL · QUARANTINED · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
+- `wolverine-talus-territory` — MOUNTAIN · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 - `woodland-mesopredator-territory` — TEMPERATE_FOREST · REGIONAL · **gated**: The visual context reports sites and completed builds only; species habitat and flora stands are not yet features a place can carry. (#232, #224)
 
 ### MONSTER_TERRITORY (15)
@@ -205,7 +205,7 @@ Schema v1 · 151 backdrops · source `frontend/src/assets`
 - `harpy-cliff-territory` — HIGHLAND · EXACT_SITE · discovery-gated · **gated**: No world site places these creatures yet. (#117, #120)
 - `mire-hydra-nest` — WETLAND · EXACT_SITE · discovery-gated · reached by `site.mire-hydra-nest`
 - `ridge-stalker-ambush-ground` — HIGHLAND · EXACT_SITE · discovery-gated · reached by `site.ridge-stalker-lair`
-- `roc-highland-eyrie` — MOUNTAIN · EXACT_SITE · discovery-gated · QUARANTINED · **gated**: No world site places these creatures yet. (#117, #120)
+- `roc-highland-eyrie` — MOUNTAIN · EXACT_SITE · discovery-gated · **gated**: No world site places these creatures yet. (#117, #120)
 - `thornback-wallow` — TEMPERATE_FOREST · EXACT_SITE · discovery-gated · reached by `site.thornback-wallow`
 - `wyvern-roost` — MOUNTAIN · EXACT_SITE · discovery-gated · **gated**: No world site places these creatures yet. (#117, #120)
 
