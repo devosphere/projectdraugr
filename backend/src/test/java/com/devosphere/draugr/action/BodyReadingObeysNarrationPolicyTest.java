@@ -60,7 +60,7 @@ class BodyReadingObeysNarrationPolicyTest {
             (com.devosphere.draugr.people.TradeService) null, (com.devosphere.draugr.people.ConductService) null,
             (com.devosphere.draugr.people.AgreementService) null, (com.devosphere.draugr.people.CompanionService) null,
             (com.devosphere.draugr.people.AudienceService) null, (com.devosphere.draugr.people.MembershipService) null,
-            (com.devosphere.draugr.people.ClaimService) null);
+            (com.devosphere.draugr.people.ClaimService) null, (com.devosphere.draugr.ai.IntentReader) null);
         return (String) m.invoke(svc, snapshot, ails);
     }
 
