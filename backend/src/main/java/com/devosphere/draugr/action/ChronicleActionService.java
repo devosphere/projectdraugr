@@ -1640,13 +1640,17 @@ public class ChronicleActionService {
             String weapon = intent == Intent.CONFRONT_WILDLIFE || intent == Intent.PRACTISE_WEAPON
                 ? skills.weaponInHand(chronicle.id()) : null;
             String discipline = skills.disciplineOf(intent.name(), ranProcess, weapon);
-            // ...AND WHICH FACULTY THE WORK ACTUALLY ASKED FOR (#954 item 3, V503), which tilts the
+            // ...AND WHICH FACULTY THE WORK ACTUALLY ASKED FOR (#954 items 2 and 3, V503/V513), which
+            // tilts the
             // supporting aptitudes' shares of this one gain. The same skill credits strength for heavy work
             // and dexterity for fine: hammering a billet flat and chasing a line into finished bronze are
-            // both FORGING and are not the same demand on a body.
+            // both FORGING and are not the same demand on a body. The action id is handed over for the
+            // same reason one step further down: five ways of taking a fish are all FISHING and none of
+            // them is the same demand either, and the method this one resolved is already on record
+            // against this very action (V489).
             com.devosphere.draugr.skill.SkillProgressionService.Practice practised = skills.practise(
                 chronicle.id(), actionId, discipline, minutes, skills.difficultyOf(intent.name(), ranProcess),
-                skills.exercisedDomainOf(intent.name(), ranProcess), resolvedAt);
+                skills.exercisedDomainOf(intent.name(), ranProcess, actionId), resolvedAt);
             // What the player is told about it is never a number: only, on the few acts that cross a
             // threshold, a sentence about their own hands.
             String better = skills.improvementSentence(practised);
