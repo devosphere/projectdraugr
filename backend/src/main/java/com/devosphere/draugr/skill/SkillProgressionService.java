@@ -167,7 +167,15 @@ public class SkillProgressionService {
         double effort   = Math.max(0.2, Math.min(2.0, minutes / 30.0));
         double demand   = 0.35 + 0.65 * diff;
         double fit      = bodyFitForLearning(chronicle);
-        double gain     = Math.min(MOST_FROM_ONE_ACT, BASE_GAIN * headroom * novelty * effort * demand * fit);
+        // WHAT WAS UNDERSTOOD BEFORE THE HANDS KNEW IT (#954 item 4, V514). Study and instruction prepare
+        // a Chronicle for work they have not done; this is where that preparation is worth something and
+        // the only place it is. Weighted by inexperience inside StudyPreparation, so it helps a novice and
+        // is worth nothing at all to a master -- which is how "mastery requires relevant practice" is kept
+        // structurally rather than carefully. Preparation never writes proficiency; it multiplies what one
+        // real act teaches, and the act spends it.
+        double prepared = preparednessFor(chronicle, skill, before);
+        double gain     = Math.min(MOST_FROM_ONE_ACT,
+                                   BASE_GAIN * headroom * novelty * effort * demand * fit * prepared);
         if (gain <= 0) return null;
         double after = Math.min(1.0, before + gain);
 
@@ -225,7 +233,142 @@ public class SkillProgressionService {
                     "practised_minutes = practised_minutes + ?, last_practised_at = ? " +
                     "WHERE chronicle_id = ? AND skill_key = ?",
             after, minutes, Timestamp.from(at), chronicle, skill);
+        // PREPARATION IS SPENT BY BEING USED, which is what the word means (#954 item 4). Without this a
+        // single reading would make every act of a long week cheaper to learn from; with it, a Chronicle is
+        // prepared for the first of them and ordinary by the last, as a person is. It is also the guard
+        // that makes the mechanism safe against repetition rather than merely slow.
+        if (prepared > 1.0)
+            jdbc.update("UPDATE chronicle_study_preparation SET understanding = ? " +
+                        " WHERE chronicle_id = ? AND skill_key = ?",
+                StudyPreparation.understandingSpentOnPractice(understandingHeld(chronicle, skill)),
+                chronicle, skill);
         return new Practice(skill, before, after, shares);
+    }
+
+    /**
+     * WHAT A SITTING WITH A SUBJECT LEAVES BEHIND — #954 item 4's "study and instruction can improve
+     * preparation and learning".
+     *
+     * <p>Writes to {@code chronicle_study_preparation} and to NOTHING ELSE. In particular it never touches
+     * {@code chronicle_skill_practice}, so no amount of reading moves a proficiency and the ticket's
+     * "mastery requires relevant practice" holds by the shape of the code rather than by its care. The
+     * arithmetic -- saturation, the ceiling, the fade -- is in {@link StudyPreparation}.
+     *
+     * @param source STUDY for a reading, INSTRUCTION for an hour at somebody's elbow
+     * @return what was understood before and after, or null when the skill is not one that can be practised
+     */
+    @Transactional
+    public Studied studied(UUID chronicle, String skill, String source, Instant at) {
+        if (chronicle == null || skill == null || skill.isBlank()) return null;
+        if (!"STUDY".equals(source) && !"INSTRUCTION".equals(source)) return null;
+        Double supported = jdbc.query("SELECT sum(weight) FROM skill_aptitude_support WHERE skill_key = ?",
+            rs -> rs.next() ? (Double) (rs.getObject(1) == null ? null : rs.getDouble(1)) : null, skill);
+        if (supported == null || supported <= 0) return null;   // not a catalogued skill
+
+        // The fade is applied on READING rather than by a sweep, so there is no clock to run and no row to
+        // visit that nobody asked about. Time since the last sitting is the only input it needs.
+        double[] held = jdbc.query(
+            "SELECT understanding, sittings, " +
+            "       GREATEST(0, EXTRACT(EPOCH FROM (? - last_studied_at)) / 3600.0) " +
+            "  FROM chronicle_study_preparation WHERE chronicle_id = ? AND skill_key = ?",
+            rs -> rs.next() ? new double[]{rs.getDouble(1), rs.getDouble(2), rs.getDouble(3)}
+                            : new double[]{0, 0, 0},
+            Timestamp.from(at), chronicle, skill);
+        double faded = StudyPreparation.understandingAfterDecay(held[0], held[2]);
+        double before = faded;
+        double after = StudyPreparation.understandingAfterStudy(faded, (int) held[1]);
+
+        jdbc.update("INSERT INTO chronicle_study_preparation " +
+                    "   (chronicle_id, skill_key, understanding, sittings, last_source, last_studied_at) " +
+                    "VALUES (?, ?, ?, 1, ?, ?) " +
+                    "ON CONFLICT (chronicle_id, skill_key) DO UPDATE " +
+                    "   SET understanding = EXCLUDED.understanding, " +
+                    "       sittings = chronicle_study_preparation.sittings + 1, " +
+                    "       last_source = EXCLUDED.last_source, " +
+                    "       last_studied_at = EXCLUDED.last_studied_at",
+            chronicle, skill, after, source, Timestamp.from(at));
+        return new Studied(skill, source, before, after);
+    }
+
+    /** How the catalogue names this discipline, for the prose. The key itself if it is not catalogued. */
+    @Transactional(readOnly = true)
+    public String displayNameOf(String skill) {
+        if (skill == null || skill.isBlank()) return null;
+        String name = jdbc.query("SELECT display_name FROM skill_definition WHERE skill_key = ?",
+            rs -> rs.next() ? rs.getString(1) : null, skill);
+        return name == null ? skill : name;
+    }
+
+    /** What one sitting with a subject changed. Never shown as a number (#954 keeps metrics off the HUD). */
+    public record Studied(String skill, String source, double before, double after) { }
+
+    /**
+     * What a page or a lesson about this skill prepared this Chronicle for: the multiplier one act of
+     * practice applies to its gain, 1.0 when nothing was studied.
+     *
+     * <p>Faded for the time since the last sitting at the point of reading, for the same reason
+     * {@link #studied} does: the fade is a property of the number, not a job somebody has to run.
+     */
+    @Transactional(readOnly = true)
+    public double preparednessFor(UUID chronicle, String skill, double proficiency) {
+        return StudyPreparation.preparednessFor(understandingHeld(chronicle, skill), proficiency);
+    }
+
+    /**
+     * What is understood of this skill right now, faded to this moment. 0 when nothing was ever studied.
+     *
+     * <p>The row and the hours come out of the database and the FADE ITSELF IS DONE IN JAVA, deliberately.
+     * Writing it as SQL here would make {@link StudyPreparation#understandingAfterDecay} the second reader
+     * of one question, and a half-life stated twice is a half-life that will disagree with itself. The
+     * database is asked only for facts: what is held, and how long since.
+     */
+    @Transactional(readOnly = true)
+    public double understandingHeld(UUID chronicle, String skill) {
+        if (chronicle == null || skill == null || skill.isBlank()) return 0.0;
+        double[] held = jdbc.query(
+            "SELECT understanding, " +
+            "       GREATEST(0, EXTRACT(EPOCH FROM (now() - last_studied_at)) / 3600.0) " +
+            "  FROM chronicle_study_preparation WHERE chronicle_id = ? AND skill_key = ?",
+            rs -> rs.next() ? new double[]{rs.getDouble(1), rs.getDouble(2)} : null, chronicle, skill);
+        return held == null ? 0.0 : StudyPreparation.understandingAfterDecay(held[0], held[1]);
+    }
+
+    /**
+     * WHICH DISCIPLINE A PIECE OF WRITING IS ABOUT, or null when it is about nothing this game can do.
+     *
+     * <p>Longest phrase first, because {@code the bow drill} must beat {@code the bow} -- the same rule
+     * V318 settled for process keywords, and V514 carries a guard refusing any shorter subject that a
+     * longer one holding it would permanently shadow. The vocabulary is in {@code study_subject} and not
+     * in Java, so the next discipline joins it by being catalogued.
+     */
+    @Transactional(readOnly = true)
+    public String subjectOf(String writing) {
+        if (writing == null || writing.isBlank()) return null;
+        String lower = writing.toLowerCase(java.util.Locale.ROOT);
+        return jdbc.query(
+            "SELECT skill_key FROM study_subject WHERE position(phrase IN ?) > 0 " +
+            " ORDER BY length(phrase) DESC, phrase LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, lower);
+    }
+
+    /**
+     * WHAT THESE PEOPLE CAN TEACH, as V514 argues it from their own declared made_goods — the discipline
+     * best worth a Chronicle's hour with them, which is the one they are furthest ahead of it on.
+     *
+     * <p>Ordered by what the Chronicle understands LEAST, so an hour at their elbow is spent on what they
+     * have most to give rather than on whichever row sorts first.
+     */
+    @Transactional(readOnly = true)
+    public String whatTheyCanTeach(UUID chronicle, UUID community) {
+        if (chronicle == null || community == null) return null;
+        return jdbc.query(
+            "SELECT i.skill_key FROM community_instruction i " +
+            "  JOIN native_community nc ON nc.species_key = i.species_key " +
+            "  LEFT JOIN chronicle_study_preparation p " +
+            "         ON p.chronicle_id = ? AND p.skill_key = i.skill_key " +
+            " WHERE nc.id = ? " +
+            " ORDER BY COALESCE(p.understanding, 0), i.skill_key LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, chronicle, community);
     }
 
     /**
