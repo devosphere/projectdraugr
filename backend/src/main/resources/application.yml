@@ -36,6 +36,20 @@ server:
 # With the master off, or no key, the game runs on deterministic prose alone and never touches the network.
 # Never commit a key here. See docs/architecture/ai-integration.md.
 draugr:
+  # SEEDED FIXTURE DATA (#1116). Master defaults OFF, like the AI switch above, so a fresh checkout and
+  # production behave exactly as they did before this existed.
+  #
+  # Both values are needed, and that is the point. "May I seed here?" cannot be answered by one boolean,
+  # because a boolean that is accidentally true has to be caught by something — and no branch on this
+  # repository is protected, so a commit enabling fixtures CAN reach production. The environment must name
+  # itself, an unnamed environment is refused rather than assumed safe, and a datasource that looks like
+  # production is refused even when the environment claims otherwise. Refusal stops startup; it never skips
+  # quietly, because "it was off, we think" is not evidence. See FixtureGuard.
+  #
+  #   environment: development | staging    (anything else, including blank, refuses)
+  fixtures:
+    enabled: ${DRAUGR_FIXTURES_ENABLED:false}
+    environment: ${DRAUGR_FIXTURES_ENVIRONMENT:}
   ai:
     enabled: ${DRAUGR_AI_ENABLED:false}
     api-key: ${DRAUGR_AI_API_KEY:${ANTHROPIC_API_KEY:}}
