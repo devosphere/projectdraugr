@@ -30,7 +30,12 @@ type Entry = {
   filename: string;
   lifecycle: string;
   creatureFree: boolean;
-  review?: { state?: string };
+  review?: {
+    state?: string;
+    reviewedBy?: string | null;
+    reviewedAt?: string | null;
+    findings?: { issue?: string; disposition?: string; source?: string }[];
+  };
 };
 
 const entries: Entry[] = (Array.isArray(manifest) ? manifest : ((manifest as Record<string, unknown>).backdrops
@@ -84,15 +89,48 @@ describe('the snapshots are the record CI reads', () => {
   });
 
   /**
-   * #228's governance, read from the manifest alone: a backdrop that is SHOWN must be neutral ground. The
-   * eighteen the #240 audit quarantined are kept and not shown, which is the design — the record of why an
-   * image was rejected is worth more than the image.
+   * #228's governance, read from the manifest alone: a backdrop that is SHOWN must be neutral ground —
+   * unless a PERSON looked at that image and accepted the creature in it.
+   *
+   * <p>The owner did exactly that on 2026-12-10 for the nineteen the #240 audit had held out: the creatures
+   * are distant and few in frame, and each site is dedicated to the species shown — a reindeer herd on a
+   * reindeer highland range. #228 asks that the SIMULATION own encounters, and a site depicting the species
+   * it is named for invents no encounter; it shows the place.
+   *
+   * <p>So the guarantee is unchanged in what it forbids: an ACTIVE image may carry a creature only where a
+   * person signed for it on the record. An image that merely declares {@code creatureFree: false} and hopes
+   * to walk in is still an offender, which is what the second list below holds.
    */
-  it('shows no backdrop that is not creature-free', () => {
+  it('shows no backdrop that is not creature-free, unless a person accepted the creature on it', () => {
     const shown = entries.filter(e => e.lifecycle === 'ACTIVE');
-    const offenders = shown.filter(e => e.creatureFree !== true).map(e => e.backdropKey);
-    expect(offenders, 'ACTIVE backdrops must carry the neutral-environment guarantee').toEqual([]);
+    const acceptedByAPerson = (e: Entry) => (e.review?.findings ?? []).some(
+      f => (f.issue === 'CREATURE' || f.issue === 'AMBIGUOUS')
+        && f.disposition === 'OWNER_ACCEPTED' && f.source === 'HUMAN');
+    const offenders = shown
+      .filter(e => e.creatureFree !== true && !acceptedByAPerson(e))
+      .map(e => e.backdropKey);
+    expect(offenders, 'an ACTIVE backdrop carrying a creature needs acceptance from a person on the record')
+      .toEqual([]);
     expect(shown.length).toBeGreaterThan(100);
+  });
+
+  /**
+   * AND THE EXCEPTION IS NOT A BLANK CHEQUE. Every image shown with a creature must name the person who
+   * accepted it and when — otherwise the clause above would let any record through by carrying a finding
+   * nobody signed, which is the one way a per-image exception becomes a general one.
+   */
+  it('every shown backdrop carrying a creature names who accepted it', () => {
+    const withCreature = entries.filter(e => e.lifecycle === 'ACTIVE' && e.creatureFree !== true);
+    expect(withCreature.length, 'the owner accepted nineteen; a zero here means this proves nothing')
+      .toBeGreaterThan(0);
+    for (const e of withCreature) {
+      const by = e.review?.reviewedBy ?? '';
+      expect(by, `${e.backdropKey} is shown with a creature and must name its reviewer`).toBeTruthy();
+      expect(by.toUpperCase(), `${e.backdropKey} cannot be accepted by automated vision`)
+        .not.toContain('AUTOMATED');
+      expect(e.review?.reviewedAt ?? '', `${e.backdropKey} must say when it was accepted`)
+        .toMatch(/^\d{4}-\d{2}-\d{2}/);
+    }
   });
 
   /**

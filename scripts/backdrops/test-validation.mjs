@@ -116,10 +116,22 @@ expect('legacy list naming a deleted backdrop', m => {
 
 // 3b. the #240 audit — a creature on screen, an audit that approves itself, and a quarantine a fallback walks around
 const creature = { issue: 'CREATURE', notes: 'a wolf in the clearing', disposition: 'QUARANTINE', source: 'AUTOMATED_VISION', recordedAt: '2026-09-15' };
-const firstQuarantined = m => m.backdrops.find(b => b.lifecycle === 'QUARANTINED');
 const firstShown = m => m.backdrops.find(b => b.lifecycle === 'ACTIVE' && b.review.state === 'LEGACY');
+// MADE, NOT FOUND (#240, 2026-12-10). This used to reach for the first QUARANTINED record in the real
+// manifest. The owner accepted all nineteen, so there is no longer one to find -- and the helper returned
+// undefined and took the whole file down with a TypeError. A guard that depends on a real record happening
+// to be in a particular state is a guard that disappears the day somebody fixes that record, so the
+// quarantine fixture is BUILT here and the mechanism stays tested whether or not anything is quarantined.
+const aQuarantinedRecord = m => {
+  const b = firstShown(m);
+  b.lifecycle = 'QUARANTINED';
+  b.creatureFree = false;
+  b.review = { state: 'FLAGGED', findings: [{ ...creature }],
+    checklist: Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, false])), reviewedBy: null, reviewedAt: null };
+  return b;
+};
 expect('every audited creature is actually quarantined', m => {
-  const b = firstQuarantined(m); b.lifecycle = 'ACTIVE';
+  const b = aQuarantinedRecord(m); b.lifecycle = 'ACTIVE';
 }, 'must be QUARANTINED');
 expect('a creature finding on a shown image', m => {
   const b = firstShown(m); b.review.findings.push({ ...creature });
@@ -133,17 +145,45 @@ expect('automated vision approving', m => {
 expect('approved over an unresolved creature', m => {
   const b = approve(firstShown(m)); b.review.findings = [{ ...creature }]; b.lifecycle = 'QUARANTINED';
 }, 'APPROVED over an unresolved CREATURE');
-expect('flagged with no reason', m => { const b = firstQuarantined(m); b.review.findings = []; }, 'FLAGGED with no finding');
+expect('flagged with no reason', m => { const b = aQuarantinedRecord(m); b.review.findings = []; }, 'FLAGGED with no finding');
+// 3c. #240 (2026-12-10) -- the owner's acceptance is an exception that costs a SIGNATURE, and these are the
+// three ways it could have become a way round the rule instead. Each is the new escape hatch, used wrongly.
+const ownerAccepted = { ...creature, disposition: 'OWNER_ACCEPTED', source: 'HUMAN' };
+expect('vision accepting its own creature finding', m => {
+  const b = firstShown(m);
+  b.creatureFree = false;
+  b.review = { state: 'APPROVED', findings: [{ ...ownerAccepted, source: 'AUTOMATED_VISION' }],
+    checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
+    reviewedBy: 'reviewer', reviewedAt: '2026-12-10' };
+}, 'ACTIVE entry is not creatureFree');
+expect('a creature waved through with no finding at all', m => {
+  const b = firstShown(m);
+  b.creatureFree = false;
+  b.review = { state: 'APPROVED', findings: [],
+    checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
+    reviewedBy: 'reviewer', reviewedAt: '2026-12-10' };
+}, 'ACTIVE entry is not creatureFree');
+expect('an unchecked creature box on an image nobody accepted a creature on', m => {
+  const b = approve(firstShown(m));
+  b.review.checklist.noLivingCreatures = false;   // creatureFree stays true: no acceptance anywhere
+}, 'APPROVED with an unchecked item: noLivingCreatures');
+expect('an owner-accepted image that still claims creature-free', m => {
+  const b = firstShown(m);
+  b.creatureFree = true;
+  b.review = { state: 'APPROVED', findings: [{ ...ownerAccepted }],
+    checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
+    reviewedBy: 'reviewer', reviewedAt: '2026-12-10' };
+}, 'APPROVED with an unchecked item: noLivingCreatures');
 expect('findings that are not a list', m => { firstShown(m).review.findings = null; }, 'review.findings must be a list');
 expect('a finding with no notes', m => { firstShown(m).review.findings[0].notes = ''; }, 'finding has no notes');
 expect('a finding with an invented issue', m => { firstShown(m).review.findings[0].issue = 'LOOKS_OFF'; }, 'invalid issue');
 expect('a quarantined image kept in the legacy list', m => {
-  const b = firstQuarantined(m); LEGACY.add(b.backdropKey);
+  const b = aQuarantinedRecord(m); LEGACY.add(b.backdropKey);
 }, 'still in the legacy list');
 LEGACY.clear(); for (const k of loadLegacyKeys()) LEGACY.add(k);
-expect('a quarantined image claiming creature-free', m => { firstQuarantined(m).creatureFree = true; }, 'yet claims creatureFree');
+expect('a quarantined image claiming creature-free', m => { aQuarantinedRecord(m).creatureFree = true; }, 'yet claims creatureFree');
 expect('resolution falling back onto a quarantined image', m => {
-  const q = firstQuarantined(m), b = firstShown(m); b.fallbackKey = q.backdropKey;
+  const q = aQuarantinedRecord(m), b = firstShown(m); b.fallbackKey = q.backdropKey;
 }, 'falls back to a QUARANTINED backdrop');
 
 // 3c. the #235 context policy — an image nobody can explain, and two images claiming one place

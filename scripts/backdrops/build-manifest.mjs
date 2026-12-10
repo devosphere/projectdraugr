@@ -43,7 +43,15 @@ const REVIEW_STATES = ['PENDING', 'APPROVED', 'LEGACY', 'FLAGGED'];
 const FINDING_ISSUES = ['CREATURE', 'AMBIGUOUS', 'RENDERING', 'NONE'];
 const BLOCKING_ISSUES = ['CREATURE', 'AMBIGUOUS'];
 const FINDING_SOURCES = ['AUTOMATED_VISION', 'HUMAN'];
-const DISPOSITIONS = ['QUARANTINE', 'CREATOR_REVIEW', 'REPLACE', 'HUMAN_APPROVAL'];
+// OWNER_ACCEPTED (#240, 2026-12-10) is the only disposition that RESOLVES a blocking finding, and only a
+// person can record it. The owner reviewed the nineteen held-out images and accepted them: the creatures in
+// them are distant, few, and on a site dedicated to that very species -- a reindeer herd on a reindeer
+// highland range. #228's rule is that the simulation owns ENCOUNTERS, and a site depicting the species it is
+// named for invents no encounter; it shows the place. So the finding stays on the record, word for word, and
+// gains a resolution beside it rather than being deleted.
+const DISPOSITIONS = ['QUARANTINE', 'CREATOR_REVIEW', 'REPLACE', 'HUMAN_APPROVAL', 'OWNER_ACCEPTED'];
+/** A blocking issue stops counting against a record once a person has accepted it on the record. */
+const resolvedByTheOwner = f => f.disposition === 'OWNER_ACCEPTED' && f.source === 'HUMAN';
 
 // #235: every record declares the world contexts that reach it, or a gate saying why none does. Routing is by this
 // declaration — never by what the file is called — so a new image is unreachable until somebody says what it is for.
@@ -407,8 +415,22 @@ export function validateManifest(manifest, onDiskFilenames, legacyKeys = loadLeg
     for (const bi of (b.biomes || [])) if (!BASE_BIOMES.includes(bi)) errors.push(`${at} unknown biome: ${bi}`);
     // ecotone must name exactly two biomes
     if (b.siteFamily === 'ECOTONE' && (b.biomes || []).length !== 2) errors.push(`${at} ECOTONE must list exactly two biomes`);
-    // creature-free guarantee for anything ACTIVE
-    if (b.lifecycle === 'ACTIVE' && b.creatureFree !== true) errors.push(`${at} ACTIVE entry is not creatureFree`);
+    // CREATURE-FREE FOR ANYTHING ACTIVE, UNLESS A PERSON SAID OTHERWISE ABOUT THAT IMAGE (#240, 2026-12-10).
+    //
+    // This was absolute, and it is the rule the owner's review changed. They looked at the nineteen held-out
+    // images and accepted them: the creatures are distant and few in frame, and each site is dedicated to the
+    // very species shown -- a reindeer herd on a reindeer highland range, bees at a wild honeybee tree hive.
+    // #228 asks that the SIMULATION own encounters, and a site depicting the species it is named for invents
+    // no encounter; it shows the place.
+    //
+    // So the exception is per-image and costs a signature: the record must carry a blocking finding that a
+    // person resolved as OWNER_ACCEPTED. A record cannot simply declare creatureFree: false and walk in --
+    // that is the hole this rule exists to close, and it is still closed.
+    const creatureTakenOnPurpose = Array.isArray(b.review && b.review.findings)
+      && b.review.findings.some(f => BLOCKING_ISSUES.includes(f.issue) && resolvedByTheOwner(f));
+    if (b.lifecycle === 'ACTIVE' && b.creatureFree !== true && !creatureTakenOnPurpose) {
+      errors.push(`${at} ACTIVE entry is not creatureFree`);
+    }
     // schema must NOT encode encounter presence
     if ('encounter' in b || 'creature' in b || 'animalPresent' in b) errors.push(`${at} encodes encounter presence (forbidden)`);
     // precedence must track proximity
@@ -469,7 +491,25 @@ export function validateReviewPolicy(manifest, legacyKeys) {
     }
 
     if (r.state === 'APPROVED') {
-      for (const item of REVIEW_CHECKLIST) if (checklist[item] !== true) errors.push(`${at} APPROVED with an unchecked item: ${item}`);
+      // THE CHECKLIST SAYS WHAT IS IN THE PICTURE, NOT WHAT SOMEBODY WANTED (#240, 2026-12-10).
+      //
+      // The owner accepted nineteen images that DO show a creature, so approving them needed one of two
+      // things: write noLivingCreatures: true over a photograph of twenty reindeer, or let the checklist go
+      // on telling the truth and put the decision where decisions belong -- in a finding a person signed.
+      // The first would have made the field worthless to every later reader. This is the second.
+      //
+      // So noLivingCreatures may be false on an APPROVED record ONLY where a person has accepted a creature
+      // finding on that record. Every other item must still be true, and a record that merely wants to skip
+      // the check without anybody having looked is refused exactly as before.
+      // BLOCKING_ISSUES, not CREATURE alone. An AMBIGUOUS finding is vision saying it could not TELL whether
+      // a creature is there, so noLivingCreatures cannot honestly be set true on one either -- the truthful
+      // value is false, because nobody can claim there are none. Same signature required.
+      const ownerTookTheCreature = Array.isArray(r.findings)
+        && r.findings.some(f => BLOCKING_ISSUES.includes(f.issue) && resolvedByTheOwner(f));
+      for (const item of REVIEW_CHECKLIST) {
+        if (item === 'noLivingCreatures' && ownerTookTheCreature && b.creatureFree !== true) continue;
+        if (checklist[item] !== true) errors.push(`${at} APPROVED with an unchecked item: ${item}`);
+      }
       if (!r.reviewedBy || !String(r.reviewedBy).trim()) errors.push(`${at} APPROVED without a reviewer`);
       if (!/^\d{4}-\d{2}-\d{2}/.test(r.reviewedAt || '')) errors.push(`${at} APPROVED without a review date`);
     }
@@ -489,7 +529,7 @@ export function validateReviewPolicy(manifest, legacyKeys) {
         if (!f.notes || !String(f.notes).trim()) errors.push(`${at} finding has no notes`);
         if (!/^\d{4}-\d{2}-\d{2}/.test(f.recordedAt || '')) errors.push(`${at} finding has no date`);
       }
-      const blocking = findings.filter(f => BLOCKING_ISSUES.includes(f.issue));
+      const blocking = findings.filter(f => BLOCKING_ISSUES.includes(f.issue) && !resolvedByTheOwner(f));
       if (blocking.length && b.lifecycle !== 'QUARANTINED') {
         errors.push(`${at} has an unresolved ${blocking[0].issue} finding and must be QUARANTINED, not ${b.lifecycle}`);
       }
