@@ -55,6 +55,21 @@ public final class DraugrDatabase {
     private static final int POOL_SIZE = 4;
     private static TemplateDatabase template;
 
+    /**
+     * ONE DATABASE PER TEST CLASS, NOT PER SPRING CONTEXT.
+     *
+     * <p>A class can build its context more than once -- {@code @DirtiesContext} exists to do exactly that --
+     * and the database must survive the rebuild. {@code AHerdSurvivesARestartIntegrationTest} is built on it:
+     * it writes a herd, dirties the context, and asserts in a second context that the herd, its byre and
+     * every reading are still there. Handing out a fresh clone on each context would have given the second
+     * context an empty database, which is how it failed in CI -- "expected 1, actual 0" on a row that had
+     * just been written.
+     *
+     * <p>So the clone is remembered against the class that asked for it. That also restores the old shape
+     * exactly: one database for the life of one test class, which is what a container-per-class gave.
+     */
+    private static final java.util.Map<String, String> BY_TEST_CLASS = new java.util.HashMap<>();
+
     private DraugrDatabase() { }
 
     /**
@@ -85,6 +100,24 @@ public final class DraugrDatabase {
         return template.freshDatabase();
     }
 
+    /**
+     * The test class that asked for a database, read from the stack.
+     *
+     * <p>Taken from the stack rather than passed in, because passing it would mean every one of the 502
+     * classes naming itself and getting that wrong in one of them is a silent shared database. The first
+     * frame outside this class is the caller, and the caller is the {@code @DynamicPropertySource} method,
+     * which is always declared on the test class itself.
+     */
+    private static String callingTestClass() {
+        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+            String name = frame.getClassName();
+            if (name.equals(DraugrDatabase.class.getName()) || name.startsWith("java.")
+                || name.equals(Thread.class.getName())) continue;
+            return name;
+        }
+        throw new IllegalStateException("could not tell which test class asked for a database");
+    }
+
     public static String user() { return CONTAINER.getUsername(); }
 
     public static String password() { return CONTAINER.getPassword(); }
@@ -98,7 +131,7 @@ public final class DraugrDatabase {
      */
     public static synchronized void register(DynamicPropertyRegistry registry) {
         start();
-        final String url = template.freshDatabase();
+        final String url = BY_TEST_CLASS.computeIfAbsent(callingTestClass(), ignored -> template.freshDatabase());
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", CONTAINER::getUsername);
         registry.add("spring.datasource.password", CONTAINER::getPassword);
