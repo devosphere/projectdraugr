@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
+import com.devosphere.draugr.world.genesis.CanonicalWorldBootstrap;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -35,7 +37,16 @@ import org.springframework.stereotype.Component;
  *
  * <p>{@link FixtureGuard} decides, and refuses by throwing rather than by skipping. See its documentation for
  * why a quiet skip would be the wrong failure.
+ *
+ * <h2>After the world, and that is declared, not hoped for</h2>
+ *
+ * <p>A Chronicle cannot awaken before Genesis exists, so this runs after {@code CanonicalWorldBootstrap}. The
+ * order is declared because Spring sorts runners only by what they declare, and with nothing declared it falls
+ * back to bean-definition order — which held locally and reversed in CI, failing with
+ * "World Genesis must exist before a Chronicle can awaken." An ordering that happens to work is not an
+ * ordering, and in a real deployment the same reversal would have refused to start.
  */
+@Order(CanonicalWorldBootstrap.ORDER + 100)
 @Component
 @Configuration
 @EnableConfigurationProperties(FixtureProperties.class)

@@ -2,6 +2,9 @@ package com.devosphere.draugr.fixtures;
 
 import com.devosphere.draugr.chronicle.ChronicleService;
 import com.devosphere.draugr.testsupport.DraugrDatabase;
+import com.devosphere.draugr.world.genesis.CanonicalWorldBootstrap;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,10 +16,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * #1116 — A SEEDED ENVIRONMENT IS PLAYABLE, AND SEEDING IT TWICE CHANGES NOTHING.
@@ -46,6 +51,7 @@ class FixtureSeedingIntegrationTest {
     @Autowired FixtureSeeding seeding;
     @Autowired ChronicleService chronicles;
     @Autowired JdbcTemplate jdbc;
+    @Autowired List<ApplicationRunner> runners;
 
     @Test
     @DisplayName("a seeded environment comes up with a world and a body in it")
@@ -77,6 +83,31 @@ class FixtureSeedingIntegrationTest {
         assertEquals(livesBefore, (int) jdbc.queryForObject("SELECT count(*) FROM chronicle", Integer.class),
             "and no dead predecessor was left behind — immutable history means a needless awakening is "
             + "permanent");
+    }
+
+    @Test
+    @DisplayName("the world is built before a body is asked for, by declared order and not by luck")
+    void theWorldRunsFirst() {
+        // THE BUG THIS CLASS CAUGHT. Both runners declared no order, so Spring fell back to bean-definition
+        // order: it put the world first on a developer machine and second in CI, where the two tests above
+        // failed with "World Genesis must exist before a Chronicle can awaken." A deployment would have
+        // refused to start the same way. Asserted through Spring's own comparator — the one callRunners uses —
+        // so this measures what startup will actually do rather than what the annotations say.
+        List<ApplicationRunner> sorted = new java.util.ArrayList<>(runners);
+        AnnotationAwareOrderComparator.sort(sorted);
+        int world = indexOf(sorted, CanonicalWorldBootstrap.class);
+        int fixture = indexOf(sorted, FixtureSeeding.class);
+        assertTrue(world < fixture,
+            "CanonicalWorldBootstrap must run before FixtureSeeding, and ran at " + world + " against "
+            + fixture + ". A Chronicle cannot awaken before Genesis exists.");
+    }
+
+    private static int indexOf(List<ApplicationRunner> sorted, Class<?> type) {
+        for (int i = 0; i < sorted.size(); i++) {
+            if (type.isInstance(sorted.get(i))) return i;
+        }
+        throw new IllegalStateException(type.getSimpleName() + " is not a startup runner any more; this test "
+            + "is about the order of the two, so it cannot answer with one of them missing");
     }
 
     private int livingCount() {
