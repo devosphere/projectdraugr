@@ -1,5 +1,6 @@
 package com.devosphere.draugr.action;
 
+import com.devosphere.draugr.skill.StudyPreparation;
 import com.devosphere.draugr.assembly.AssemblyService;
 import com.devosphere.draugr.chronicle.ChroniclePhysiologyService;
 import com.devosphere.draugr.narration.NarrationPolicy;
@@ -714,7 +715,31 @@ public class ChronicleActionService {
         else if (intent == Intent.JOIN_PEOPLE) { String[] r = membership.act(chronicle.id(), chronicle.location(), contactWith, membershipAct, resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.ADDRESS_PEOPLE) { String[] r = audience.act(chronicle.id(), contactWith, audienceAct, resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.COMPANION_PEOPLE) { String[] r = companions.act(chronicle.id(), chronicle.location(), contactWith, companionAct, text, resolvedAt); outcome = r[0]; perception = r[1]; }
-        else if (intent == Intent.AGREE_WITH_PEOPLE || intent == Intent.WORK_FOR_PEOPLE) { String[] r = agreement.act(chronicle.id(), chronicle.location(), contactWith, agreementAct, text, resolvedAt); outcome = r[0]; perception = r[1]; }
+        else if (intent == Intent.AGREE_WITH_PEOPLE || intent == Intent.WORK_FOR_PEOPLE) { String[] r = agreement.act(chronicle.id(), chronicle.location(), contactWith, agreementAct, text, resolvedAt); outcome = r[0]; perception = r[1];
+            // AND WORKING BESIDE PEOPLE WHO DO THE WORK IS INSTRUCTION (#954 item 4, V514). The reedkin
+            // and the grovebound are both working_relationship_eligible, a Chronicle can agree to work for
+            // them, and native_community.made_goods has declared since V346 what each of them actually
+            // makes. Standing at the elbow of people who make fish traps for a living taught a Chronicle
+            // nothing about making one: the declared-but-ignored seam, in the one subsystem built for
+            // learning from somebody else.
+            //
+            // V514 says what each people can teach, argued from those same made_goods -- a community
+            // teaches only what it does -- and whatTheyCanTeach picks the discipline the Chronicle
+            // understands least, so the hour is spent where they have most to give.
+            //
+            // Only on a SUCCEEDED act: an offer of work that was refused is not a lesson.
+            if ("SUCCEEDED".equals(outcome) && intent == Intent.WORK_FOR_PEOPLE) {
+                String taught = skills.whatTheyCanTeach(chronicle.id(), contactWith);
+                if (taught != null) {
+                    com.devosphere.draugr.skill.SkillProgressionService.Studied shown = skills.studied(chronicle.id(), taught, "INSTRUCTION", resolvedAt);
+                    if (shown != null) {
+                        String understood = StudyPreparation.whatWasUnderstood(
+                            skills.displayNameOf(taught), shown.before(), shown.after());
+                        if (understood != null) perception = perception + understood;
+                    }
+                }
+            }
+        }
         else if (intent == Intent.TRADE_WITH_PEOPLE) { String[] r = trade.act(chronicle.id(), contactWith, tradeAct, text, resolvedAt, contact.armed(chronicle.id())); outcome = r[0]; perception = r[1]; }
         // Said to people who are not there (#37). Not a failure to understand — the act was recognised and
         // there was simply no one to receive it — so the refusal says that, and says what would answer it.
@@ -8604,7 +8629,29 @@ public class ChronicleActionService {
         LiteratureService.RevisionView rev = literature.current(doc.id(), chronicle.id());
         String content = rev == null ? null : rev.content();
         if (content == null || content.isBlank()) return new String[]{"SUCCEEDED", "The page is blank."};
-        return new String[]{"SUCCEEDED", "You read " + (doc.title() == null ? "the writing" : doc.title()) + ":\n\n" + content};
+        String told = "You read " + (doc.title() == null ? "the writing" : doc.title()) + ":\n\n" + content;
+        // STUDYING IS A ROUTE TO UNDERSTANDING (#954 item 4, V514). A Chronicle has always been able to
+        // study -- 'study the journal', 'read the tablet', 'consult the record' have routed here since the
+        // literature system shipped, and the act worked -- and it taught nothing whatever. The only way to
+        // any skill in this game was to succeed at it, which is the wall #965 found for the sword, in the
+        // one place where a person's real answer is to go and read about it first.
+        //
+        // What is prepared for is decided by what the writing SAYS, read out of study_subject rather than
+        // from the document's title: a page called "notes" about the anvil is about forging, and one
+        // called "Forging" with a shopping list on it is not. The content is the claim.
+        //
+        // Preparation, not proficiency: this cannot move a skill, only what the next real act of it
+        // teaches. A Chronicle who reads all winter and never lifts a hammer is no kind of smith.
+        String subject = skills.subjectOf(content);
+        if (subject != null) {
+            com.devosphere.draugr.skill.SkillProgressionService.Studied sat = skills.studied(chronicle.id(), subject, "STUDY", ticks.current().simulatedAt());
+            if (sat != null) {
+                String understood = StudyPreparation.whatWasUnderstood(
+                    skills.displayNameOf(subject), sat.before(), sat.after());
+                if (understood != null) told = told + "\n" + understood.trim();
+            }
+        }
+        return new String[]{"SUCCEEDED", told};
     }
     private void reviseDocument(UUID chronicleId, UUID actionId, Instant resolvedAt, String text) { Matcher match=DOCUMENT_EDIT.matcher(text); if(!match.matches()) throw new IllegalArgumentException("Unrecognized document edit."); UUID documentId=UUID.fromString(match.group(2)); LiteratureService.Edit edit="append".equalsIgnoreCase(match.group(1))?LiteratureService.Edit.APPEND:LiteratureService.Edit.REPLACE; if(!literature.documentReachable(documentId,chronicleId)) throw new IllegalArgumentException("The document is not physically reachable."); literature.revise(documentId,chronicleId,actionId,resolvedAt,edit,match.group(3),null); }
     /** Which bare-hand cover (#195) an action text names, or null if none. Shared by classify and dispatch so the
