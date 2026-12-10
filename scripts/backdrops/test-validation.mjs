@@ -174,6 +174,61 @@ expect('an owner-accepted image that still claims creature-free', m => {
     checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
     reviewedBy: 'reviewer', reviewedAt: '2026-12-10' };
 }, 'APPROVED with an unchecked item: noLivingCreatures');
+// 3c. THE SIX NAMED VIOLATIONS (#228). The story asks for "regression fixtures for known violations: raven
+// range, mesopredator territory, arctic fox den, owl woodland, fish riverbank, and earthworm soil". Each is a
+// real key in the manifest, and each stands for a different way the canonical visual rule has been broken:
+// a bird plainly in frame, a distant shape read as an animal, the occupant of a den that would be permitted
+// empty, eyes in the dark, a fish (the rule names fish), and an invertebrate (the rule names insects).
+//
+// The rule was AMENDED on 2026-12-10: the owner may accept a glimpsed creature per image. These guards hold
+// the amendment to its shape -- an acceptance is a PERSON's, recorded on the record. Each fixture gives the
+// named image its violation with no human signature anywhere and proves the gate still refuses it, so the
+// exception cannot widen into "creatures are fine now" one image at a time.
+const named = (m, key) => {
+  const b = m.backdrops.find(x => x.backdropKey === key);
+  if (!b) throw new Error(`fixture needs the real record '${key}' and the manifest no longer has it`);
+  return b;
+};
+const visibleCreatureOn = (m, key, what) => {
+  const b = named(m, key);
+  b.creatureFree = false;
+  b.lifecycle = 'ACTIVE';
+  b.review = { state: 'APPROVED',
+    findings: [{ ...creature, notes: what, disposition: 'QUARANTINE', source: 'AUTOMATED_VISION' }],
+    checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
+    reviewedBy: 'reviewer', reviewedAt: '2026-12-10' };
+  return b;
+};
+// expect() takes a truthy mutator return as a REPLACEMENT DISK SET, so a mutator that hands back the record
+// it changed gets it read as a list of filenames. Each guard below therefore discards the record.
+expect('raven range: a bird in frame, nobody signed for it',
+  m => { visibleCreatureOn(m, 'raven-scavenging-range', 'ravens on the wing over the carcass'); },
+  'ACTIVE entry is not creatureFree');
+expect('mesopredator territory: a distant shape read as an animal',
+  m => { const b = visibleCreatureOn(m, 'woodland-mesopredator-territory', 'a shape in the treeline');
+         b.review.findings[0].issue = 'AMBIGUOUS'; b.review.findings[0].disposition = 'HUMAN_APPROVAL'; },
+  'ACTIVE entry is not creatureFree');
+expect('arctic fox den: the den is permitted, its occupant is not',
+  m => { visibleCreatureOn(m, 'arctic-fox-snowfield-den', 'the fox itself at the mouth of the den'); },
+  'ACTIVE entry is not creatureFree');
+expect('owl woodland: eyes in the dark, approved with the box unticked',
+  m => { const b = named(m, 'nocturnal-owl-woodland');
+         b.review = { state: 'APPROVED', findings: [],
+           checklist: { ...Object.fromEntries(REVIEW_CHECKLIST.map(k => [k, true])), noLivingCreatures: false },
+           reviewedBy: 'reviewer', reviewedAt: '2026-12-10' }; },
+  'APPROVED with an unchecked item: noLivingCreatures');
+expect('fish riverbank: a fish is wildlife, and the rule says so',
+  m => { visibleCreatureOn(m, 'undercut-riverbank-catfish-eel', 'a catfish holding under the cut bank'); },
+  'ACTIVE entry is not creatureFree');
+expect('earthworm soil: an invertebrate is wildlife too',
+  m => { visibleCreatureOn(m, 'earthworm-rich-forest-soil', 'worms worked up out of the leaf litter'); },
+  'ACTIVE entry is not creatureFree');
+// And the amendment's own limit, on one of the six: vision cannot sign for a person.
+expect('arctic fox den: vision cannot sign the owner exception itself',
+  m => { const b = visibleCreatureOn(m, 'arctic-fox-snowfield-den', 'the fox at the den mouth');
+         b.review.findings[0] = { ...ownerAccepted, source: 'AUTOMATED_VISION' }; },
+  'ACTIVE entry is not creatureFree');
+
 expect('findings that are not a list', m => { firstShown(m).review.findings = null; }, 'review.findings must be a list');
 expect('a finding with no notes', m => { firstShown(m).review.findings[0].notes = ''; }, 'finding has no notes');
 expect('a finding with an invented issue', m => { firstShown(m).review.findings[0].issue = 'LOOKS_OFF'; }, 'invalid issue');
