@@ -709,13 +709,35 @@ public class ChroniclePhysiologyService {
         // AND THE REMAINDER IS KEPT (#987). Read, integrated and written back, so a third of a point owed by
         // a ten-minute job is owed rather than rounded away — the same integrate() the other four carries use.
         Object[] held = jdbc.query(
-            "SELECT energy_level, labour_carry FROM chronicle_physiology WHERE chronicle_id=? FOR UPDATE",
-            r -> r.next() ? new Object[]{r.getInt(1), r.getDouble(2)} : null, chronicleId);
+            "SELECT energy_level, labour_carry, energy_reserves, labour_reserve_carry" +
+            "  FROM chronicle_physiology WHERE chronicle_id=? FOR UPDATE",
+            r -> r.next() ? new Object[]{r.getInt(1), r.getDouble(2), r.getInt(3), r.getDouble(4)} : null,
+            chronicleId);
         int energyNow = held == null ? 0 : (Integer) held[0];
         double carried = held == null ? 0 : (Double) held[1];
         Carried spent = integrate(energyNow, carried, -Math.max(0, energyCost), 0, 100);
-        jdbc.update("UPDATE chronicle_physiology SET energy_level=?, labour_carry=?, hygiene_level=GREATEST(0,hygiene_level-?), wetness_level=LEAST(100,wetness_level+?), hours_without_water=hours_without_water+? WHERE chronicle_id=?",
-            spent.value(), spent.carry(), Math.max(0, hygieneCost), sweat, exertionThirst, chronicleId);
+        // AND WHAT THE WORK COST TO EAT (#1042 requirement 5). Four lines above, heavy work sweats the body
+        // and thirsts it; it did not make it one calorie hungrier. energy_reserves, stomach_kcal and
+        // hours_without_food were drawn down by basal upkeep, the cold and illness alone — by being ALIVE,
+        // never by what the body did — so a sixteen-hour day of hauling stone cost precisely the food that
+        // sixteen hours by the fire cost: 0.65 points an hour, 10.4 points, 1,144 kcal. One question, two
+        // readers, and they disagreed inside a single method.
+        //
+        // Charged from the energy figure this method has ALREADY finished computing, so the tier, the
+        // duration, the load on the back (the (1 + laden) above) and the heat of the air are every one of
+        // them in it without being read a second time. A second reading of any of them would be a second
+        // model of the same question, which is the defect, not the fix. Exertion.reservePointsFor owns the
+        // rate and derives it: a working day costs about what a day of being alive costs.
+        //
+        // Its own carry, not reserves_carry: that one belongs to the metabolic sweep, runs on a different
+        // schedule, and two writers sharing one remainder would each silently lose the other's fraction.
+        int reservesNow = held == null ? 0 : (Integer) held[2];
+        double reserveCarried = held == null ? 0 : (Double) held[3];
+        Carried eaten = integrate(reservesNow, reserveCarried,
+            -Exertion.reservePointsFor(Math.max(0, energyCost)), 0, 100);
+        jdbc.update("UPDATE chronicle_physiology SET energy_level=?, labour_carry=?, energy_reserves=?, labour_reserve_carry=?, hygiene_level=GREATEST(0,hygiene_level-?), wetness_level=LEAST(100,wetness_level+?), hours_without_water=hours_without_water+? WHERE chronicle_id=?",
+            spent.value(), spent.carry(), eaten.value(), eaten.carry(),
+            Math.max(0, hygieneCost), sweat, exertionThirst, chronicleId);
         refreshBody(chronicleId);
     }
     /**
