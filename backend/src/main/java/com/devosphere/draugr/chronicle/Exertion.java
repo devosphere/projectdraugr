@@ -46,6 +46,50 @@ public final class Exertion {
     public static final int MODERATE_PER_HOUR = 7;
     public static final int HEAVY_PER_HOUR = 12;
 
+    /**
+     * WHAT A PIECE OF WORK COSTS TO EAT, in reserve points per point of energy (#1042 requirement 5).
+     *
+     * <p>Work used to cost water and never food. {@code applyLabor} charged energy, hygiene, sweat and
+     * thirst, and the store that food fills was drawn down only by basal upkeep, the cold and illness — so a
+     * sixteen-hour day of hauling cost precisely the calories that sixteen hours of sitting cost. The
+     * disagreement was visible four lines apart in one method: heavy work made a Chronicle sweat and thirst
+     * sooner, and not one calorie hungrier.
+     *
+     * <p><b>Derived, not chosen.</b> The figure is set so that a full working day costs about what being
+     * alive for a day costs:
+     *
+     * <pre>
+     *   sixteen waking hours of moderate work = 16 * MODERATE_PER_HOUR      = 112 energy
+     *   a day of basal upkeep                 = 24 * BASAL_POINTS_PER_HOUR  =  15.6 reserve points
+     *   15.6 / 112                            =   0.139
+     * </pre>
+     *
+     * <p>Which is the figure it ought to be: ~1,716 kcal of upkeep and about as much again for a hard day
+     * afield, for the ~3,400 kcal a working forager eats. A heavy hour costs 1.68 points — 185 kcal above
+     * upkeep — and a moderate hour 0.98.
+     *
+     * <p>Deliberately expressed per point of ENERGY rather than per hour of work, so the tier, the duration,
+     * the load on the back and the heat of the air are all already in it: they are all already in the energy
+     * charge by the time {@code applyLabor} has it, and a second reading of any of them would be a second
+     * model of the same question.
+     */
+    public static final double WORK_RESERVE_POINTS_PER_ENERGY = 0.14;
+
+    /**
+     * The food a piece of work costs, given what it cost in energy.
+     *
+     * <p>Returned as a FRACTION and the caller keeps the remainder, for the reason {@link #costOf} is a
+     * fraction: {@code energy_reserves} is a smallint, a twenty-minute gather costs a third of a point, and
+     * rounding per action would make a hundred small jobs free. {@code labour_reserve_carry} (V515) holds
+     * what is owed — the sixth carry on that table, and its own, because the metabolic sweep's
+     * {@code reserves_carry} is written on a different schedule and two writers sharing one remainder would
+     * each lose the other's fraction.
+     */
+    public static double reservePointsFor(double energyCost) {
+        if (energyCost <= 0) return 0;
+        return energyCost * WORK_RESERVE_POINTS_PER_ENERGY;
+    }
+
     /** What one hour of ideal sleep returns, as {@code ChroniclePhysiologyService} applies it. */
     public static final double BEST_SLEEP_PER_HOUR = 9 * 1.85;
 
