@@ -30,7 +30,29 @@ import org.testcontainers.containers.PostgreSQLContainer;
  */
 public final class DraugrDatabase {
 
-    private static final PostgreSQLContainer<?> CONTAINER = new PostgreSQLContainer<>("postgres:16-alpine");
+    /**
+     * ONE SERVER MEANS ONE CONNECTION BUDGET, which is the bill that comes with sharing a container.
+     *
+     * <p>While every class had its own container it also had its own default 100 connections, and no class
+     * could exhaust another's. Pooled into one server they compete: Spring caches up to 32 application
+     * contexts at a time and each keeps its own connection pool open for as long as it is cached, so a shard
+     * can hold dozens of live pools at once. The first CI run of this change died exactly there --
+     * {@code FATAL: sorry, too many clients already} -- after the template had been built and clones were
+     * being handed out, so the mechanism was right and only the budget was wrong.
+     *
+     * <p>Answered from both ends: a far larger ceiling here, and a small pool per context below. 32 cached
+     * contexts at {@link #POOL_SIZE} apiece is well inside this, with room for the admin connections that
+     * create and copy databases.
+     */
+    private static final PostgreSQLContainer<?> CONTAINER =
+        new PostgreSQLContainer<>("postgres:16-alpine")
+            .withCommand("postgres", "-c", "max_connections=500");
+
+    /**
+     * Connections per test context. A test class runs one thing at a time, so a pool of four is ample --
+     * the default of ten was sized for a server, not for 32 of them sharing one database engine.
+     */
+    private static final int POOL_SIZE = 4;
     private static TemplateDatabase template;
 
     private DraugrDatabase() { }
@@ -80,5 +102,10 @@ public final class DraugrDatabase {
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", CONTAINER::getUsername);
         registry.add("spring.datasource.password", CONTAINER::getPassword);
+        // See POOL_SIZE: cached contexts hold their pools open, so each must ask for little.
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> POOL_SIZE);
+        // Idle connections on a context nobody is using are pure cost against the shared ceiling.
+        registry.add("spring.datasource.hikari.minimum-idle", () -> 0);
+        registry.add("spring.datasource.hikari.idle-timeout", () -> 10000);
     }
 }
