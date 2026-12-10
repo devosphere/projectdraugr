@@ -1,5 +1,9 @@
 package com.devosphere.draugr.ai;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -8,6 +12,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -128,5 +133,94 @@ class IntentReaderTest {
         r.recordReading(null, "listen", new IntentReader.Reading("LISTEN", 90), java.time.Instant.EPOCH);
         r.recordReading(java.util.UUID.randomUUID(), "listen", null, java.time.Instant.EPOCH);
         r.recordReading(java.util.UUID.randomUUID(), "listen", IntentReader.Reading.NOTHING, java.time.Instant.EPOCH);
+    }
+
+    /**
+     * EVERY CODE THIS WRITES IS ONE THE CONSTRAINT NAMES, checked at BUILD time and against the migrations.
+     *
+     * <p>The savepoint {@code recordReading} takes already means a bad row cannot cost the Chronicle the
+     * action: it rolls back to the savepoint and the action's own work survives. So this is not that
+     * guarantee — it is the one that makes the savepoint never have to fire for the commonest reason it could.
+     *
+     * <p>Worth having separately because the two failure modes are not alike. A rolled-back savepoint is
+     * silent: the action succeeds, the receipt is simply missing, and a missing receipt is exactly the signal
+     * this table exists to give — "the reader was never asked". A reason code the CHECK does not name would
+     * therefore present as the deterministic game being untouched, which is the one lie the receipt must not be
+     * able to tell. Caught here, it cannot reach a database at all.
+     *
+     * <p>Read out of V359, V372 and V511 rather than restated, so widening the writer without widening the
+     * constraint fails before anything runs.
+     */
+    @Test void everyCodeThisWritesIsOneTheConstraintNames() throws Exception {
+        String migrations = Files.list(Path.of("src/main/resources/db/migration"))
+            .filter(p -> p.getFileName().toString().matches("V(359|372|511)__.*\\.sql"))
+            .sorted()
+            .map(p -> { try { return Files.readString(p); } catch (Exception e) { throw new RuntimeException(e); } })
+            .reduce("", (a, b) -> a + "\n" + b);
+        assertTrue(migrations.contains("ai_procedure_receipt_reason_code_check"),
+            "the reason-code constraint must be in the migrations this reads, or the check below is vacuous");
+
+        // The last CHECK wins, because the migrations run in order and V511 drops and re-adds it.
+        Matcher reasons = Pattern.compile("reason_code IN \\(([^)]*)\\)").matcher(migrations);
+        String reasonList = null;
+        while (reasons.find()) reasonList = reasons.group(1);
+        assertNotNull(reasonList, "no reason_code CHECK found at all");
+        for (String code : List.of("FILLED_A_VOID", "NO_READING"))
+            assertTrue(reasonList.contains("'" + code + "'"),
+                code + " is written by recordReading but the CHECK does not name it: " + reasonList);
+
+        Matcher verdicts = Pattern.compile("verdict IN \\(([^)]*)\\)").matcher(migrations);
+        String verdictList = null;
+        while (verdicts.find()) verdictList = verdicts.group(1);
+        assertNotNull(verdictList, "no verdict CHECK found at all");
+        for (String v : List.of("ACCEPTED", "REJECTED"))
+            assertTrue(verdictList.contains("'" + v + "'"),
+                v + " is written by recordReading but the CHECK does not name it: " + verdictList);
+
+    }
+
+    /**
+     * AND recordReading DOES NOT ASK FOR A TRANSACTION OF ITS OWN — the standing guard on the defect that
+     * cost six hours of CI, kept because the reasoning behind it was reasonable and somebody will have it
+     * again. The row is a note ABOUT a decision, so it looks like it belongs OUTSIDE the decision. It cannot
+     * be. Anything this method writes carries a foreign key to the Chronicle row the caller is holding
+     * {@code FOR UPDATE}, so a separate transaction's key check waits on that lock — and waits forever,
+     * because the holder is suspended in the JVM where no deadlock detector can see it.
+     *
+     * <p>A savepoint is the answer, and a savepoint is the SAME transaction, which is why this guard reads the
+     * propagation rather than the presence of the savepoint: {@code REQUIRED} is the thing that must not
+     * change. It runs in the unit lane with no database, so the regression costs seconds instead of six hours
+     * — which is the whole point, since the integration test that would catch it HANGS rather than fails.
+     */
+    @Test void theReceiptNeverAsksForATransactionOfItsOwn() throws Exception {
+        var write = IntentReader.class.getMethod("recordReading",
+            java.util.UUID.class, String.class, IntentReader.Reading.class, java.time.Instant.class);
+        var tx = write.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        var forbidden = java.util.EnumSet.of(
+            org.springframework.transaction.annotation.Propagation.REQUIRES_NEW,
+            org.springframework.transaction.annotation.Propagation.NESTED,
+            org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED);
+        // No annotation is correct and is what it has: it writes through the JdbcTemplate on whatever
+        // transaction the caller already opened, and takes a SQL savepoint on that one. What must never come
+        // back is a propagation that gives this write a transaction, or a connection, of its own.
+        if (tx != null)
+            assertFalse(forbidden.contains(tx.propagation()),
+                "the receipt must share the action's transaction, but declares " + tx.propagation()
+                + ". A separate transaction's foreign-key check waits on the FOR UPDATE that "
+                + "ChronicleActionService.resolve holds on the Chronicle row, and waits forever: the holder is "
+                + "suspended in the JVM, so no deadlock detector can see it. That cost six hours of CI once.");
+
+        // And the savepoint is really there, because without it "a bad row cannot cost the action" is only
+        // intended. Asserted on the source, since a savepoint is three SQL statements and not an annotation.
+        String src = java.nio.file.Files.readString(
+            java.nio.file.Path.of("src/main/java/com/devosphere/draugr/ai/IntentReader.java"));
+        for (String sql : java.util.List.of(
+                "SAVEPOINT intent_reading_receipt",
+                "RELEASE SAVEPOINT intent_reading_receipt",
+                "ROLLBACK TO SAVEPOINT intent_reading_receipt"))
+            assertTrue(src.contains("execute(\"" + sql + "\")"),
+                "the receipt must be written behind a savepoint, and this statement is missing: " + sql
+                + ". Asked as the whole execute(...) argument on purpose: the bare name of the first is a "
+                + "substring of the other two, so a looser check passes with the savepoint deleted.");
     }
 }
