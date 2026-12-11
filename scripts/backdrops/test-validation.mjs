@@ -24,8 +24,15 @@ let classes = 0;
 function expect(name, mutate, needle) {
   classes++;
   const m = clone();
-  const disk = mutate(m) || DISK;               // mutate may return a modified disk set
-  const errors = validateManifest(m, disk, LEGACY);
+  const handed = mutate(m);
+  // A mutator may hand back a replacement disk set, or { disk, legacy } when the rule under test is about
+  // the frozen legacy list itself. That list has been empty since 2026-12-11, when the owner accepted the
+  // last 132 records on trust, so a guard about it has to supply the condition it is about -- otherwise the
+  // rule would quietly stop being tested the moment the list drained, which is exactly when it still needs
+  // testing in case anybody refills it.
+  const disk = Array.isArray(handed) ? handed : (handed && handed.disk) || DISK;
+  const legacy = (handed && handed.legacy) || LEGACY;
+  const errors = validateManifest(m, disk, legacy);
   const hit = errors.some(e => e.includes(needle));
   if (!hit) {
     failed++;
@@ -87,13 +94,17 @@ expect('APPROVED with no date', m => { approve(m.backdrops[4]).review.reviewedAt
 expect('a new image claiming LEGACY', m => {
   // Rename a record out of the frozen list: exactly what a new asset slipping in as LEGACY would look like. Anything
   // falling back to it follows the rename, so the only thing wrong with the manifest is the claim itself.
+  // The claim is now MADE rather than found: the frozen list was drained on 2026-12-11 when the owner
+  // accepted the last 132, so no record is LEGACY any more and there is none to borrow.
   const b = m.backdrops[7], oldKey = b.backdropKey;
   b.backdropKey = 'brand-new-unreviewed-image';
+  b.review.state = 'LEGACY';
   for (const o of m.backdrops) if (o.fallbackKey === oldKey) o.fallbackKey = b.backdropKey;
 }, 'not in the frozen legacy list');
 expect('a replaced image staying LEGACY', m => {
-  // The first LEGACY record, not a fixed index: the #240 audit quarantined some records out of LEGACY.
-  const b = m.backdrops.find(x => x.review.state === 'LEGACY'); b.version = 2;
+  // Also made, not found, and for the same reason. A new version of an image is a new picture, so its
+  // review has to be redone whatever the old one said -- the rule outlives the drained list.
+  const b = m.backdrops[9]; b.review.state = 'LEGACY'; b.version = 2;
   b.provenance.supersedes = [{ version: 1, contentHash: 'a'.repeat(64), retiredAt: '2026-09-14' }];
 }, 'cannot stay LEGACY');
 expect('creature-free claimed without the reviewer saying so', m => {
@@ -110,13 +121,41 @@ expect('supersedes entry that is the current image', m => {
 expect('supersedes that is not a list', m => { m.backdrops[14].provenance.supersedes = null; }, 'must be a list');
 expect('legacy list naming a deleted backdrop', m => {
   const gone = m.backdrops.findIndex(b => b.fallbackKey !== null && !m.backdrops.some(o => o.fallbackKey === b.backdropKey));
+  const key = m.backdrops[gone].backdropKey;
   m.backdrops.splice(gone, 1);
-  return DISK.filter(f => m.backdrops.some(b => b.filename === f));
+  // The list is empty now, so this hands over one naming the record it just deleted.
+  return { disk: DISK.filter(f => m.backdrops.some(b => b.filename === f)), legacy: new Set([key]) };
 }, 'no longer exists');
+
+// THE LIMITS OF THE RENDERING EXCUSE (#228, 2026-12-11). The owner accepted the standing catalogue with its
+// texture artefacts recorded and replacement left as future work, so smoothModernRendering and
+// noGridTilingOrPixelation may be false on an APPROVED record — but only where a PERSON signed for it, and
+// only for those two items. Without these two guards the generalised exception would be a way to approve
+// anything by attaching a rendering finding to it.
+const aSignedRenderingFinding = m => {
+  const b = m.backdrops.find(x => (x.review.findings || []).some(f => f.issue === 'RENDERING'));
+  if (!b) throw new Error('fixture needs a record carrying a RENDERING finding');
+  return b;
+};
+expect('vision excusing its own rendering artefact', m => {
+  const b = aSignedRenderingFinding(m);
+  for (const f of b.review.findings) if (f.issue === 'RENDERING') f.source = 'AUTOMATED_VISION';
+}, 'APPROVED with an unchecked item: smoothModernRendering');
+expect('an unsigned rendering finding excusing nothing', m => {
+  const b = aSignedRenderingFinding(m);
+  for (const f of b.review.findings) if (f.issue === 'RENDERING') f.disposition = 'REPLACE';
+}, 'APPROVED with an unchecked item: noGridTilingOrPixelation');
+expect('a signed rendering finding does not excuse an unrelated item', m => {
+  // The map is the whole of it: a rendering acceptance says nothing about composition.
+  aSignedRenderingFinding(m).review.checklist.uiSafeComposition = false;
+}, 'APPROVED with an unchecked item: uiSafeComposition');
 
 // 3b. the #240 audit — a creature on screen, an audit that approves itself, and a quarantine a fallback walks around
 const creature = { issue: 'CREATURE', notes: 'a wolf in the clearing', disposition: 'QUARANTINE', source: 'AUTOMATED_VISION', recordedAt: '2026-09-15' };
-const firstShown = m => m.backdrops.find(b => b.lifecycle === 'ACTIVE' && b.review.state === 'LEGACY');
+// Any image the world can actually put on screen. It no longer asks for LEGACY: that state has had no
+// records since the list was drained, and a guard about what is SHOWN should not care how its review was
+// recorded.
+const firstShown = m => m.backdrops.find(b => b.lifecycle === 'ACTIVE');
 // MADE, NOT FOUND (#240, 2026-12-10). This used to reach for the first QUARANTINED record in the real
 // manifest. The owner accepted all nineteen, so there is no longer one to find -- and the helper returned
 // undefined and took the whole file down with a TypeError. A guard that depends on a real record happening
@@ -298,6 +337,25 @@ expect('two images claiming the same place', m => {
   if (mergeRecord(undefined, same) !== same) problems.push('a brand-new image was not left pending');
   if (problems.length) { failed++; console.error(`✗ regeneration merge:\n    ${problems.join('\n    ')}`); }
   else console.log('✓ regeneration keeps reviews for unchanged images and records replacements');
+}
+
+// 3d. NOTHING IS ACTIVE ON TRUST ANY MORE (#228, 2026-12-11).
+//
+// The frozen legacy list was the one door into ACTIVE without a person signing: 132 images went through it
+// before the #241 review contract existed. The owner reviewed and accepted them on 2026-12-11, so the list
+// drained to empty and LEGACY became unreachable. That is worth asserting rather than assuming, because an
+// empty list is exactly as easy to refill as it was to drain, and nothing else would notice.
+{
+  classes++;
+  const problems = [];
+  if (LEGACY.size !== 0) problems.push(`the frozen legacy list has ${LEGACY.size} key(s) again; nothing may be ACTIVE on trust`);
+  const onTrust = manifest.backdrops.filter(b => b.review.state === 'LEGACY');
+  if (onTrust.length) problems.push(`${onTrust.length} record(s) are LEGACY again, starting with ${onTrust[0].backdropKey}`);
+  const unsigned = manifest.backdrops.filter(b => b.lifecycle === 'ACTIVE'
+    && !(Array.isArray(b.review.findings) && b.review.findings.some(f => f.source === 'HUMAN')));
+  if (unsigned.length) problems.push(`${unsigned.length} ACTIVE record(s) carry no finding a person signed, starting with ${unsigned[0].backdropKey}`);
+  if (problems.length) { failed++; console.error(`\u2717 nothing may be ACTIVE on trust:\n    ${problems.join('\n    ')}`); }
+  else console.log('\u2713 nothing is ACTIVE on trust: the legacy door is drained and shut');
 }
 
 if (failed) { console.error(`\n${failed} validation test(s) FAILED`); process.exit(1); }

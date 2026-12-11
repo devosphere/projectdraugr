@@ -42,6 +42,25 @@ const REVIEW_STATES = ['PENDING', 'APPROVED', 'LEGACY', 'FLAGGED'];
 // RENDERING blocks approval but not display; NONE found nothing and still needs a human. Automated vision flags only.
 const FINDING_ISSUES = ['CREATURE', 'AMBIGUOUS', 'RENDERING', 'NONE'];
 const BLOCKING_ISSUES = ['CREATURE', 'AMBIGUOUS'];
+
+/**
+ * WHICH CHECKLIST ITEMS A SIGNED FINDING CAN EXCUSE, AND WHICH FINDING EXCUSES EACH (#228, 2026-12-11).
+ *
+ * The checklist says what is in the picture. When the owner accepts a picture that fails an item, there are
+ * two ways to record it: tick the box and make the field worthless to every later reader, or leave the box
+ * telling the truth and put the decision in a finding a person signed. #240 chose the second for creatures;
+ * this is the same choice for rendering, made when the owner accepted the standing catalogue as it is with
+ * replacement left as future work.
+ *
+ * An entry here is NOT a way around the checklist. It still takes a finding of the named issue, with
+ * disposition OWNER_ACCEPTED and source HUMAN, on that very record. Nothing automated can excuse anything,
+ * and an item absent from this map must be true on an APPROVED record no matter who signs what.
+ */
+const EXCUSABLE_BY_A_SIGNED_FINDING = {
+  noLivingCreatures: BLOCKING_ISSUES,
+  smoothModernRendering: ['RENDERING'],
+  noGridTilingOrPixelation: ['RENDERING'],
+};
 const FINDING_SOURCES = ['AUTOMATED_VISION', 'HUMAN'];
 // OWNER_ACCEPTED (#240, 2026-12-10) is the only disposition that RESOLVES a blocking finding, and only a
 // person can record it. The owner reviewed the nineteen held-out images and accepted them: the creatures in
@@ -504,11 +523,19 @@ export function validateReviewPolicy(manifest, legacyKeys) {
       // BLOCKING_ISSUES, not CREATURE alone. An AMBIGUOUS finding is vision saying it could not TELL whether
       // a creature is there, so noLivingCreatures cannot honestly be set true on one either -- the truthful
       // value is false, because nobody can claim there are none. Same signature required.
-      const ownerTookTheCreature = Array.isArray(r.findings)
-        && r.findings.some(f => BLOCKING_ISSUES.includes(f.issue) && resolvedByTheOwner(f));
+      // The same rule now serves rendering as well as creatures -- see EXCUSABLE_BY_A_SIGNED_FINDING. An
+      // unchecked item needs a finding of the matching issue that a PERSON accepted on this record; one the
+      // owner has not signed excuses nothing, and an item outside the map is never excusable.
+      const signedOff = issues => Array.isArray(r.findings)
+        && r.findings.some(f => issues.includes(f.issue) && resolvedByTheOwner(f));
       for (const item of REVIEW_CHECKLIST) {
-        if (item === 'noLivingCreatures' && ownerTookTheCreature && b.creatureFree !== true) continue;
-        if (checklist[item] !== true) errors.push(`${at} APPROVED with an unchecked item: ${item}`);
+        if (checklist[item] === true) continue;
+        const excusedBy = EXCUSABLE_BY_A_SIGNED_FINDING[item];
+        // creatureFree stays part of the creature question: a record cannot both claim no creature is in it
+        // and lean on an accepted creature finding to leave the box unticked.
+        const stillHonest = item !== 'noLivingCreatures' || b.creatureFree !== true;
+        if (excusedBy && stillHonest && signedOff(excusedBy)) continue;
+        errors.push(`${at} APPROVED with an unchecked item: ${item}`);
       }
       if (!r.reviewedBy || !String(r.reviewedBy).trim()) errors.push(`${at} APPROVED without a reviewer`);
       if (!/^\d{4}-\d{2}-\d{2}/.test(r.reviewedAt || '')) errors.push(`${at} APPROVED without a review date`);
