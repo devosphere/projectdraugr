@@ -29,5 +29,32 @@
         <dependency><groupId>org.testcontainers</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
         <dependency><groupId>org.testcontainers</groupId><artifactId>postgresql</artifactId><scope>test</scope></dependency>
     </dependencies>
-    <build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>
+    <build><plugins>
+        <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+        <!--
+            A TEST FORK THAT STOPS MAKING PROGRESS IS KILLED (#1051).
+
+            There was no surefire configuration here at all, so there was no fork timeout, and a single test
+            that blocked forever cost the WHOLE SIX HOURS of the GitHub Actions job ceiling: four integration
+            shards cancelled, no surefire report uploaded for any of them, and the aggregate reporting only
+            "integration did not pass (cancelled)". Six hours to learn nothing.
+
+            90 minutes is deliberately generous, and measured rather than picked: the four integration shards
+            of the last green run took 26, 27, 25 and 24 minutes, so the cap is over three times the slowest
+            one and no shard can legitimately approach it. (The 80-92 minutes this project quotes for the
+            backend suite is the SUM across the four, not any single fork.)
+
+            It is not a performance budget. It is the difference between a hang that reports which class it
+            died in and a hang that reports nothing at all, and between losing ninety minutes and losing six
+            hours. Note that surefire reuses one fork for a whole run, so this bounds the FORK, not a test.
+        -->
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+                <forkedProcessTimeoutInSeconds>5400</forkedProcessTimeoutInSeconds>
+                <forkedProcessExitTimeoutInSeconds>60</forkedProcessExitTimeoutInSeconds>
+            </configuration>
+        </plugin>
+    </plugins></build>
 </project>
