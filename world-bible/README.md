@@ -30,12 +30,15 @@ world while the file on disk is current. So bump the query in all six pages and 
 together with the snapshot:
 
 ```
-world-bible/*.html        ?v=v463-20261110   (styles.css, data.js, catalogue-data.js, app.js)
+world-bible/*.html        ?v=v516-20261211   (styles.css, data.js, catalogue-data.js, app.js)
 catalogue-regression.mjs  the pinned latestMigration, and the same ?v= string
 ```
 
-The regression fails if either is left behind, which is the point: both were pinned at `V393`/`v393-20260929`
-while the game moved seventy migrations past them.
+The regression fails if either is left behind, which is the point. It has happened twice now: the pins sat at
+`V393`/`v393-20260929` while the game moved seventy migrations past them, and then at `V463`/`v463-20261110`
+while it moved another fifty-three. A snapshot nobody regenerates is a creator reference describing a world
+that no longer exists, so regenerate it whenever a catalogue migration lands rather than when somebody
+notices.
 
 ## Site data versus planning notes
 
