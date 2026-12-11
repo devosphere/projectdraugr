@@ -884,7 +884,7 @@ public class ChronicleActionService {
             // warning bolted onto it.
             ChroniclePhysiologyService.Slept slept = physiology.sleep(chronicle.id(), minutes); items.restDraftBeasts(chronicle.id());
             perception = sleepNarration(true, slept.sheltered(), slept.bedded(), exactSpan(minutes),
-                slept.heldBackByHunger(), slept.warmth());
+                slept.whyShort(), slept.someRestTook(), slept.warmth());
             // Both numbers, and both read at the right moment (#1020): what the hearth had before the night,
             // captured ahead of the clock, and what is in it now — which is what `check the fire` will say on
             // the next action, so the two can no longer contradict each other.
@@ -10467,10 +10467,76 @@ public class ChronicleActionService {
      */
     static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
                                  boolean heldBackByHunger, String warmth) {
-        if (survived && heldBackByHunger)
-            return sleepNarration(survived, sheltered, bedded, span, true) + stillColdOnWaking(warmth);
-        if (!survived) return sleepNarration(false, sheltered, bedded, span, false);
-        return sleepNarrationWithRest(true, sheltered, bedded, span, warmth) + stillColdOnWaking(warmth);
+        return sleepNarration(survived, sheltered, bedded, span,
+            heldBackByHunger ? ChroniclePhysiologyService.RestUnspent.STORES_EMPTY
+                             : ChroniclePhysiologyService.RestUnspent.NOTHING_HELD_IT_BACK,
+            false, warmth);
+    }
+
+    /**
+     * WHAT A SHORT NIGHT IS ALLOWED TO CLAIM (#1126).
+     *
+     * <p>A Chronicle who had hunted twice, cooked and eaten both, whose hunger read Full and whose stomach
+     * still held 751 kcal, slept six hours, woke measurably less tired — Exhausted to Fatigued — and was
+     * told: "There is nothing in the body to mend with: sleep cannot stand in for a meal, and no bed will
+     * make it." Two things wrong in one sentence. The recovery was real and was denied; and the advice was
+     * to eat, which was the one thing that body had already done and could not usefully do again.
+     *
+     * <p>The cause was a single boolean standing for three different ceilings. What bound that night was
+     * {@code 20 + reserves * 0.8} — the stores were at 33, so the ceiling was 46, and the body woke at
+     * exactly 46 with its dinner still in the stomach on its way to becoming stores. Nothing was missing
+     * except time.
+     *
+     * <p>So each ceiling says its own true thing, and all of them first report the rest that DID take,
+     * because a night that gave something and a night that gave nothing are not the same night.
+     */
+    static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
+                                 ChroniclePhysiologyService.RestUnspent whyShort, boolean someRestTook,
+                                 String warmth) {
+        if (!survived) return sleepNarrationWithRest(false, sheltered, bedded, span, warmth);
+        if (whyShort == null || whyShort == ChroniclePhysiologyService.RestUnspent.NOTHING_HELD_IT_BACK
+            || whyShort == ChroniclePhysiologyService.RestUnspent.ALREADY_RESTED)
+            return sleepNarrationWithRest(true, sheltered, bedded, span, warmth) + stillColdOnWaking(warmth);
+        return theNightAsItWasLain(sheltered, bedded, span) + whatTheRestCameTo(whyShort, someRestTook)
+             + stillColdOnWaking(warmth);
+    }
+
+    /** The lying down itself, which is true of every night however it paid. */
+    private static String theNightAsItWasLain(boolean sheltered, boolean bedded, String span) {
+        return sheltered && bedded ? "You lie down under cover, up off the cold ground, and sleep for " + span + "."
+             : sheltered ? "You lie down under cover and sleep for " + span + "."
+             : bedded ? "You stretch out on your bedding, up off the cold earth, and sleep through " + span + "."
+             : "You settle onto the bare ground and drift through " + span + " of broken, shallow sleep.";
+    }
+
+    /**
+     * WHAT THE REST CAME TO, named by the ceiling that bound it.
+     *
+     * <p>Each of these says the rest that took before it says what stopped the rest going further, and none
+     * of them tells a fed body to eat. The ticket's words: separate the actual gain, the unmet gain, and the
+     * reason — and do not advise a meal as the sole answer when hunger already reads Full.
+     */
+    private static String whatTheRestCameTo(ChroniclePhysiologyService.RestUnspent whyShort, boolean someRestTook) {
+        // The waking clause is the only part that moves with the gain. Each reason below is a WHOLE sentence
+        // of its own, and STORES_EMPTY's is #999's word for word -- a test pins that phrasing, rightly: the
+        // sentence was never wrong, it was being said to the wrong bodies.
+        String took = someRestTook
+            ? " You wake with some of the tiredness lifted, though not all of it."
+            : " You wake, and the tiredness is still in you.";
+        return took + switch (whyShort) {
+            case STILL_DIGESTING ->
+                " The meal is in you but not yet of you: what you ate is still in your stomach, and the body"
+              + " cannot spend what it has not finished taking in. Another will not hurry it — only hours will.";
+            case STORES_EMPTY ->
+                " There is nothing in the body to mend with: sleep cannot stand in for a meal, and no bed"
+              + " will make it.";
+            case STARVING ->
+                " You are too far into starvation for rest to reach: a body this far down holds nothing back"
+              + " for repair, whatever the night was like. Food first, and then sleep will mean something.";
+            // Unreachable through the service, which routes these two to the fully-rested line; kept so an
+            // added ceiling cannot slip through with an empty sentence.
+            case ALREADY_RESTED, NOTHING_HELD_IT_BACK -> " The night gave what it had to give.";
+        };
     }
 
     /**
@@ -10491,14 +10557,9 @@ public class ChronicleActionService {
 
     static String sleepNarration(boolean survived, boolean sheltered, boolean bedded, String span,
                                  boolean heldBackByHunger) {
-        if (survived && heldBackByHunger) {
-            String night = sheltered && bedded ? "You lie down under cover, up off the cold ground, and sleep for " + span + "."
-                         : sheltered ? "You lie down under cover and sleep for " + span + "."
-                         : bedded ? "You stretch out on your bedding, up off the cold earth, and sleep through " + span + "."
-                         : "You settle onto the bare ground and drift through " + span + " of broken, shallow sleep.";
-            return night + " You wake, and the tiredness is still in you. There is nothing in the body to"
-                + " mend with: sleep cannot stand in for a meal, and no bed will make it.";
-        }
+        if (survived && heldBackByHunger)
+            return theNightAsItWasLain(sheltered, bedded, span)
+                 + whatTheRestCameTo(ChroniclePhysiologyService.RestUnspent.STORES_EMPTY, false);
         return sleepNarrationWithRest(survived, sheltered, bedded, span);
     }
 
