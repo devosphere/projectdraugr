@@ -1,12 +1,8 @@
 package com.devosphere.draugr.persistence;
 
-import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
+import com.devosphere.draugr.testsupport.DraugrDatabase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -16,21 +12,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class WorldEventArchiveIntegrationTest {
-    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    /**
+     * This test drives JDBC directly rather than through Spring, so it takes its database by URL. It is a
+     * COPY of the migrated template (#1051) and needs no Flyway run of its own -- the chain it used to run
+     * here is already in it.
+     */
+    private static String url;
 
     @BeforeAll
-    static void startDatabase() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for PostgreSQL integration tests");
-        postgres.start();
-        Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()).load().migrate();
-    }
-
-    @AfterAll
-    static void stopDatabase() { if (postgres.isRunning()) postgres.stop(); }
+    static void startDatabase() { url = DraugrDatabase.freshUrl(); }
 
     @Test
     void historicalEventCannotBeUpdatedOrDeleted() throws SQLException {
-        try (Connection connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        try (Connection connection = java.sql.DriverManager.getConnection(url, DraugrDatabase.user(), DraugrDatabase.password());
              var insert = connection.prepareStatement("INSERT INTO world_event (occurred_at, event_type, payload) VALUES (now(), 'TEST_EVENT', '{}'::jsonb)")) {
             insert.executeUpdate();
             assertThrows(SQLException.class, () -> connection.createStatement().executeUpdate("UPDATE world_event SET event_type = 'ALTERED'"));
@@ -41,7 +35,7 @@ class WorldEventArchiveIntegrationTest {
     @Test
     void objectTransitionsCannotBeUpdatedOrDeleted() throws SQLException {
         UUID objectId = UUID.randomUUID();
-        try (Connection connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        try (Connection connection = java.sql.DriverManager.getConnection(url, DraugrDatabase.user(), DraugrDatabase.password());
              var object = connection.prepareStatement("INSERT INTO world_object (id,object_type,display_name,lifecycle_state) VALUES (?,'TEST','Archived test object','DESTROYED')");
              var transition = connection.prepareStatement("INSERT INTO object_transition (object_id,transition_type,payload) VALUES (?,'TEST_TRANSITION','{}'::jsonb)")) {
             object.setObject(1, objectId);
@@ -58,7 +52,7 @@ class WorldEventArchiveIntegrationTest {
         UUID locationId = UUID.randomUUID();
         UUID firstItem = UUID.randomUUID();
         UUID secondItem = UUID.randomUUID();
-        try (Connection connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+        try (Connection connection = java.sql.DriverManager.getConnection(url, DraugrDatabase.user(), DraugrDatabase.password())) {
             connection.createStatement().executeUpdate("INSERT INTO world_object (id,object_type,display_name,lifecycle_state) VALUES ('" + locationId + "','TEST_LOCATION','Test location','DESTROYED')");
             connection.createStatement().executeUpdate("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES ('" + firstItem + "','ITEM','First basket','" + locationId + "'),('" + secondItem + "','ITEM','Second basket','" + locationId + "')");
             connection.createStatement().executeUpdate("INSERT INTO item_instance (object_id,item_key) VALUES ('" + firstItem + "','woven_basket'),('" + secondItem + "','woven_basket')");
@@ -70,7 +64,7 @@ class WorldEventArchiveIntegrationTest {
 
     @Test
     void arrivalClothingDefinitionsHaveExplicitEquipmentSlots() throws SQLException {
-        try (Connection connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+        try (Connection connection = java.sql.DriverManager.getConnection(url, DraugrDatabase.user(), DraugrDatabase.password())) {
             var definitionResult = connection.createStatement().executeQuery("SELECT COUNT(*) FROM item_definition WHERE item_key IN ('arrival_shirt','arrival_trousers','arrival_left_shoe','arrival_right_shoe')");
             definitionResult.next();
             Integer definitions = definitionResult.getInt(1);

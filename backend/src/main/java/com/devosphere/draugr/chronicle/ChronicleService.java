@@ -27,12 +27,17 @@ public class ChronicleService {
     public ChronicleEnvironment activeEnvironment() {
         // The world's single sky, then modulated to what is FELT in the chronicle's biome (#28): a
         // mountain is colder and windier and turns the lowlands' rain to snow. See BiomeClimate.
-        return jdbc.query("SELECT sc.simulated_at,COALESCE(ww.weather_kind,'CLEAR'),COALESCE(ww.ambient_temperature_c,18.0),COALESCE(ww.wind_speed_kph,6),wc.biome " +
-            "FROM chronicle c JOIN simulation_clock sc ON sc.id=1 JOIN world_object w ON w.id=c.id LEFT JOIN world_chunk wc ON wc.id=w.current_location_id LEFT JOIN world_weather ww ON ww.world_id=c.world_id WHERE c.life_state='LIVING'",
+        // The reading itself is LocalWeatherService's; only a Chronicle standing nowhere falls back to the
+        // world's sky unmodulated.
+        return jdbc.query("SELECT sc.simulated_at,(local_sky(wc.id)).weather_kind,(local_sky(wc.id)).ambient_temperature_c,(local_sky(wc.id)).wind_speed_kph,wc.id " +
+            "FROM chronicle c JOIN simulation_clock sc ON sc.id=1 JOIN world_object w ON w.id=c.id LEFT JOIN world_chunk wc ON wc.id=w.current_location_id WHERE c.life_state='LIVING'",
             rs -> {
                 if (!rs.next()) return null;
-                com.devosphere.draugr.simulation.BiomeClimate.Local local = com.devosphere.draugr.simulation.BiomeClimate.at(
-                    rs.getString(5), rs.getString(2), rs.getBigDecimal(3).doubleValue(), rs.getInt(4));
+                UUID ground = rs.getObject(5, UUID.class);
+                com.devosphere.draugr.simulation.BiomeClimate.Local local = ground != null
+                    ? com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, ground)
+                    : com.devosphere.draugr.simulation.BiomeClimate.at(null, 0, 500, 0, 1,
+                        rs.getString(2), rs.getBigDecimal(3).doubleValue(), rs.getInt(4));
                 return new ChronicleEnvironment(rs.getTimestamp(1).toInstant(), local.kind(), local.temperatureC(), local.windKph());
             });
     }
@@ -67,11 +72,28 @@ public class ChronicleService {
         // COALESCE the narration overlay over the base row so the archive and the PDF export show the
         // enriched prose the player saw live (AI sentence / death coda) when one was stored, and the
         // deterministic prose otherwise. The immutable base row remains the join anchor and the fallback.
+        // AND THE WORDS THAT CAUSED IT (#873). The ledger has always held `action_text`; this read simply never
+        // asked for it, so the archive and the PDF showed what the world answered and not what was asked. A
+        // death is the case that proves it: the last thing a player said and the thing that killed them are
+        // often different, and without the command the record cannot be reconstructed afterwards.
+        //
+        // `submitted_at` comes with it because it is the ONLY thing that groups a multi-step procedure: every
+        // step of one submission shares it, while each step keeps its own `action_text` and its own row. A
+        // reader can therefore show six steps as one submission without the backend guessing where a plan began.
         List<JourneyEntry> entries = jdbc.query(
-            "SELECT ca.resolved_at, ca.intent_type, ca.outcome, COALESCE(can.narration, ca.narration) " +
+            "SELECT ca.resolved_at, ca.intent_type, ca.outcome, COALESCE(can.narration, ca.narration), " +
+            "       ca.action_text, ca.submitted_at, ca.submission_text, " +
+            "       r.steps, r.stopped_because, r.state " +
             "FROM chronicle_action ca LEFT JOIN chronicle_action_narration can ON can.action_id = ca.id " +
+            // AND THE STEPS NEVER ATTEMPTED (#873). The same remainder the live timeline now reads, so the
+            // archive and the PDF agree with the screen about what a Chronicle actually did and did not do.
+            "LEFT JOIN LATERAL (SELECT steps, stopped_because, state FROM chronicle_plan_remainder " +
+            "                    WHERE source_action_id = ca.id ORDER BY set_aside_at LIMIT 1) r ON true " +
             "WHERE ca.chronicle_id=? AND ca.narration IS NOT NULL ORDER BY ca.resolved_at, ca.id",
-            (rs, row) -> new JourneyEntry(rs.getTimestamp(1).toInstant(), rs.getString(2), rs.getString(3), rs.getString(4)),
+            (rs, row) -> new JourneyEntry(rs.getTimestamp(1).toInstant(), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getString(5), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(), rs.getString(7),
+                com.devosphere.draugr.action.ChronicleActionService.stepsSetAside(rs.getArray(8)),
+                rs.getString(9), "RESUMED".equals(rs.getString(10))),
             chronicleId);
 
         String finalBody = jdbc.query("SELECT body_snapshot::text FROM chronicle_death_snapshot WHERE chronicle_id=?",
@@ -121,7 +143,16 @@ public class ChronicleService {
     }
 
     private UUID selectSpawn(WorldSeed world, int sequence) {
-        List<UUID> candidates = jdbc.query("SELECT c.id FROM world_chunk c WHERE c.world_id = ? AND c.biome IN ('TEMPERATE_FOREST', 'GRASSLAND') AND NOT EXISTS (SELECT 1 FROM ecology_site e WHERE e.chunk_id = c.id AND e.site_category = 'MONSTER') ORDER BY c.grid_y, c.grid_x", (rs, row) -> rs.getObject(1, UUID.class), world.id());
+        // The arrival viability invariant (V112, #124): a Chronicle may only awaken on a coordinate the validator
+        // accepts — never a REJECTED tile (deep ocean, a predator's active range, no land escape, or an essential
+        // unreachable in the early envelope). Prefer a comfortable VIABLE start; fall back to a harsh-but-
+        // survivable CHALLENGING one; the old biome heuristic is kept only as a last-ditch safety net so a
+        // degenerate seed cannot leave a new life with nowhere to stand.
+        List<UUID> candidates = jdbc.query("SELECT c.id FROM world_chunk c WHERE c.world_id = ? AND arrival_viability(c.id) = 'VIABLE' ORDER BY c.grid_y, c.grid_x", (rs, row) -> rs.getObject(1, UUID.class), world.id());
+        if (candidates.isEmpty())
+            candidates = jdbc.query("SELECT c.id FROM world_chunk c WHERE c.world_id = ? AND arrival_viability(c.id) = 'CHALLENGING' ORDER BY c.grid_y, c.grid_x", (rs, row) -> rs.getObject(1, UUID.class), world.id());
+        if (candidates.isEmpty())
+            candidates = jdbc.query("SELECT c.id FROM world_chunk c WHERE c.world_id = ? AND c.biome IN ('TEMPERATE_FOREST', 'GRASSLAND') AND NOT EXISTS (SELECT 1 FROM ecology_site e WHERE e.chunk_id = c.id AND e.site_category = 'MONSTER') ORDER BY c.grid_y, c.grid_x", (rs, row) -> rs.getObject(1, UUID.class), world.id());
         if (candidates.isEmpty()) throw new IllegalStateException("No viable Chronicle spawn exists in the canonical world.");
         int index = Math.floorMod((int) (world.seed() ^ (sequence * 0x9E3779B9L)), candidates.size());
         return candidates.get(index);
@@ -149,8 +180,18 @@ public class ChronicleService {
     private ChronicleSummary summary(UUID id, int sequence, String state, Instant arrived, Instant died, String cause, UUID location) { return new ChronicleSummary(id, sequence, state, arrived, died, cause, location); }
     private record WorldSeed(UUID id, long seed) { }
     public record ChronicleSummary(UUID id, int sequenceNumber, String lifeState, Instant arrivedAt, Instant diedAt, String deathCause, UUID locationId) { }
-    /** One resolved action, as the archive replays it. */
-    public record JourneyEntry(Instant at, String intent, String outcome, String narration) { }
+    /**
+     * One resolved action in a life's record: what was asked, and what the world answered (#873).
+     *
+     * <p>{@code actionText} is this step's own words and {@code submissionText} the whole sentence it was cut
+     * from (#892) — the ledger holds a row per STEP, and both are true of the same row. {@code submittedAt} is
+     * shared by every step of one submission and is what lets a reader group them; it is nullable only for the
+     * defensive case of a row written before the column existed, as {@code submissionText} is for any row
+     * written before V464.
+     */
+    public record JourneyEntry(Instant at, String intent, String outcome, String narration,
+                               String actionText, Instant submittedAt, String submissionText,
+                               List<String> stepsSetAside, String setAsideBecause, boolean takenUpLater) { }
     /** A whole life, readable after its end. {@code finalBody} is null while the chronicle still lives. */
     public record ChronicleJourney(ChronicleSummary summary, List<JourneyEntry> entries, String finalBody, int discoveries, int placesNamed) { }
     public record ChronicleLocation(UUID chronicleId, UUID locationId, String biome, String presentationKey) { }

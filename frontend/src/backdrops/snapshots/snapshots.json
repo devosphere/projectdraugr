@@ -1,0 +1,762 @@
+{
+  "_comment": "Written by scripts/backdrops/make-snapshots.mjs (#243). One row per snapshot: its size and the hash of its bytes. CI verifies these, which is the integrity check that can run without the 455 MB of original art. Do not hand-edit — regenerate.",
+  "width": 512,
+  "quality": 74,
+  "snapshots": [
+    {
+      "name": "playthrough-alpine-goat-range-v1.webp",
+      "bytes": 40192,
+      "sha256": "7f383e2aa8d1caf5dadf314aa92a505fdfb7de23f8969352d5c51c71637794f7"
+    },
+    {
+      "name": "playthrough-alpine-headwater-v1.webp",
+      "bytes": 31802,
+      "sha256": "cbb14a51c5fcc96ed71ddeaa39ccbafcc3b542b8fc438651f25758dcb210d46a"
+    },
+    {
+      "name": "playthrough-ancient-observatory-v1.webp",
+      "bytes": 22932,
+      "sha256": "fc9887de0614c638b1501ff2adfe5a39d02c81c2cd4cbfc398520280e8d15ffe"
+    },
+    {
+      "name": "playthrough-archipelago-shoreline-v1.webp",
+      "bytes": 18438,
+      "sha256": "c1fa7dbf3b448f7a33e1ddc55e383d0bda2809122f8bf139d2ef7a64d41f1690"
+    },
+    {
+      "name": "playthrough-arctic-fox-snowfield-den-v1.webp",
+      "bytes": 6014,
+      "sha256": "6379b21693a1b9373f6c65c435fd4ef68754e3f372446951292bcd73af567fd1"
+    },
+    {
+      "name": "playthrough-ash-hound-den-v1.webp",
+      "bytes": 13984,
+      "sha256": "ee94fb3cb224fd3b4b0e4d6f8924ac63a060662ea58b686f90824c464f140d30"
+    },
+    {
+      "name": "playthrough-aurochs-open-herd-range-v1.webp",
+      "bytes": 24576,
+      "sha256": "dc21046cc04099f95c8f420ed5192f47b2fbb6341e1782db6d3917c5991fb05a"
+    },
+    {
+      "name": "playthrough-badger-sett-v1.webp",
+      "bytes": 29406,
+      "sha256": "46e84b2fb6492f425f637aaabb3c9f8ee55f4cabb629908010e475982fe32c88"
+    },
+    {
+      "name": "playthrough-bat-cave-insect-roost-v1.webp",
+      "bytes": 22002,
+      "sha256": "6f9e3c80c5ed5542e626cdd5ccbf3c3abc4cebc74897ac002d28fdb7e10fa28c"
+    },
+    {
+      "name": "playthrough-bear-den-v1.webp",
+      "bytes": 29934,
+      "sha256": "8564ac2c1c10b10b74b4c676d675ac6225ee31e4555132550b604407bf4056cd"
+    },
+    {
+      "name": "playthrough-beaver-colony-v1.webp",
+      "bytes": 27282,
+      "sha256": "650dab27dd17e851ca45a8228548d22ecefe1bcfacae271920d06f994daad5e3"
+    },
+    {
+      "name": "playthrough-blackberry-thorn-brush-v1.webp",
+      "bytes": 34928,
+      "sha256": "1cc581d8e5f42d60d18a13ffe075b4f83182fdf377fc2e12f18f59159e3c00d2"
+    },
+    {
+      "name": "playthrough-boar-wallow-v1.webp",
+      "bytes": 29102,
+      "sha256": "c0a5b1383dba4339f57dea22448c11437178d9fe2ceefadc7e8d871e53b54f87"
+    },
+    {
+      "name": "playthrough-bog-amphibian-nursery-v1.webp",
+      "bytes": 37204,
+      "sha256": "16c30a6f42abdd65949ceedfc0a6ad79feecff0ff22e1d3c1153b9005d96c151"
+    },
+    {
+      "name": "playthrough-bog-iron-iron-sand-bar-v1.webp",
+      "bytes": 24692,
+      "sha256": "38c98ac80476304118c67348fb6b66e3178ce952b7607c44e477716fba2677ba"
+    },
+    {
+      "name": "playthrough-bog-medicinal-toxic-flora-v1.webp",
+      "bytes": 32802,
+      "sha256": "e85238bbfd6fa7c1cd67238ffe2fefa4706d19cfac357a319e4ba33d0dd987fd"
+    },
+    {
+      "name": "playthrough-bog-warden-lair-v1.webp",
+      "bytes": 12206,
+      "sha256": "dfa76d5c208f3e72cfac25e6b13b8208f7364c19ee5f94087a4681017f0a8024"
+    },
+    {
+      "name": "playthrough-broken-aqueduct-v1.webp",
+      "bytes": 19012,
+      "sha256": "5e187d520de227d3e70a2ed13c45428c8713ce79226c9d581bf1fec04c479fef"
+    },
+    {
+      "name": "playthrough-buried-granary-v1.webp",
+      "bytes": 24588,
+      "sha256": "d87b17c0fe626f7eae06c091ec1c9d7cb37882d4410d4a7744f3523c8c345402"
+    },
+    {
+      "name": "playthrough-cave-bear-shelter-v1.webp",
+      "bytes": 26148,
+      "sha256": "d6014d94baaf645c5da9c49bf89a5be41dbef741572edd14f2289069bd82945b"
+    },
+    {
+      "name": "playthrough-cave-mouth-lair-v1.webp",
+      "bytes": 34036,
+      "sha256": "a289bc3ee77b82813647b74946e04ccdf42bcccab461254c9dbd398dfd9932ca"
+    },
+    {
+      "name": "playthrough-cave-troll-shelter-v1.webp",
+      "bytes": 23694,
+      "sha256": "75de471b00e2136a949924b5204bbfbf0e4a0840a5430d6bfb3603819a4be725"
+    },
+    {
+      "name": "playthrough-centaur-territory-camp-v1.webp",
+      "bytes": 19640,
+      "sha256": "0bcdfbf68b506b7587f65c8a6c8fc31fb011c9d94d089065cafff438e04f44a7"
+    },
+    {
+      "name": "playthrough-clay-deposit-v1.webp",
+      "bytes": 30382,
+      "sha256": "097e2128e83830448ba95c595265ad1d0ef90b144a58c6930a7faf4c28ca65af"
+    },
+    {
+      "name": "playthrough-clear-quartz-crystal-pocket-v1.webp",
+      "bytes": 34034,
+      "sha256": "0cc104c5c19e72bfdc73659a881d040db5853c60e162faa3c4b406586eb6581c"
+    },
+    {
+      "name": "playthrough-coast-v1.webp",
+      "bytes": 19428,
+      "sha256": "854a5341baae2e144d06920ffa54e9a7071df9cdd3b5382e881b96b6e344719d"
+    },
+    {
+      "name": "playthrough-coastal-cliff-dune-v1.webp",
+      "bytes": 15620,
+      "sha256": "d5ea56082884fd2bb458a7a27c127c9c152b62d483810421b1af4f04b7c73ea0"
+    },
+    {
+      "name": "playthrough-collapsed-causeway-v1.webp",
+      "bytes": 18614,
+      "sha256": "50905f5ed0adf13d62126e718574ff25d9711c60fd94944328fa1ad82bbd2ceb"
+    },
+    {
+      "name": "playthrough-copper-seam-v1.webp",
+      "bytes": 40412,
+      "sha256": "1d6248aec67b7eff1f2064c4dcabe7afc3312798a5cd0406bba587fce61a4b4e"
+    },
+    {
+      "name": "playthrough-crayfish-stony-shallows-v1.webp",
+      "bytes": 36992,
+      "sha256": "6ebb7fe910937c417ac1c72fc7ff8e64fc5be0196113f851dbd9ce6b1890a41e"
+    },
+    {
+      "name": "playthrough-cricket-night-meadow-v1.webp",
+      "bytes": 7976,
+      "sha256": "84461c873828afef7c34ae1274cb8a55a8a795de1cb8f70b019dffca4400fd44"
+    },
+    {
+      "name": "playthrough-crocodilian-river-ambush-bank-v1.webp",
+      "bytes": 16470,
+      "sha256": "12592857e287b68d4c30af33c98db969e8da936a492a213ce5aef8333a0f47c7"
+    },
+    {
+      "name": "playthrough-deep-peat-bog-v1.webp",
+      "bytes": 13782,
+      "sha256": "6ed2556a9e1de3b53bbecdb25486aeda39272c9d43163d044a2d448ee21277fe"
+    },
+    {
+      "name": "playthrough-deep-slow-river-pool-v1.webp",
+      "bytes": 13740,
+      "sha256": "37fa05c914bf7965e69992422ce07017589aceb2b7709775e380544eeea69e49"
+    },
+    {
+      "name": "playthrough-deepwater-maw-territory-v1.webp",
+      "bytes": 16850,
+      "sha256": "5c9fc9237254eb042d532b35de07ebd90b43af3028ed92db2d8d83b61fae0d98"
+    },
+    {
+      "name": "playthrough-deer-range-v1.webp",
+      "bytes": 29254,
+      "sha256": "6ab091fb592b0974466bdfff2f531631626e55ef025d18b4af56c040f7327a70"
+    },
+    {
+      "name": "playthrough-dense-forest-v1.webp",
+      "bytes": 24070,
+      "sha256": "74c1ae8f548d8ad289857ed2634dfe9d4bf0a49fab6b19ff4bf565d54efc8ff6"
+    },
+    {
+      "name": "playthrough-dire-wolf-pack-ground-v1.webp",
+      "bytes": 18134,
+      "sha256": "a868a5460e8c0a3e36f3645dcc1e925b276cddc27c4df0fb2325696a818c4bd7"
+    },
+    {
+      "name": "playthrough-domestication-paddock-v1.webp",
+      "bytes": 27298,
+      "sha256": "abca8e7f91f88ab71f1ac9d08d0f961d9924ab956eaa5a8f439c9722455be9df"
+    },
+    {
+      "name": "playthrough-dry-scrub-v1.webp",
+      "bytes": 33036,
+      "sha256": "57a8f239a27e82c70791f0705f05b1c4a1cd45f26f0a5bc0e5460267280d2ccc"
+    },
+    {
+      "name": "playthrough-dusk-prowler-territory-v1.webp",
+      "bytes": 12324,
+      "sha256": "68070cb57e68cc81cbc9fd437933a13a05a788972cdff7031d0a9edaf4b69a90"
+    },
+    {
+      "name": "playthrough-earthworm-rich-forest-soil-v1.webp",
+      "bytes": 8262,
+      "sha256": "882441f580dcfeb3b7370541d8897a38d1dbfc65c4dd6b9510eb9b9d1096cdb3"
+    },
+    {
+      "name": "playthrough-edible-root-patch-v1.webp",
+      "bytes": 32642,
+      "sha256": "80d985d996c6ae77c250dab936ee783fbb1ccd88cb3af89e3d752f04421d360b"
+    },
+    {
+      "name": "playthrough-elk-range-v1.webp",
+      "bytes": 26132,
+      "sha256": "426c3713d26860e848170f4c8b19a08323842cb7fbb3dde1a3dacb8d9584f87f"
+    },
+    {
+      "name": "playthrough-estuary-v1.webp",
+      "bytes": 22172,
+      "sha256": "7c12d417cb5531e0a711382ed6b9fd0ba6ffd93d0abe131d7063c1ac1c1eb3b1"
+    },
+    {
+      "name": "playthrough-fallen-city-exterior-v1.webp",
+      "bytes": 26964,
+      "sha256": "76817350546b162ec5f196152fdd3e1c45dac571b2a7310ecbc74c4f36ec38ff"
+    },
+    {
+      "name": "playthrough-fen-siren-pool-v1.webp",
+      "bytes": 18768,
+      "sha256": "b4f3241a2a283152fe5be42b7449e651c6487f9ca20888bf892f4fccfd837e8e"
+    },
+    {
+      "name": "playthrough-fibre-grassland-v1.webp",
+      "bytes": 28198,
+      "sha256": "aa78fea783fe004badd3c18d104a6cdfa43ea776bd5372403656eb6b42edf5d2"
+    },
+    {
+      "name": "playthrough-flint-chert-field-v1.webp",
+      "bytes": 31048,
+      "sha256": "2862abac263bf33ce0cd1917b33d2ff301d2ea32a6100086175a7139b72452a8"
+    },
+    {
+      "name": "playthrough-flooded-archive-v1.webp",
+      "bytes": 15272,
+      "sha256": "4d457e8816a4b942fe046d7e5d1d0651a4235cc46f19b0991787ffa6f3b76e52"
+    },
+    {
+      "name": "playthrough-forest-ant-mound-colony-v1.webp",
+      "bytes": 31332,
+      "sha256": "784c59f969651c6d36043d66b329e9d0c3e0c4a99794d5e5cfa411765b5c0282"
+    },
+    {
+      "name": "playthrough-forest-grassland-ecotone-v1.webp",
+      "bytes": 30442,
+      "sha256": "56dcff0816b96984c24c65c8cc8bcdddc42ba15b0b7a24088a3b2049512093c2"
+    },
+    {
+      "name": "playthrough-forest-highland-foothill-v1.webp",
+      "bytes": 28638,
+      "sha256": "eb564d7da5f30708053e31045a2d26630a9fc2164ad340d683813ebd4213a4d9"
+    },
+    {
+      "name": "playthrough-forest-lakebank-v1.webp",
+      "bytes": 23964,
+      "sha256": "615f82743ce2a8bd0dbd08ba43a04018f729b69c492995cffd2e7359555e59a1"
+    },
+    {
+      "name": "playthrough-forest-rat-groundbird-edge-v1.webp",
+      "bytes": 39088,
+      "sha256": "277670d942a6a07d6fe4266a1b6ebb918a824b316f0fc59ac443a31cd11f4fb5"
+    },
+    {
+      "name": "playthrough-forest-spider-den-v1.webp",
+      "bytes": 26970,
+      "sha256": "72bd2978e1514b84bf5b2e041cf8417d5141203dc83dd47d5429085ce8610e68"
+    },
+    {
+      "name": "playthrough-forest-v1.webp",
+      "bytes": 26990,
+      "sha256": "959beb8a264850c1c20542c138fa6543125d67d36bbe9000cb4932e1eb95a0e3"
+    },
+    {
+      "name": "playthrough-forest-wetland-ecotone-v1.webp",
+      "bytes": 30152,
+      "sha256": "1d28a2affda81c57cb8c7b9dbaa2eafce84b3679206f82d01ca9e7c397a05562"
+    },
+    {
+      "name": "playthrough-fox-earth-v1.webp",
+      "bytes": 30882,
+      "sha256": "9a83f4eae4159934638f771895afeedfbff9165cb9ed35c9c6836fab7013965e"
+    },
+    {
+      "name": "playthrough-giant-hornet-queen-nest-v1.webp",
+      "bytes": 21668,
+      "sha256": "a0c651452ccfd741c36c928abe314c209d6d0326c14183d3e0ee68020211bed3"
+    },
+    {
+      "name": "playthrough-glasswing-roost-v1.webp",
+      "bytes": 22376,
+      "sha256": "fa56b764e52c72f5be1e19493220efed79acb834756ac53f9ce8f5a3bb501621"
+    },
+    {
+      "name": "playthrough-gloom-moth-colony-v1.webp",
+      "bytes": 12602,
+      "sha256": "d185244b22110f172b0a0f8faa8dfc909438ad7c69e88f8eb9e0369c04b55e8f"
+    },
+    {
+      "name": "playthrough-golden-jackal-scrub-territory-v1.webp",
+      "bytes": 37882,
+      "sha256": "9ba2cb76abc2d7f5c0615b8c7d183a3a88761d3d8f06a75aa18f06375780454b"
+    },
+    {
+      "name": "playthrough-gopher-colony-v1.webp",
+      "bytes": 26268,
+      "sha256": "ee3b15cea650f50faee32bc7157582e803a0a19fdc3607575cda862b2112b645"
+    },
+    {
+      "name": "playthrough-grassland-coastal-dune-v1.webp",
+      "bytes": 25230,
+      "sha256": "3007ca341541c4de0d2568dc9feed1cb6bca94ce11f3e69eb1c346fabef3d38d"
+    },
+    {
+      "name": "playthrough-grassland-insect-colony-v1.webp",
+      "bytes": 25852,
+      "sha256": "82edac06a3386fde72f88bf007638f824de0316a35deb80c3d69c2cecc0ec17c"
+    },
+    {
+      "name": "playthrough-grassland-wetland-ecotone-v1.webp",
+      "bytes": 25126,
+      "sha256": "12b45ccdf31eb56a67d2fb15b83226169977456ef0320e572de56d361342bdf0"
+    },
+    {
+      "name": "playthrough-harpy-cliff-territory-v1.webp",
+      "bytes": 23198,
+      "sha256": "7eb7997e12895ac851546c5ef31c668d2225fade9264a2162399c9f391894674"
+    },
+    {
+      "name": "playthrough-herd-migration-corridor-v1.webp",
+      "bytes": 22612,
+      "sha256": "d2fc0991aec8a739bc65068e164835003fce9e0f452fcd4f1fb61760b1ac5b26"
+    },
+    {
+      "name": "playthrough-highland-bilberry-juniper-heath-v1.webp",
+      "bytes": 29720,
+      "sha256": "ba18717f5725c2b5318231320ceb57f5db005b3950dac040e6b8c791b4ac5175"
+    },
+    {
+      "name": "playthrough-highland-mountain-snowline-v1.webp",
+      "bytes": 25344,
+      "sha256": "ddae500f4216a9c389890e62433a05a80df7fa4d58844a7439a0b537d87dd70f"
+    },
+    {
+      "name": "playthrough-highland-tarn-v1.webp",
+      "bytes": 30142,
+      "sha256": "cfcfe7232bb2d976c250eb44427a0e0c95d7670ada7857f9070bdf3dd37c827b"
+    },
+    {
+      "name": "playthrough-highland-v1.webp",
+      "bytes": 28440,
+      "sha256": "6bd9bd037149ecc662197f444e64e86d4406d1ecb3a4bcb13a1db14f448d4554"
+    },
+    {
+      "name": "playthrough-iron-pyrite-exposure-v1.webp",
+      "bytes": 35164,
+      "sha256": "12d87adda4f017d81a4fd75fb89c9ab9781bead2bbeaca57a7956a379df36127"
+    },
+    {
+      "name": "playthrough-iron-vein-v1.webp",
+      "bytes": 31550,
+      "sha256": "8ad705032a161788d6023316ea5166204cbd17a8e120381df104df8f5571ae4b"
+    },
+    {
+      "name": "playthrough-karst-cave-interior-v1.webp",
+      "bytes": 20552,
+      "sha256": "e0e3938a92da3421340f93b9520b0902af868eae915ae7fae5ea4b1090cdce71"
+    },
+    {
+      "name": "playthrough-karst-cave-v1.webp",
+      "bytes": 24500,
+      "sha256": "3af582f2523abefd01ac75848ae50bf202613f7fc6bb713811d983867b8e60d1"
+    },
+    {
+      "name": "playthrough-limestone-lime-outcrop-v1.webp",
+      "bytes": 36840,
+      "sha256": "d15d497e7f17232da089d77381c1223f94689dab40b4395174c2cd889c0b62fe"
+    },
+    {
+      "name": "playthrough-locust-damaged-grassland-v1.webp",
+      "bytes": 26304,
+      "sha256": "f3d06dd41eb089f0dfe2376fc80c29e996b73d7361ff6a2f884a4813f1862a80"
+    },
+    {
+      "name": "playthrough-marsh-island-v1.webp",
+      "bytes": 19694,
+      "sha256": "9b88b06867abbd98db0649af3e187b9a3fc56ee5c4bbcf5ad9e03d93609f0a1a"
+    },
+    {
+      "name": "playthrough-mire-hydra-nest-v1.webp",
+      "bytes": 19372,
+      "sha256": "04c0b10f3c92a190fd09f797c61ba0c53f4ca8bf154a92c9caa0395b4e2560a5"
+    },
+    {
+      "name": "playthrough-mountain-crag-v1.webp",
+      "bytes": 26472,
+      "sha256": "5cee3c53c1676fd9c14530303efea7a503c10f0b72561ce9396152516bf10272"
+    },
+    {
+      "name": "playthrough-mushroom-hollow-v1.webp",
+      "bytes": 20362,
+      "sha256": "406614654a0a1ab568410cbb354ae79f83283763dd2678bf8fc47c0d107ae33c"
+    },
+    {
+      "name": "playthrough-native-settlement-edge-v1.webp",
+      "bytes": 31094,
+      "sha256": "eecfa170f79edab46183216d793fef83b83c251d4b1fc91e35e2bdb8e9277f4f"
+    },
+    {
+      "name": "playthrough-nocturnal-firefly-marsh-v1.webp",
+      "bytes": 12078,
+      "sha256": "1f0f06167239eabbf916e1cb4d109ee7c6cb80856def491d51a410307e542a6e"
+    },
+    {
+      "name": "playthrough-nocturnal-owl-woodland-v1.webp",
+      "bytes": 13122,
+      "sha256": "d18142576406c22eec84d9966193999fd5685d56abfdb426ba30a29acc6af2c6"
+    },
+    {
+      "name": "playthrough-obsidian-field-v1.webp",
+      "bytes": 25182,
+      "sha256": "4fd28f97e95306cd9342b6b5c25a4251a3ba5951206861b528598835abb72f11"
+    },
+    {
+      "name": "playthrough-ochre-pigment-earth-bank-v1.webp",
+      "bytes": 31590,
+      "sha256": "160ae00f40ce99a44ccaad4ea0d504c80ddf38c9a29610f7339c6644933c97df"
+    },
+    {
+      "name": "playthrough-old-growth-timber-v1.webp",
+      "bytes": 30006,
+      "sha256": "c8739451843ef3aeb8b0cfc9dedf513b669007fbe13bc4d5a06e19e23c1e8916"
+    },
+    {
+      "name": "playthrough-open-lakeshore-v1.webp",
+      "bytes": 17436,
+      "sha256": "f7e1d6b5ae7b6eee079ecc8f00448c13b882473c66274f6fe7cbdf8e5dddd54a"
+    },
+    {
+      "name": "playthrough-open-ocean-v1.webp",
+      "bytes": 14126,
+      "sha256": "4e430830f2227cb7c30947e43fc7132f7e62eab290e4e1af8f26723734f2b6fb"
+    },
+    {
+      "name": "playthrough-ordinary-hornet-nest-v1.webp",
+      "bytes": 25006,
+      "sha256": "049bd2fdde5f776660ced7b918113989e2e88370c0c02ef7000d197c8862aa66"
+    },
+    {
+      "name": "playthrough-otter-waterway-v1.webp",
+      "bytes": 30870,
+      "sha256": "736e52e0562bcf06596bc9c6e92fcaa750db34260db885f3a2f3cbc7f1bd89b7"
+    },
+    {
+      "name": "playthrough-overgrown-watchtower-v1.webp",
+      "bytes": 26766,
+      "sha256": "066a053a5cd84782203e498e659c479713a54546ebe770b95b519255bc6ab1e5"
+    },
+    {
+      "name": "playthrough-placer-gold-gravel-bar-v1.webp",
+      "bytes": 25960,
+      "sha256": "fe139125711fc44c56a1070e83c2f0183f7cd0bbca0dcd41113b20703b0e6fd1"
+    },
+    {
+      "name": "playthrough-plains-highland-foothill-v1.webp",
+      "bytes": 25540,
+      "sha256": "c8684d2b24d31d3e14da5931d7d6de7991b844ff9963f2e7b21b1cf5c39a5ccb"
+    },
+    {
+      "name": "playthrough-plains-v1.webp",
+      "bytes": 20806,
+      "sha256": "651aaec12e4589628ac2bd6cc8603cdd85ef55a1b89ef1c20f29eb42fd7e9df3"
+    },
+    {
+      "name": "playthrough-precision-tool-stone-exposure-v1.webp",
+      "bytes": 35660,
+      "sha256": "6a57f6506bd5a95980e75f53776ea9295b9c7cb1466f134d7affc4d14e6a7dac"
+    },
+    {
+      "name": "playthrough-pumice-basalt-volcanic-scree-v1.webp",
+      "bytes": 33372,
+      "sha256": "cd61dc958aa185de850a2f72a3527e58c568676dbc656a12f9e08828e3ff8870"
+    },
+    {
+      "name": "playthrough-quarry-v1.webp",
+      "bytes": 37280,
+      "sha256": "e73dfb64dc906eb57f1b547aebeb3e4531966f043070b1b37cd3e64bc09c1659"
+    },
+    {
+      "name": "playthrough-raptor-cliff-nesting-range-v1.webp",
+      "bytes": 23588,
+      "sha256": "3c4318288488d9ce0481206b413d7ce5acefd0c6a8777892df8707c9df894da5"
+    },
+    {
+      "name": "playthrough-raven-scavenging-range-v1.webp",
+      "bytes": 19402,
+      "sha256": "7f11e3251f34fab7b570878f5b27c119f849b2d98e8e5cf4ac5b18b2cd7bb0c7"
+    },
+    {
+      "name": "playthrough-reed-root-marsh-v1.webp",
+      "bytes": 26780,
+      "sha256": "ce4b9ac5da50d5253385bc6fa3057205fad84fffbdd13d9c52e58a18fd8dedca"
+    },
+    {
+      "name": "playthrough-reedkin-river-isle-settlement-v1.webp",
+      "bytes": 22212,
+      "sha256": "935a58668b130c657ff343640ae5e3e077a9eafea84f6b0243a28dfa487224bc"
+    },
+    {
+      "name": "playthrough-refractory-clay-bed-v1.webp",
+      "bytes": 37240,
+      "sha256": "0212e99fca71d360463373b7569af535b6167995a71887f80fa4220117561f2f"
+    },
+    {
+      "name": "playthrough-reindeer-highland-range-v1.webp",
+      "bytes": 24800,
+      "sha256": "ceb2bde650a986b2a16ae2a40182914e338facf09f9a0ad862ad0897865df5a5"
+    },
+    {
+      "name": "playthrough-reptile-basking-heath-v1.webp",
+      "bytes": 24952,
+      "sha256": "d2dce6e4047b5b29d547790ce306150b0b0042e52c232c2e69ad6f00c55ad0d8"
+    },
+    {
+      "name": "playthrough-ridge-stalker-ambush-ground-v1.webp",
+      "bytes": 21848,
+      "sha256": "d26de4b4ac252bab586a9ae30f0d3f9fb790dc06bbe6ebf5474d929be781578d"
+    },
+    {
+      "name": "playthrough-river-floodplain-v1.webp",
+      "bytes": 19976,
+      "sha256": "54e851a0a38b7a90a07a483d9241be1e38b3cfc94d0869e01a189e2db7277f1a"
+    },
+    {
+      "name": "playthrough-river-ford-v1.webp",
+      "bytes": 25338,
+      "sha256": "1e4722d3a4eeec77ea366185d0447aa61c124476020af7fca143e6b10d8c73b4"
+    },
+    {
+      "name": "playthrough-river-turtle-basking-bank-v1.webp",
+      "bytes": 34688,
+      "sha256": "cfb1b43a4c2c5fd186bde6eba3e2c69e657e31d649eff3eed8c78c3d6e90ef1d"
+    },
+    {
+      "name": "playthrough-roc-highland-eyrie-v1.webp",
+      "bytes": 25452,
+      "sha256": "e78117c10aecd6620a7b5c5c243e33ac5ac8a4e648396f309f5be68e2a1bda7c"
+    },
+    {
+      "name": "playthrough-rock-salt-exposure-v1.webp",
+      "bytes": 38746,
+      "sha256": "83643d21b28316c7e3e7d289735d235e3c7ee18030cdc3e69f53f77956a64826"
+    },
+    {
+      "name": "playthrough-rounded-hammerstone-cobble-bar-v1.webp",
+      "bytes": 30510,
+      "sha256": "b519af6bf7cf619300edce98633bd9ce5cffb6280910f6ecf4a2c9c14afc863a"
+    },
+    {
+      "name": "playthrough-ruin-archive-interior-v1.webp",
+      "bytes": 17574,
+      "sha256": "2ce06b029f6f8fb081421a765e00e706cb083aa6c518afebbacb5f59c9051333"
+    },
+    {
+      "name": "playthrough-salt-marsh-v1.webp",
+      "bytes": 29610,
+      "sha256": "2a71a720e6bf61c81eff4501931e304e3108a3fc659bcfbf75897980daa93fab"
+    },
+    {
+      "name": "playthrough-sandstone-abrasive-outcrop-v1.webp",
+      "bytes": 34958,
+      "sha256": "7c8e22c22fcd11b5d96da1272a96aef5f6ae123eac75756263cbe16857889149"
+    },
+    {
+      "name": "playthrough-seabird-island-colony-v1.webp",
+      "bytes": 21210,
+      "sha256": "724bcabee60e94fd660dcf7eb7651673feac3eb5be6503fa172d4a34362dcdd5"
+    },
+    {
+      "name": "playthrough-shell-beach-v1.webp",
+      "bytes": 22054,
+      "sha256": "4c8891e264d4b24a348b71b989b6dfa827ff3b3d54dc39d55d594babf92a39a6"
+    },
+    {
+      "name": "playthrough-shelter-grove-v1.webp",
+      "bytes": 24608,
+      "sha256": "e4845e5efe75f9e7af9471f57e22a8d2b65002852f61b91b566742062adb0571"
+    },
+    {
+      "name": "playthrough-sheltered-lake-reed-fishery-v1.webp",
+      "bytes": 23282,
+      "sha256": "d1571587e64c5f8fc2470261c7d6745165b6ffd067d95a3ef5d971a657901529"
+    },
+    {
+      "name": "playthrough-silk-moth-woodland-colony-v1.webp",
+      "bytes": 32008,
+      "sha256": "6d98fac3cd19994d67816ad396296ef656d397816bdf266f04da05dd5ba1e387"
+    },
+    {
+      "name": "playthrough-silver-lead-exposure-v1.webp",
+      "bytes": 37546,
+      "sha256": "6d495432ace3af6f772a97c15b271212f6be4a8fafca00ff9b565bb171795511"
+    },
+    {
+      "name": "playthrough-soapstone-outcrop-v1.webp",
+      "bytes": 32218,
+      "sha256": "2ba09ca7fe9019de922f5bd6f9f1d11bfd525b0cf06a3e2351ca4f41ead29647"
+    },
+    {
+      "name": "playthrough-squirrel-canopy-range-v1.webp",
+      "bytes": 46628,
+      "sha256": "92a5b88d35d9521e3c379acd86b8ea3b1900a69f02de64c3975fb69c4f533d73"
+    },
+    {
+      "name": "playthrough-stillwater-pike-weed-bed-v1.webp",
+      "bytes": 26906,
+      "sha256": "17bfd64c8c01df57993a0432f463fbd35f7063feccd4fcc93fde12771c4593c1"
+    },
+    {
+      "name": "playthrough-stream-v1.webp",
+      "bytes": 28462,
+      "sha256": "d6388a873efac558c24a6b2d914115b7bcebd23734c5e6f555a0f67f0cfd825f"
+    },
+    {
+      "name": "playthrough-sulphur-deposit-v1.webp",
+      "bytes": 27968,
+      "sha256": "54c58b2b50e4a44d17c5b48d8485883a98ad21e62303d5c778dd23bc6d8454c2"
+    },
+    {
+      "name": "playthrough-sunken-shrine-v1.webp",
+      "bytes": 12770,
+      "sha256": "cb4e45df5324f616b98b83949f61a2dc7bff5cd4473cfacb3b2088409fa1453e"
+    },
+    {
+      "name": "playthrough-thornback-wallow-v1.webp",
+      "bytes": 23560,
+      "sha256": "24b03fde45b4c8cece79f49280afe912ee9ba5841ddcce820bc58dffad2f43ef"
+    },
+    {
+      "name": "playthrough-tidal-flat-v1.webp",
+      "bytes": 18224,
+      "sha256": "881320983ae3c71231becc7b585f16a10ae5e67c80b31828128035aaa59073c8"
+    },
+    {
+      "name": "playthrough-tin-exposure-v1.webp",
+      "bytes": 33380,
+      "sha256": "b4e7abe96721dfeacff706405f95eb230b5787b4bd1a040f91a2f851e71c488a"
+    },
+    {
+      "name": "playthrough-trout-spawning-run-v1.webp",
+      "bytes": 38444,
+      "sha256": "05a981b58f855c1fcc09a1a236ce039898a1190f3849cbe89c8c89c525c51e58"
+    },
+    {
+      "name": "playthrough-undercut-riverbank-catfish-eel-v2.webp",
+      "bytes": 21234,
+      "sha256": "e49fbe6771620672ab44b5b593811ba53feb9e4dcd207842f5e1037a04769c1f"
+    },
+    {
+      "name": "playthrough-underground-karst-stream-v1.webp",
+      "bytes": 20764,
+      "sha256": "67c01c286cca34001af884f69f751f1a39f6508e105d80e8845285b1c7703f0a"
+    },
+    {
+      "name": "playthrough-warren-ground-v1.webp",
+      "bytes": 24886,
+      "sha256": "51712be53ed977cb77435701d471afd091143839a75099761f64a3182a127520"
+    },
+    {
+      "name": "playthrough-water-lily-bulrush-pond-v1.webp",
+      "bytes": 28706,
+      "sha256": "77ace25166063cf6aa971ca530da12e1ed67fdc46009a0af3ccfda9d82ea9965"
+    },
+    {
+      "name": "playthrough-waterfowl-nesting-ground-v1.webp",
+      "bytes": 34218,
+      "sha256": "4c1bed63c4f76587e7318742731a02684bf3d100aa44f818478bd698851cd027"
+    },
+    {
+      "name": "playthrough-wetland-v1.webp",
+      "bytes": 17762,
+      "sha256": "d40e604676b5a66e83a03653277b44f950d5060f2248abcf4644f3110363a84d"
+    },
+    {
+      "name": "playthrough-wetland-willow-carr-v1.webp",
+      "bytes": 29530,
+      "sha256": "5e75ffc3784cf5535346c7187476f396bbfb81a9d6fea362669b1bfee0860921"
+    },
+    {
+      "name": "playthrough-wild-fibre-meadow-v1.webp",
+      "bytes": 30128,
+      "sha256": "e4e43fc7a2b9693db0a6369752bac52f275e7cd3512e2ea21d3af822362bb9f6"
+    },
+    {
+      "name": "playthrough-wild-grain-seed-grass-stand-v1.webp",
+      "bytes": 36818,
+      "sha256": "5f907f874d7fb4f66a4266898bf94ac79ae46c6ca106adc8debc748c6a027958"
+    },
+    {
+      "name": "playthrough-wild-herb-grove-v1.webp",
+      "bytes": 35238,
+      "sha256": "85937ea8e661a14d45f24e35a14293801fc288f4d640ee46ad77149aee6ae90b"
+    },
+    {
+      "name": "playthrough-wild-honeybee-tree-hive-v1.webp",
+      "bytes": 27192,
+      "sha256": "d23f78d677219b3fb000333a7f97d4d1bb3f7067f635144cdc99476047f3727f"
+    },
+    {
+      "name": "playthrough-wild-mast-nut-grove-v1.webp",
+      "bytes": 36134,
+      "sha256": "c3e45fdbddef6fd51b222834e30c06062c4569abdafa3d3d621b5571ffb9fb34"
+    },
+    {
+      "name": "playthrough-wild-water-buffalo-range-v1.webp",
+      "bytes": 19362,
+      "sha256": "c37a2055f2960a0bc99ab275cbfb2b53e43050930870707407b6777297c776cc"
+    },
+    {
+      "name": "playthrough-wolverine-talus-territory-v1.webp",
+      "bytes": 31868,
+      "sha256": "b47c66c9eea4973a75c49a0f6a6259afab8d0a56329c5c5af67e1749bfac5fbd"
+    },
+    {
+      "name": "playthrough-wooded-riverbank-v1.webp",
+      "bytes": 30592,
+      "sha256": "f76429986b1cf0a7860b86c19cdf1e9ffceb878002b2c15f782823800cad7347"
+    },
+    {
+      "name": "playthrough-woodland-mesopredator-territory-v1.webp",
+      "bytes": 24548,
+      "sha256": "2d46f32c3dfd0c0ca36580f6dcacbb7b60cd70e6d9503438f5320f213ea12206"
+    },
+    {
+      "name": "playthrough-woodland-spring-v1.webp",
+      "bytes": 32536,
+      "sha256": "527ea27aa3f457e290eef591c5565d1249d82d9b1e714005d9cdf5e0ba1c498b"
+    },
+    {
+      "name": "playthrough-wyvern-roost-v1.webp",
+      "bytes": 16804,
+      "sha256": "6f58d9e2837eb6af54e3364aed3ec9c4c74641a603886a32f62160fe112da163"
+    }
+  ]
+}

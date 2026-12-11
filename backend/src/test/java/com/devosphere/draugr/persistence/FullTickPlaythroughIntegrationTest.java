@@ -1,5 +1,6 @@
 package com.devosphere.draugr.persistence;
 
+import com.devosphere.draugr.testsupport.DraugrDatabase;
 import com.devosphere.draugr.action.ChronicleActionService;
 import com.devosphere.draugr.audit.PersistentStateAuditor;
 import com.devosphere.draugr.chronicle.ChroniclePhysiologyService;
@@ -9,9 +10,8 @@ import com.devosphere.draugr.literature.LiteratureService;
 import com.devosphere.draugr.simulation.SimulationTickService;
 import com.devosphere.draugr.world.genesis.WorldEcologyGenesisService;
 import com.devosphere.draugr.world.genesis.WorldGenesisService;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -21,8 +21,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -58,24 +56,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class FullTickPlaythroughIntegrationTest {
 
-    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
     @BeforeAll
-    static void startDatabase() {
-        Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable(), "Docker is required for the full-tick integration test");
-        System.setProperty("java.awt.headless", "true");
-        postgres.start();
-    }
-
-    @AfterAll
-    static void stopDatabase() { if (postgres.isRunning()) postgres.stop(); }
+    static void startDatabase() { DraugrDatabase.start(); }
 
     @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
+    static void datasource(DynamicPropertyRegistry registry) { DraugrDatabase.register(registry); }
 
     @Autowired WorldGenesisService worldGenesis;
     @Autowired WorldEcologyGenesisService ecology;
@@ -90,6 +75,27 @@ class FullTickPlaythroughIntegrationTest {
 
     private UUID livingChronicle() { return chronicles.active().id(); }
     private Instant simNow() { return ticks.current().simulatedAt(); }
+
+    /**
+     * These ordered scenarios share one chronicle and never feed or water it, so the simulated
+     * clock's steady march would otherwise dehydrate/starve it to death before the later persistence
+     * paths (@Order 6 wildlife kill, then the deliberate @Order 7 death) can run on a living body.
+     * Top the shared life back up at the start of each scenario so every write path is exercised on a
+     * living chronicle. This resets levels only, never the metabolic clock (the #16 regression at
+     * @Order 8 depends on that), it no-ops once the chronicle is dead so the death/rebirth flow stands,
+     * and @Order 7 forces its own lethal condition after this runs.
+     */
+    @BeforeEach
+    void sustainLivingChronicleAcrossOrderedScenarios() {
+        ChronicleService.ChronicleSummary active = chronicles.active();
+        if (active != null)
+            // Reset the metabolic clock to now alongside the levels: without it, the first physiology pass
+            // of a scenario reads the whole accumulated simulated gap as elapsed and starves the chronicle
+            // in a single step. Touches only the living chronicle, so the #16 rebirth check at @Order 8 stands.
+            jdbc.update("UPDATE chronicle_physiology SET hours_without_food=0, hours_without_water=0, energy_level=85, " +
+                "core_temperature_c=37.0, wetness_level=25, blood_loss_ml=0, injury_severity=0, illness_severity=0, pain_level=0, " +
+                "last_metabolic_update=? WHERE chronicle_id=?", Timestamp.from(simNow()), active.id());
+    }
 
     @Test
     @Order(0)
@@ -190,16 +196,19 @@ class FullTickPlaythroughIntegrationTest {
         UUID chronicle = livingChronicle();
         Instant now = simNow();
         // Provide guaranteed materials directly, then run the real craft path so
-        // createCarriedItem + equip + CRAFTED-transition timestamp binds execute.
+        // createCarriedItem + CRAFTED-transition timestamp binds execute. Crafting yields a CARRIED
+        // item; equipping is a separate explicit action (there is no auto-equip-on-craft — the only
+        // equip() callers are the EQUIP intent and the REST endpoint), so the spear lands in the load.
         items.createCarriedItem(chronicle, "dry_branch", "Dry branch", now, "TEST_SEED");
         items.createCarriedItem(chronicle, "field_stone", "Field stone", now, "TEST_SEED");
         items.createCarriedItem(chronicle, "plant_fiber", "Plant fiber bundle", now, "TEST_SEED");
         PhysicalItemService.ItemView spear = assertDoesNotThrow(() -> items.craftPrimitiveSpear(now), "crafting a spear must not raise a persistence error");
         assertNotNull(spear, "a crafted spear must be returned");
-        Integer equipped = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM equipment_attachment e JOIN item_instance i ON i.object_id=e.item_id WHERE e.chronicle_id=? AND i.item_key='primitive_spear'",
+        Integer carried = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
+                "WHERE w.current_owner_id=? AND i.item_key='primitive_spear' AND w.lifecycle_state='ACTIVE'",
                 Integer.class, chronicle);
-        assertEquals(1, equipped, "the crafted spear must be equipped to the Chronicle");
+        assertEquals(1, carried, "the crafted spear must be carried by the Chronicle (equipping is a separate explicit action)");
     }
 
     @Test
@@ -281,8 +290,17 @@ class FullTickPlaythroughIntegrationTest {
         // whenever a strike lands.
         for (int i = 0; i < 8; i++) {
             final int n = i;
+            // Clear any wound the previous strike drew before the next one: this loop verifies that the
+            // encounter WRITE paths persist cleanly across many outcomes, not that a bare-handed Chronicle
+            // survives eight charges. Without the per-strike reset the injury/blood-loss accumulates and an
+            // unlucky RNG run crosses the lethal threshold partway through, leaving no living Chronicle for
+            // the harvest and cook below (an intermittent 'No living Chronicle exists').
+            jdbc.update("UPDATE chronicle_physiology SET injury_severity=0, blood_loss_ml=0, illness_severity=0 WHERE chronicle_id=?", chronicle);
             assertDoesNotThrow(() -> actions.resolve("I attack the animal, strike " + n), "a wildlife encounter must resolve without a persistence error");
         }
+        // Enter the harvest/cook coverage below on a whole body — the wound the last strike drew is not the
+        // subject of this scenario, and must not carry the Chronicle over the lethal line mid-butchery.
+        jdbc.update("UPDATE chronicle_physiology SET injury_severity=0, blood_loss_ml=0, illness_severity=0 WHERE chronicle_id=?", chronicle);
 
         // Guarantee harvest + cook coverage regardless of combat RNG by seeding a
         // carcass and an active fire at the Chronicle's location.
