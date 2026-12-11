@@ -1198,6 +1198,70 @@ public class ChronicleActionService {
                     : "You heat the stones in the fire and drop them hissing into the " + pot + ", one after another, until the water rolls to a clean boil.";
             }
         }
+        else if (intent == Intent.MELT_SNOW) {
+            // SNOW IS WATER THAT WILL NOT POUR, AND SOMEBODY HAD ALREADY SAID SO (#1127). COLLECT_WATER's own
+            // snow branch tells the player "it has to be melted first, over a fire and in something that can
+            // take the flame", and its comment names BOIL_WATER as the act that would do it "instead of quietly
+            // duplicating" it. BOIL_WATER had never heard of snow. It converts raw water already carried, or
+            // draws from a source in reach, and otherwise answers "You have no water to boil and no source and
+            // vessel to draw and boil it from" -- to a Chronicle standing in winter with a fire going. A
+            // promise made in one branch's prose and kept in none is this codebase's declared-but-ignored
+            // shape, and the player who filed this got the DRINK refusal instead: "no stream, no spring".
+            com.devosphere.draugr.simulation.BiomeClimate.Local air = localClimate(chronicle.location());
+            // No depth of lying snow is modelled anywhere, so this asks the two questions the world CAN
+            // answer: is it coming down now, and is this ground cold enough to have kept what fell. Above
+            // freezing, snow is going to water without anyone's help -- which is why the Chronicle who filed
+            // this, under a clear sky at 6.2C, is told there is none, and told it about SNOW rather than
+            // about streams and springs. An honest refusal naming the real gap was all that run needed.
+            boolean snowLies = "SNOW".equals(air.kind()) || air.temperatureC() <= 0.0;
+            boolean fireproof = items.hasFireproofVessel(chronicle.id());
+            boolean anyVessel = items.hasWaterVessel(chronicle.id());
+            long degrees = Math.round(air.temperatureC());
+            if (!snowLies) {
+                outcome = "FAILED";
+                perception = "There is no snow lying here to melt. Nothing is coming down, and at " + degrees
+                    + "\u00B0C this ground would not keep what fell.";
+            }
+            else if (!fireInReach(chronicle.location())) {
+                outcome = "FAILED";
+                perception = "There is snow enough here to melt, and no fire to melt it over. Snow taken into "
+                    + "the mouth as it is costs the body more warmth than the water is worth.";
+            }
+            else if (!fireproof && !anyVessel) {
+                outcome = "FAILED";
+                perception = "There is snow and there is fire, and nothing to melt it in. Snow banked against "
+                    + "the coals hisses off as steam and leaves you nothing to carry.";
+            }
+            // ON THE FLAME, it melts and goes straight on to a rolling boil, so what comes off it is already
+            // safe: the same water BOIL_WATER produces, by the same reasoning, and named the same way.
+            else if (fireproof) {
+                PhysicalItemService.Filled filled =
+                    items.fillWaterVessels(chronicle.id(), "clean_water", "Boiled water", 2, resolvedAt);
+                int n = filled.measures();
+                outcome = n > 0 ? "SUCCEEDED" : "FAILED";
+                String into = filled.vessel() == null ? "your vessel" : "your " + filled.vessel();
+                perception = n == 0
+                    ? "Your vessels are already brimful; there is nowhere to put meltwater."
+                    : "You pack snow into " + into + " and set it on the fire. It sinks to a fraction of its "
+                      + "bulk as it goes, and you feed in more as it does, until what stands in the bottom "
+                      + "rolls to a boil -- clean, and dearly bought in fuel.";
+            }
+            // BESIDE the fire, in something that cannot take the flame, is what the player actually described.
+            // It melts, and that is all it does: melted snow is raw water, and this says so rather than
+            // quietly promoting it. Less of it, too, because radiant heat is slower than a pot on the coals.
+            else {
+                PhysicalItemService.Filled filled =
+                    items.fillWaterVessels(chronicle.id(), "raw_water", "Raw water", 1, resolvedAt);
+                int n = filled.measures();
+                outcome = n > 0 ? "SUCCEEDED" : "FAILED";
+                String into = filled.vessel() == null ? "your vessel" : "your " + filled.vessel();
+                perception = n == 0
+                    ? "Your vessels are already brimful; there is nowhere to put meltwater."
+                    : "You set " + into + " close in beside the fire and feed snow into it a handful at a "
+                      + "time. It comes slowly, and what you end with is meltwater and nothing more -- raw "
+                      + "still, and better boiled before you trust it.";
+            }
+        }
         else if (intent == Intent.FILTER_WATER) {
             // A fired clay filter clears best; a bare-hand bark-and-charcoal cone (#141) is the first-hours
             // stand-in — either will do to pour raw water through and clarify it.
@@ -5916,7 +5980,14 @@ public class ChronicleActionService {
            // project has deliberately left alone.
            ||((value.contains("sit")||value.contains("stand")||value.contains("stay")||value.contains("rest"))
               &&(value.contains("by the fire")||value.contains("at the fire")||value.contains("near the fire")))
-           ||value.contains("thaw")||value.contains("rub my hands")||value.contains("chafe my hands")
+           // THAWING YOURSELF IS WARMING; THAWING SNOW IS MELTING (#1127). This was a bare `contains("thaw")`,
+           // object-blind, and it claimed `thaw snow over the fire` for WARM_BODY -- the same generic-word
+           // shape as "melt" belonging to render_pitch. So it now asks WHAT is being thawed, and yields only
+           // when the answer is frozen water and no part of the body is named. "Thaw my hands, there is frost
+           // on everything" still warms the body, because the hands are in the sentence.
+           ||(value.contains("thaw")
+              && (!FROZEN_WATER.matcher(value).find() || THAWING_A_BODY.matcher(value).find()))
+           ||value.contains("rub my hands")||value.contains("chafe my hands")
            // STATING THE CONDITION, not asking after it (#37). The body reading answers "am I cold"; a player who
            // types "I am cold" is not asking, they are telling — and that reached nothing. Huddling is the same
            // act in another word.
@@ -5977,6 +6048,19 @@ public class ChronicleActionService {
         // BOILING_WATER reads the verb and its object with whatever stands between them, so collected, raw,
         // river, stored and in-my-cup water are all the same request. The prerequisite refusals are
         // untouched: this only decides whether the sentence is understood, never whether it can be done.
+        // MELTING SNOW IS NOT DRINKING (#1127). `Melt clean snow beside the fire for drinking water` was
+        // answered "there is no water here fit to drink -- no stream, no spring, only dry ground that gives
+        // nothing back". classifyLegacy returns DRINK for the bare substring "drink", and "drinking water"
+        // contains it. The player had named the method (melt), the material (snow) and the heat (the fire);
+        // only the PURPOSE mentioned drinking. A purpose clause does not choose the act -- the same lesson
+        // #889 learned on "fashion a drinking-vessel cradle" and #1053 on "using my stone knife": ask WHERE
+        // the word sits, not whether it is present.
+        //
+        // Bounded by a frozen material, so melting metal stays the process matcher's work: `melt down the
+        // copper` and `melt the bronze` are recipes, and render_pitch answers to a bare `melt`. Heating and
+        // boiling count here too, because you cannot boil snow without melting it first, and the melt below
+        // carries straight on to a boil when the vessel can take the flame.
+        if (FROZEN_WATER.matcher(value).find() && MELTING_IT.matcher(value).find()) return Intent.MELT_SNOW;
         if(BOILING_WATER.matcher(value).find()||BOILING_WHAT_WAS_JUST_COLLECTED.matcher(value).find()
            ||value.contains("boil water")||value.contains("boil the water")||value.contains("boil some water")||value.contains("heat water to a boil")||value.contains("boil it to make it safe")
            ||((value.contains("heat")||value.contains("warm"))
@@ -7926,6 +8010,15 @@ public class ChronicleActionService {
     private static final java.util.regex.Pattern SHAPING_A_NEW_THING = java.util.regex.Pattern.compile(
             "(?<!\\w)(?:fashion|fashions|fashioning|whittle|whittles|whittling)(?!\\w)"
           + "|(?<!\\w)(?:shape|shapes|shaping)\\s+(?:a|an)\\s+(?!(?:new\\s+|fresh\\s+|keen\\s+|sharp\\s+)?(?:edge|point|bevel)(?!\\w))");
+    /** Water the world is holding as a solid (#1127). Word-bounded, so "slice", "spice" and "frostbite" are not ice and frost. */
+    private static final java.util.regex.Pattern FROZEN_WATER = java.util.regex.Pattern.compile(
+            "(?<!\\w)(snow|snowfall|snowdrift|snowdrifts|snowbank|snowbanks|snowpack|ice|icicle|icicles|sleet|hail|rime|frost)(?!\\w)");
+    /** A part of the body, so that thawing one is warming it rather than melting it for water (#1127). */
+    private static final java.util.regex.Pattern THAWING_A_BODY = java.util.regex.Pattern.compile(
+            "(?<!\\w)(hand|hands|feet|foot|finger|fingers|toe|toes|face|ear|ears|limb|limbs|bone|bones)(?!\\w)");
+    /** Putting heat to it. Melting and thawing plainly; boiling and heating because snow must melt on the way. */
+    private static final java.util.regex.Pattern MELTING_IT = java.util.regex.Pattern.compile(
+            "(?<!\\w)(melt|melts|melting|melted|thaw|thaws|thawing|thawed|boil|boils|boiling|boiled|heat|heats|heating|heated|warm|warms|warming|warmed)(?!\\w)");
     private static final java.util.regex.Pattern MAKING_SOMETHING = java.util.regex.Pattern.compile(
             "(?<!\\w)(make|makes|making|build|builds|building|craft|crafts|crafting|carve|carves|carving"
           + "|assemble|assembles|assembling|weave|weaves|weaving|lash|lashes|lashing|haft|hafts|hafting"
@@ -8709,7 +8802,7 @@ public class ChronicleActionService {
             || (word(v, "fix") && !v.contains("memory") && !v.contains("mind"));
     }
 
-    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
+    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, MELT_SNOW, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
     /**
      * THE ACTS A READING MAY NAME (#988) — everything the game owns, minus the ones that are not a player's
      * plain sentence about what to do next. Built from the act vocabulary itself, so a new act is readable the
