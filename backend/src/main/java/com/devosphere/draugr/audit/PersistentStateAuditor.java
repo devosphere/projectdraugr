@@ -106,7 +106,12 @@ public class PersistentStateAuditor {
             "SELECT COUNT(*) FROM item_definition d " +
             "WHERE NOT EXISTS (SELECT 1 FROM item_source s WHERE s.item_key=d.item_key) " +
             "AND NOT EXISTS (SELECT 1 FROM item_unreachable_known k WHERE k.item_key=d.item_key)", Integer.class);
-        if (unreachableItems != null && unreachableItems > 0) violations.add(unreachableItems + " item definition(s) have no way to be obtained.");
+        if (unreachableItems != null && unreachableItems > 0) violations.add(
+            unreachableItems + " item definition(s) have no way to be obtained" + whichOnes(
+                "SELECT d.item_key FROM item_definition d " +
+                "WHERE NOT EXISTS (SELECT 1 FROM item_source s WHERE s.item_key=d.item_key) " +
+                "AND NOT EXISTS (SELECT 1 FROM item_unreachable_known k WHERE k.item_key=d.item_key) " +
+                "ORDER BY d.item_key LIMIT 6") + ".");
         // The converse: a source pointing at an item that no longer exists.
         Integer orphanSources = jdbc.queryForObject(
             "SELECT COUNT(*) FROM item_source s LEFT JOIN item_definition d ON d.item_key=s.item_key WHERE d.item_key IS NULL", Integer.class);
@@ -204,6 +209,30 @@ public class PersistentStateAuditor {
             violations.add(communitiesOfBeasts + " native community(ies) belong to a species that is not a people.");
 
         return new AuditReport(violations.isEmpty(), List.copyOf(violations));
+    }
+
+    /**
+     * NAMES THE ROWS, BECAUSE A COUNT IS NOT A LEAD (#1123).
+     *
+     * <p>The launcher showed a player "1 item definition(s) have no way to be obtained." and stopped. That
+     * sentence is true and almost useless: it took a database session to learn the row was
+     * hot_stone_ca9e42cbf, and only then could anyone see it was debris from a rejected runtime recipe. The
+     * count says something is wrong; the key says where to look.
+     *
+     * <p>Keys only — never a reason string, a player utterance or anything a launcher password could reach.
+     * A diagnostic that leaks is worse than one that is vague.
+     */
+    private String whichOnes(String keyQuery) {
+        try {
+            List<String> keys = jdbc.queryForList(keyQuery, String.class);
+            if (keys.isEmpty()) return "";
+            // The LIMIT is in the caller's query, so a sixth key means there are more than five.
+            String shown = String.join(", ", keys.size() > 5 ? keys.subList(0, 5) : keys);
+            return " (" + shown + (keys.size() > 5 ? ", and more" : "") + ")";
+        } catch (RuntimeException reportingMustNeverBeTheFailure) {
+            // An audit that cannot name the rows still has to report that they are wrong.
+            return "";
+        }
     }
 
     public record AuditReport(boolean consistent, List<String> violations) { }
