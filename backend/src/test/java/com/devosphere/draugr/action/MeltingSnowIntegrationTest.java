@@ -114,6 +114,24 @@ class MeltingSnowIntegrationTest {
         return n == null ? 0 : n;
     }
 
+
+    /**
+     * TENDING THE FIRE, and asserting that it is still burning afterwards.
+     *
+     * <p>Each melt is twenty-five minutes on the clock -- what MELT_SNOW's own activity_impact card says it
+     * takes -- so six cases is two and a half hours, and six dry branches do not last that long. The first
+     * run of this test lit one fire for the whole sequence and case 4 was told "no fire to melt it over",
+     * which was the world being right and the fixture being lazy. A fire burns fuel; a test that wants one
+     * burning for hours has to feed it, and has to check that it did.
+     */
+    private void keepTheFireIn(UUID chronicle, UUID chunk) {
+        Instant now = ticks.current().simulatedAt();
+        for (int i = 0; i < 8; i++) items.createCarriedItem(chronicle, "dry_branch", "Dry branch", now, "TEST_SEED");
+        fire.feed(chronicle, chunk, now, 8);
+        assertTrue(fire.fuelMinutesHere(chunk) > 25,
+            "this test's own premise: a fire with fuel enough for the next melt, not an hour-old bed of ash");
+    }
+
     @Test
     void snowBecomesWaterOverAFire() {
         if (worldGenesis.current() == null) {
@@ -171,7 +189,7 @@ class MeltingSnowIntegrationTest {
         items.createCarriedItem(chronicle, "fire_bow", "Fire bow", now, "TEST_SEED");
         items.createCarriedItem(chronicle, "fire_socket", "Bearing block", now, "TEST_SEED");
         items.createCarriedItem(chronicle, "tinder_nest", "Tinder nest", now, "TEST_SEED");
-        for (int i = 0; i < 6; i++) items.createCarriedItem(chronicle, "dry_branch", "Dry branch", now, "TEST_SEED");
+        for (int i = 0; i < 12; i++) items.createCarriedItem(chronicle, "dry_branch", "Dry branch", now, "TEST_SEED");
         assertEquals(FireService.LightResult.LIT, fire.light(chronicle, chunk, now, true, "bow_drill"));
 
         // ── 3. SNOW AND FIRE, NOTHING TO MELT IT IN.
@@ -180,6 +198,8 @@ class MeltingSnowIntegrationTest {
         assertTrue(handless.perception().toLowerCase().contains("melt it in")
                 || handless.perception().toLowerCase().contains("nothing to"),
             () -> "name the vessel that is missing: " + handless.perception());
+
+        keepTheFireIn(chronicle, chunk);
 
         // ── 4. BESIDE THE FIRE, in a skin that cannot go on it. It melts, and melted snow is RAW water: the
         // treatment state has to survive the act, which is what the reporter asked for in so many words.
@@ -191,6 +211,8 @@ class MeltingSnowIntegrationTest {
             () -> "melting snow beside a fire must leave raw water behind: " + beside.perception());
         assertTrue(beside.perception().toLowerCase().contains("raw"),
             () -> "and must say that it is raw, rather than quietly promoting it: " + beside.perception());
+
+        keepTheFireIn(chronicle, chunk);
 
         // ── 5. ON THE FLAME, in something that can take it: it melts and carries on to a boil, so what comes
         // off it is the same clean water BOIL_WATER makes.
