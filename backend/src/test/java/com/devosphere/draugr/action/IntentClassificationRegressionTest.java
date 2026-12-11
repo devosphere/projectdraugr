@@ -5258,4 +5258,56 @@ class IntentClassificationRegressionTest {
         assertEquals("REPAIR_STRUCTURE", classify("repair the stone pen"),
             "the word that broke the first cut of the guard, and it was never this rule's to take");
     }
+
+    /**
+     * A PURPOSE CLAUSE DOES NOT CHOOSE THE ACT (#1127).
+     *
+     * <p>Live, Chronicle 60, in winter with a fire going and no drinkable water on several nearby tiles:
+     * {@code Melt clean snow beside the fire for drinking water} was recorded as DRINK and answered "there is
+     * no water here fit to drink -- no stream, no spring, only dry ground that gives nothing back". The player
+     * had named the method, the material and the heat. Only the PURPOSE said drinking, and
+     * {@code classifyLegacy} looks for the bare substring "drink", which "drinking" contains.
+     *
+     * <p>The third time this family has been caught: #889 was {@code fashion a triangular drinking-vessel
+     * cradle} answered the same way, and #1053 was a noun inside an instrumental clause being taken for the
+     * product. Each time the fix is the same one -- ask where the word sits, not whether it is present.
+     */
+    @Test void meltingSnowIsNotDrinking() throws Exception {
+        for (String said : new String[]{"melt clean snow beside the fire for drinking water",
+                                        "melt snow for drinking water", "melt the snow for water",
+                                        "melt ice to obtain water", "melt some ice for water",
+                                        "thaw snow over the fire", "thawing ice for drinking water",
+                                        "boil snow for water", "heat snow in the pot for drinking water",
+                                        "melt the snowdrift for water", "melt hail for water",
+                                        "melt the rime off the stones for water"})
+            assertEquals("MELT_SNOW", classify(said), said);
+    }
+
+    /**
+     * And the melting rule takes only what is actually frozen water (#1127).
+     *
+     * <p>A bare {@code melt} belongs to the catalogue: render_pitch answers to it, and melting metal down is a
+     * recipe of its own. The rule is bounded by a frozen material for that reason, and word-bounded so that
+     * "slice" is not ice and "frostbite" is not frost -- the substring defect this file names five times over.
+     */
+    @Test void meltingMetalIsStillTheCataloguesWork() throws Exception {
+        assertNotEquals("MELT_SNOW", classify("melt down the copper axe", true));
+        assertNotEquals("MELT_SNOW", classify("melt the bronze", true));
+        assertNotEquals("MELT_SNOW", classify("render the pine resin", true));
+        assertNotEquals("MELT_SNOW", classify("melt resin for glue", true));
+        // Not frozen water, however much of the word is there.
+        assertNotEquals("MELT_SNOW", classify("slice the meat thin and dry it"));
+        assertNotEquals("MELT_SNOW", classify("warm my hands, the frostbite is biting"));
+        // And thawing a body is still warming it, even with frozen water in the same breath -- which is the
+        // escape the WARM_BODY rule keeps for exactly this.
+        assertEquals("WARM_BODY", classify("thaw my hands, there is frost on everything"));
+        assertEquals("WARM_BODY", classify("thaw my feet by the fire"));
+        assertEquals("WARM_BODY", classify("thaw out, I am freezing"));
+        // And the ordinary water acts keep their own ground.
+        assertEquals("DRINK", classify("drink from the stream"));
+        assertEquals("DRINK", classify("take a drink of water"));
+        assertEquals("BOIL_WATER", classify("boil water"));
+        assertEquals("BOIL_WATER", classify("boil the water to make it safe"));
+        assertEquals("COLLECT_WATER", classify("fill my waterskin at the stream"));
+    }
 }
