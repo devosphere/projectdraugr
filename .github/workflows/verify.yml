@@ -3,14 +3,66 @@ name: Verify Project Draugr
 on:
   pull_request:
   push:
-    branches: [main]
+    # development is gated on push again: #245 cleared the catalogue-integrity debt and #246 cleared the
+    # dev-only M1 feature-test debt it uncovered (containers, carrying aids, water, mark/name, FullTick
+    # death-ordering), so the full Testcontainers suite is green. Keep both here; if a future batch lands
+    # red, fix it on a PR branch (the pull_request trigger runs the same suite) rather than dropping the gate.
+    branches: [main, development]
 
 permissions:
   contents: read
 
+# One run per branch at a time. Several branches of one stacked chain are usually in flight together, and every
+# force-push to a rebase left its predecessor queued behind the new one: the backend suite takes most of an hour,
+# so a superseded run is most of an hour of queue nobody will read. The newest push for a ref is the only one
+# whose answer is wanted.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  backend:
-    name: Backend and PostgreSQL persistence tests
+  # ===================================================================================================
+  #  THE BACKEND, IN LANES (#1051)
+  #
+  #  It was one `mvn test`: 1720 tests, most of an hour and a half, and no answer about anything until
+  #  all of it finished. 481 of the 559 test classes stand their own PostgreSQL container and boot
+  #  their own Spring context, so the cost is overwhelmingly per-class setup — which is exactly the
+  #  shape that divides. Four shards on four runners, and a unit lane that needs no database at all
+  #  and answers in a couple of minutes.
+  #
+  #  The lane a class belongs to is ASKED OF ITS SOURCE, not of its name: three database-backed
+  #  classes are not called *IntegrationTest, and selecting on the filename would have quietly
+  #  dropped the catalogue's own standing guards. scripts/ci/test-lanes.sh explains the rest.
+  #
+  #  `backend` still exists below as the aggregate, under its original name, so the one check anybody
+  #  reads keeps meaning "the whole backend suite passed" and nothing that watches for it breaks.
+  # ===================================================================================================
+  lanes:
+    name: Test lanes (inventory and shard manifests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The shards must partition the inventory exactly
+        # A class belonging to no shard is a test that silently stopped running, which is how #845
+        # merged on a green that had run 416 of 1340 tests. Counted, not assumed.
+        run: ./scripts/ci/test-lanes.sh audit 4 | tee "$RUNNER_TEMP/lanes.txt"
+      - name: Write the manifests out where a human can read them
+        run: |
+          mkdir -p "$RUNNER_TEMP/manifests"
+          ./scripts/ci/test-lanes.sh inventory > "$RUNNER_TEMP/manifests/integration-inventory.txt"
+          ./scripts/ci/test-lanes.sh unit      > "$RUNNER_TEMP/manifests/unit-inventory.txt"
+          for s in 1 2 3 4; do
+            ./scripts/ci/test-lanes.sh shard "$s" 4 > "$RUNNER_TEMP/manifests/shard-$s.txt"
+          done
+          cp "$RUNNER_TEMP/lanes.txt" "$RUNNER_TEMP/manifests/audit.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-lane-manifests
+          path: ${{ runner.temp }}/manifests
+
+  backend-unit:
+    name: Backend unit tests (no database)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,12 +71,160 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Run backend tests
+      - name: Which classes need no database
+        run: ./scripts/ci/test-lanes.sh includes unit > "$RUNNER_TEMP/unit-includes.txt"
+      - name: Compile
+        # Timed on its own because #1051 stage 1 asks where the time actually goes, and compilation is
+        # the one cost every lane pays and no amount of sharding removes.
         working-directory: backend
-        # Testcontainers uses the runner's Docker engine; the full-tick playthrough
-        # (incl. the #16 fresh-awakening regression) and the migration-driven boot
-        # all execute here rather than skipping as they do on a Docker-less machine.
-        run: mvn --batch-mode test
+        run: mvn --batch-mode test-compile
+      - name: Run them
+        working-directory: backend
+        run: |
+          set -o pipefail
+          mvn --batch-mode surefire:test \
+            -Dsurefire.includesFile="$RUNNER_TEMP/unit-includes.txt" \
+            | tee "$RUNNER_TEMP/unit-tests.log"
+          # This lane must contain nothing that wants a container. If a class in it reaches for Docker,
+          # it was misclassified and the lane's whole premise is wrong — say so rather than skip it.
+          if grep -q "Could not find a valid Docker environment" "$RUNNER_TEMP/unit-tests.log"; then
+            echo "::error::a class in the no-database lane tried to start a container; it is misclassified."
+            exit 1
+          fi
+          ran_nothing=$(grep -cE "Tests run: 0, .* in " "$RUNNER_TEMP/unit-tests.log" || true)
+          if [ "$ran_nothing" -ne 0 ]; then
+            echo "::error::$ran_nothing test classes ran no tests."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surefire-unit
+          path: backend/target/surefire-reports
+
+  backend-integration:
+    name: Backend integration shard ${{ matrix.shard }} of 4
+    runs-on: ubuntu-latest
+    strategy:
+      # EVERY SHARD RUNS EVEN WHEN ONE FAILS. Cancelling the others hides three quarters of the
+      # answer and leaves no reports to read, so the next push learns one failure at a time.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Let Testcontainers speak the engine's API
+        # ubuntu-latest became ubuntu-26.04, whose engine refuses any API below 1.40. Testcontainers
+        # 1.21.0 asks for 1.32, was refused, and every @Testcontainers class reported "Tests run: 0" —
+        # #845 merged on a green that had run 416 of 1340 tests. 1.44 sits inside both engines' range
+        # (24.04's 28.0.4 speaks up to 1.48).
+        run: echo "api.version=1.44" > "$HOME/.docker-java.properties"
+      - name: Which classes this shard owns
+        run: |
+          ./scripts/ci/test-lanes.sh shard "${{ matrix.shard }}" 4 > "$RUNNER_TEMP/shard.txt"
+          ./scripts/ci/test-lanes.sh includes shard "${{ matrix.shard }}" 4 > "$RUNNER_TEMP/includes.txt"
+          echo "shard ${{ matrix.shard }} owns $(wc -l < "$RUNNER_TEMP/shard.txt") classes"
+      - name: Compile
+        working-directory: backend
+        run: mvn --batch-mode test-compile
+      - name: Run them
+        working-directory: backend
+        # Testcontainers uses the runner's Docker engine; the full-tick playthrough (incl. the #16
+        # fresh-awakening regression) and the migration-driven boot all execute here rather than
+        # skipping as they do on a Docker-less machine. Skipping is exactly what a Docker-less runner
+        # does WITHOUT failing, so the log is read afterwards: a missing engine or any class that ran
+        # nothing fails this job instead of passing it.
+        #
+        # The step runs under `bash -e`: a grep that matches nothing exits 1, so the count must not be
+        # a pipeline that dies on the healthy case — the first version failed a 1341-test green that way.
+        run: |
+          set -o pipefail
+          mvn --batch-mode surefire:test \
+            -Dsurefire.includesFile="$RUNNER_TEMP/includes.txt" \
+            | tee "$RUNNER_TEMP/shard-tests.log"
+          if grep -q "Could not find a valid Docker environment" "$RUNNER_TEMP/shard-tests.log"; then
+            echo "::error::Testcontainers found no Docker engine; the database tests were skipped, not passed."
+            exit 1
+          fi
+          ran_nothing=$(grep -cE "Tests run: 0, .* in " "$RUNNER_TEMP/shard-tests.log" || true)
+          if [ "$ran_nothing" -ne 0 ]; then
+            echo "::error::$ran_nothing test classes ran no tests."
+            exit 1
+          fi
+      - name: Every class this shard owns must have actually reported
+        # The manifest check the sharding turns on. A class that is selected but produces no report
+        # has not run, and a shard that quietly runs 90 of its 120 classes is the #845 failure again
+        # with a new mechanism. Compared by name against the reports on disk, and it runs even when
+        # the tests failed, so a red shard still says whether it was red about everything it owns.
+        if: always()
+        run: |
+          reports=$(ls backend/target/surefire-reports/*.txt 2>/dev/null | sed -e 's#.*/##' -e 's#\.txt$##' -e 's#.*\.##' | sort -u)
+          missing=$(comm -23 <(sort "$RUNNER_TEMP/shard.txt") <(echo "$reports"))
+          if [ -n "$missing" ]; then
+            echo "::error::these classes were assigned to shard ${{ matrix.shard }} but produced no report:"
+            echo "$missing"
+            exit 1
+          fi
+          echo "all $(wc -l < "$RUNNER_TEMP/shard.txt") assigned classes reported"
+      - name: What the slowest classes cost
+        # #1051 stage 1 wants measured class durations, and stage 2 wants to balance the shards from
+        # them rather than from a guess. This is where that evidence comes from.
+        if: always()
+        run: |
+          python3 - <<'PY' || true
+          import glob, xml.etree.ElementTree as ET
+          rows = []
+          for f in glob.glob("backend/target/surefire-reports/*.xml"):
+              try:
+                  r = ET.parse(f).getroot()
+                  rows.append((float(r.get("time") or 0), r.get("name") or f, int(r.get("tests") or 0)))
+              except Exception:
+                  pass
+          rows.sort(reverse=True)
+          print(f"{len(rows)} classes, {sum(t for t, _, _ in rows):.0f}s of test time")
+          for t, name, n in rows[:15]:
+              print(f"  {t:8.1f}s  {n:4d} tests  {name.rsplit('.', 1)[-1]}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surefire-integration-shard-${{ matrix.shard }}
+          path: backend/target/surefire-reports
+
+  backend:
+    # THE ONE AGGREGATE RESULT, under the name it has always had. #1051 stage 4 asks for a single
+    # required verification that passes only when every required lane does, and asks that splitting
+    # the suite must not silently remove a merge gate: anything watching for "Backend and PostgreSQL
+    # persistence tests" — branch protection, the four-conclusion read before a merge, the desktop
+    # monitor — keeps finding it, and it still means the whole backend suite passed.
+    #
+    # `if: always()` with an explicit result check, because `needs` alone would let this job be
+    # SKIPPED when a lane fails, and a skipped required check is not a failing one.
+    name: Backend and PostgreSQL persistence tests
+    runs-on: ubuntu-latest
+    needs: [lanes, backend-unit, backend-integration]
+    if: always()
+    steps:
+      - name: Every lane must have passed
+        run: |
+          lanes='${{ needs.lanes.result }}'
+          unit='${{ needs.backend-unit.result }}'
+          integration='${{ needs.backend-integration.result }}'
+          echo "lanes=$lanes unit=$unit integration=$integration"
+          failed=0
+          for pair in "lanes:$lanes" "unit:$unit" "integration:$integration"; do
+            if [ "${pair#*:}" != "success" ]; then
+              echo "::error::${pair%%:*} did not pass (${pair#*:})"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
 
   routing:
     name: Routing reachability (coverage gate)
@@ -56,7 +256,10 @@ jobs:
           psql -h localhost -U postgres -d draugr -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
           for f in $(ls backend/src/main/resources/db/migration/V*.sql | sort -V); do
             echo "-- applying $f"
-            psql -h localhost -U postgres -d draugr -v ON_ERROR_STOP=1 -q -f "$f"
+            # -1: one transaction per file, as Flyway runs them. Without it every statement commits on its own,
+            # and a migration that adds a species and then declares what it is (V346; V344's deferred trigger
+            # checks at commit) fails here while booting cleanly for every player.
+            psql -h localhost -U postgres -d draugr -v ON_ERROR_STOP=1 -q -1 -f "$f"
           done
       - name: Reachability probe — every VERIFIED process must route, none may collide
         # routing-reachability-probe.sql RAISEs on any miss, so a process whose inputs
@@ -87,6 +290,133 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+      - name: Backdrop registry — validator self-tests (#223)
+        working-directory: frontend
+        # Self-contained: test-validation.mjs validates the committed manifest and proves the gate
+        # rejects each drift class, WITHOUT reading the image bytes — so it is green even while the
+        # 455 MB of backdrop PNGs stay deferred out of history. The full directory⇄manifest bijection
+        # against the ART still needs the art and still runs locally as `npm run backdrops:check`.
+        run: npm run backdrops:test
+      - name: Backdrop snapshot integrity (#243)
+        # THE INTEGRITY CHECK CI COULD NOT RUN, which #243 recorded as "currently reports 147 missing
+        # filenames": it compared the manifest against PNGs a clean checkout does not have. The 512px
+        # snapshots are in the tree now, so the half of that gate which can travel finally travels —
+        # the manifest⇄snapshot bijection, every snapshot's sha256, and the set's size budget.
+        #
+        # Deliberately plain `node`: no sharp, no art, no network, and no working-directory — it runs
+        # from the repository root. A gate that needs an image toolchain installed is a gate somebody
+        # eventually turns off.
+        run: node scripts/backdrops/make-snapshots.mjs --check
+      - name: Backdrop coverage report is current (#230)
+        # #230 asks for "a human-reviewable coverage report grouped by family" and one exists — but the
+        # manifest moved and the report did not, and it sat four months out of date naming a lifecycle one
+        # backdrop no longer had. Nothing said so. A report that can drift is a report nobody can trust,
+        # and trusting it is the whole reason it exists. This regenerates into memory and compares.
+        run: node scripts/backdrops/build-manifest.mjs report --check
+      - name: Frontend unit tests (#239/#242)
+        working-directory: frontend
+        # The rules a screenshot cannot see: which reply wins a race, whether a backdrop that will not decode is
+        # ever painted, and whether someone who asked for reduced motion gets a fade anyway. Sub-second, no
+        # browser — the browser-driven half of #242 is the journeys job below.
+        run: npm test
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+      - name: Install the test browser (#239/#242)
+        working-directory: frontend
+        # Chromium only, with its system libraries. The other engines would triple the download for a screen that
+        # ships inside one browser (the Electron shell), so they are left out deliberately.
+        run: npx playwright install --with-deps chromium
+      - name: Screen framing in a real browser (#239/#242)
+        working-directory: frontend
+        # Serves the build above in prototype mode (no backend) and walks in as a player does, at phone, tablet,
+        # laptop and wide widths plus the one between phone and tablet. Asserts what a screenshot only shows if
+        # someone looks: no sideways scroll, the action field on screen and usable, nothing covering the narration.
+        run: npm run test:e2e
+      - name: Keep the browser report when framing fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
+      - name: Backdrop budgets — initial payload and lazy registry (#243)
+        working-directory: frontend
+        # Measures the built artifact: what a player downloads before anything paints. Fails if a backdrop image or
+        # the registry itself is bundled with the app, or if the initial payload grows past its budget.
+        run: npm run backdrops:budget
+
+  journeys:
+    name: Journeys through the real stack (#242)
+    # The framing run above serves the build in prototype mode, with no backend at all. This job puts the whole stack
+    # together — PostgreSQL, the Spring backend booting and generating its world through Flyway, and the production
+    # build pointed at it — and walks through it in a browser: a player's step changes what the screen asks the server
+    # for, and a reload finds the same Chronicle on the same ground with the story so far.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: draugr
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DRAUGR_DATABASE_URL: jdbc:postgresql://localhost:5432/draugr
+      DRAUGR_DATABASE_USERNAME: postgres
+      DRAUGR_DATABASE_PASSWORD: pw
+      # AI stays off: the master switch defaults off, and no key is present in CI. Said here so no one wonders.
+      DRAUGR_AI_ENABLED: 'false'
+      DRAUGR_E2E_API: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Package the backend
+        working-directory: backend
+        run: mvn --batch-mode -DskipTests package
+      - name: Start the backend
+        working-directory: backend
+        # The preview origin is allowed by CORS through draugr.frontend-origin, exactly as the launcher allows the
+        # desktop shell's. Output goes to a file that is kept if the journey fails.
+        run: |
+          nohup java -Ddraugr.frontend-origin=http://localhost:4173 -jar target/draugr-server-*.jar > ../backend-journeys.log 2>&1 &
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:8080/api/health > /dev/null; then echo "backend up after ${i}x5s"; exit 0; fi
+            sleep 5
+          done
+          echo "backend did not come up"; tail -100 ../backend-journeys.log; exit 1
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build the frontend against the backend
+        working-directory: frontend
+        run: VITE_DRAUGR_API_URL=http://localhost:8080 npm run build
+      - name: Install the test browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Walk, travel and resume in a real browser
+        working-directory: frontend
+        run: npx playwright test e2e/journeys.e2e.ts
+      - name: Keep the report and the backend log when a journey fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journeys-report
+          path: |
+            frontend/playwright-report
+            backend-journeys.log
+          retention-days: 7

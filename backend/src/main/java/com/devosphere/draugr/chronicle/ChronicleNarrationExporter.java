@@ -84,14 +84,54 @@ public class ChronicleNarrationExporter {
                 doc.add(none);
             } else {
                 Instant arrival = s.arrivedAt();
+                // THE COMMAND, THEN THE ANSWER (#873). The export used to carry only what the world said, so a
+                // reader could not tell what had been asked — and after a death that is exactly the question,
+                // because the last command and the cause of death are usually different things.
+                //
+                // Set to the right, mirroring the screen, so the two voices stay apart at a glance: the player
+                // on one side, the world on the other. A row with no command text — written before the ledger
+                // carried it to this reader — simply shows the narration, as it always did.
+                Font spoken = FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 9.5f, Font.ITALIC, MUTED);
+                Instant lastSubmission = null;
                 for (ChronicleService.JourneyEntry e : journey.entries()) {
                     Paragraph mk = new Paragraph(markerFor(arrival, e.at()), marker);
                     mk.setSpacingBefore(11f);
                     mk.setSpacingAfter(1.5f);
                     doc.add(mk);
+                    if (e.actionText() != null && !e.actionText().isBlank()) {
+                        // A multi-step procedure is several rows sharing one submission. Each step keeps its own
+                        // line — that is the order the Chronicle actually did them in — and the continuation
+                        // steps are marked so a reader can see they came from one piece of writing.
+                        boolean continues = e.submittedAt() != null && e.submittedAt().equals(lastSubmission);
+                        Paragraph said = new Paragraph(wordsFor(e.submissionText(), e.actionText(), continues), spoken);
+                        said.setAlignment(Element.ALIGN_RIGHT);
+                        said.setIndentationLeft(64f);
+                        said.setSpacingAfter(3f);
+                        said.setLeading(13f);
+                        doc.add(said);
+                        lastSubmission = e.submittedAt();
+                    }
                     Paragraph n = new Paragraph(e.narration() == null ? "" : e.narration(), body);
                     n.setLeading(15.5f);
                     doc.add(n);
+                    // AND THE STEPS NEVER ATTEMPTED (#873). Beneath the step the plan stopped on, because
+                    // that is where someone reconstructing a death reads. Distinguished from the steps the
+                    // Chronicle actually did by sitting apart, in the aside face, and by saying so plainly.
+                    String setAside = setAsideFor(e.stepsSetAside(), e.setAsideBecause(), e.takenUpLater());
+                    if (setAside != null) {
+                        Paragraph untried = new Paragraph(setAside, marker);
+                        untried.setIndentationLeft(18f);
+                        untried.setSpacingBefore(3f);
+                        untried.setSpacingAfter(1f);
+                        untried.setLeading(12.5f);
+                        doc.add(untried);
+                        for (String step : e.stepsSetAside()) {
+                            Paragraph one = new Paragraph("not attempted: " + step, marker);
+                            one.setIndentationLeft(30f);
+                            one.setLeading(12.5f);
+                            doc.add(one);
+                        }
+                    }
                 }
             }
 
@@ -145,6 +185,39 @@ public class ChronicleNarrationExporter {
                     .append(journey.placesNamed() == 1 ? " place named" : " places named");
         }
         return b.toString();
+    }
+
+    /**
+     * The word that marks a step as carrying on from the line above it (#892).
+     *
+     * <p>It was an ellipsis, and an ellipsis in front of a sentence is how every reader on earth writes
+     * TRUNCATION. The player read "… prepare a tinder nest" as the archive having cut their words short,
+     * which is the one thing it must never appear to do to someone reading back their own life. A word
+     * cannot be mistaken for a missing piece of text.
+     */
+    static final String CARRIES_ON = "then ";
+
+    /**
+     * The player's own line for one row of the ledger.
+     *
+     * <p><b>The ledger keeps one row per resolved STEP; the player wrote one SENTENCE.</b> Both are true and
+     * the reader needs both, so the sentence stands at the head of its group — that is what was composed and
+     * submitted — and the steps beneath it are shown in the order they actually ran, each marked as carrying
+     * on. Before this, the head of the group showed only its first step, so a procedure that read as one
+     * sentence on the live screen came back after a relaunch as its pieces and nothing on screen was the
+     * thing the player had typed.
+     *
+     * <p>Pure and static so the rule is written once and can be read without building a PDF. A row from
+     * before V464 has no submission to show, and there its step text stands, exactly as it always did.
+     *
+     * @param submissionText the whole submission this step was cut from, or null for a pre-V464 row
+     * @param actionText     this step's own words
+     * @param continues      true when the row above came from the same submission
+     */
+    static String wordsFor(String submissionText, String actionText, boolean continues) {
+        String step = actionText == null ? "" : actionText.trim();
+        if (continues) return CARRIES_ON + step;
+        return submissionText == null || submissionText.isBlank() ? step : submissionText.trim();
     }
 
     private String markerFor(Instant arrival, Instant at) {
@@ -208,5 +281,21 @@ public class ChronicleNarrationExporter {
         Paragraph p = new Paragraph(" ");
         p.setSpacingBefore(height);
         return p;
+    }
+
+    /**
+     * The heading above the untried steps, or null when nothing was set aside (#873).
+     *
+     * <p>The twin of {@code playerWords.ts setAsideLine}, and the two must say the same thing: the archive,
+     * the live timeline and this PDF are three readers of one ledger, and a player who sees three different
+     * accounts of their own life trusts none of them.
+     */
+    static String setAsideFor(java.util.List<String> steps, String because, boolean takenUpLater) {
+        if (steps == null || steps.isEmpty()) return null;
+        String count = steps.size() == 1 ? "One step" : steps.size() + " steps";
+        String why = "STEP_LIMIT".equals(because)
+            ? "the plan ran longer than one stretch of work"
+            : "the work before it did not succeed";
+        return count + " left untried — " + why + "." + (takenUpLater ? " You took them up later." : "");
     }
 }

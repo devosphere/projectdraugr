@@ -1,0 +1,6 @@
+{
+  "_comment": "EMPTY, AND MEANT TO STAY EMPTY (#228, 2026-12-11). This held the backdrops that went ACTIVE before the #241 review contract existed -- each ACTIVE on trust rather than on a completed checklist. The list could only ever shrink: a key left it when its record was reviewed and set to APPROVED, and a new image could never join it. On 2026-12-11 the owner reviewed the remaining 132 and accepted them, so the last key left and nothing is ACTIVE on trust any more. Keep it empty: a LEGACY review is now unreachable, which is the point -- there is no longer a door a new asset can come through without a person signing for it.",
+  "frozenAt": "2026-09-14",
+  "keys": [],
+  "drainedAt": "2026-12-11"
+}

@@ -45,7 +45,7 @@ public class PersistentStateAuditor {
         // Fire: a live fire needs fuel, a hearth to sit in, and that hearth intact.
         Integer starvedFire = jdbc.queryForObject("SELECT COUNT(*) FROM fire_state WHERE active=true AND fuel_minutes=0", Integer.class);
         if (starvedFire != null && starvedFire > 0) violations.add(starvedFire + " fire(s) burn with no fuel remaining.");
-        Integer displacedFire = jdbc.queryForObject("SELECT COUNT(*) FROM fire_state fs JOIN construction_project cp ON cp.object_id=fs.construction_id JOIN world_object w ON w.id=fs.construction_id WHERE fs.active=true AND (cp.project_kind <> 'STONE_FIRE_PIT' OR w.lifecycle_state='DESTROYED')", Integer.class);
+        Integer displacedFire = jdbc.queryForObject("SELECT COUNT(*) FROM fire_state fs JOIN construction_project cp ON cp.object_id=fs.construction_id JOIN world_object w ON w.id=fs.construction_id WHERE fs.active=true AND (cp.project_kind NOT IN (SELECT project_kind FROM construction_kind WHERE holds_fire) OR w.lifecycle_state='DESTROYED')", Integer.class);
         if (displacedFire != null && displacedFire > 0) violations.add(displacedFire + " fire(s) burn on something other than an intact fire pit.");
         // A carcass emptied of both meat and hide should have been retired, not left
         // standing as an active object the world still offers up.
@@ -155,6 +155,54 @@ public class PersistentStateAuditor {
         // it already carries — the foundation domains must always be present.
         Integer domains = jdbc.queryForObject("SELECT COUNT(*) FROM domain_registry", Integer.class);
         if (domains == null || domains == 0) violations.add("The domain registry is empty.");
+
+        // --- Visual context (#233) ------------------------------------------------------------------------
+        // What a Chronicle can SEE is derived from chunk, site and structure state, so it is only as sound as
+        // that state. These check the ground the derivation stands on rather than the payload itself: a
+        // corrupt fact here becomes a wrong picture there, silently, because the payload will faithfully
+        // report whatever it is given.
+
+        // Two corruptions this was first written to catch are NOT here, deliberately: a site on ground that does
+        // not exist, and a standing structure with no ground at all. The schema already makes both impossible —
+        // ecology_site.chunk_id carries a foreign key to world_chunk, and the world_object CHECK is
+        // (location OR owner OR DESTROYED), so an ACTIVE object cannot be nowhere. An invariant the database
+        // already guarantees is not a check; it is a line that can never fire, and it would read as coverage.
+        //
+        // What follows is what the schema permits and the world should not.
+
+        // A destroyed structure must stop being scenery. If it keeps a live location the visual context would
+        // go on reporting it, so the place would look built long after it was pulled down.
+        Integer ghostBuilds = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM construction_project cp JOIN world_object w ON w.id = cp.object_id " +
+            "WHERE w.lifecycle_state = 'DESTROYED' AND w.current_location_id IS NOT NULL", Integer.class);
+        if (ghostBuilds != null && ghostBuilds > 0)
+            violations.add(ghostBuilds + " destroyed structure(s) still occupy ground and would still be visible.");
+
+        // The living Chronicle must be standing on real ground. current_location_id references world_object, not
+        // world_chunk, so the foreign key is satisfied by ANY object — a Chronicle can be sited on the world root,
+        // or inside a basket, and the database will not object. Then every perception in the game is answered
+        // from a location that is not a place, and the visual context has nothing to describe.
+        Integer lostChronicles = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM chronicle c JOIN world_object w ON w.id = c.id " +
+            "WHERE c.life_state = 'LIVING' AND (w.current_location_id IS NULL " +
+            "  OR NOT EXISTS (SELECT 1 FROM world_chunk k WHERE k.id = w.current_location_id))", Integer.class);
+        if (lostChronicles != null && lostChronicles > 0)
+            violations.add(lostChronicles + " living Chronicle(s) stand on ground that is not a place.");
+
+        // Native peoples (#111). A member counted among the living must have a body in the world, and a community
+        // must still be a people: the trigger checks this when a community is made, and this catches the day a
+        // later reclassification quietly turns one into a pack with a store.
+        Integer bodilessMembers = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM native_individual n JOIN world_object w ON w.id = n.object_id " +
+            "WHERE n.condition <> 'DEAD' AND w.lifecycle_state <> 'ACTIVE'", Integer.class);
+        if (bodilessMembers != null && bodilessMembers > 0)
+            violations.add(bodilessMembers + " native individual(s) are counted living but have no body in the world.");
+        Integer communitiesOfBeasts = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM native_community nc JOIN cognition_profile cp ON cp.species_key = nc.species_key " +
+            "WHERE nc.lifecycle <> 'DISPERSED' AND cp.cognition_class NOT IN ('PEOPLE','SOVEREIGN')", Integer.class);
+        if (communitiesOfBeasts != null && communitiesOfBeasts > 0)
+            violations.add(communitiesOfBeasts + " native community(ies) belong to a species that is not a people.");
+
         return new AuditReport(violations.isEmpty(), List.copyOf(violations));
     }
 
