@@ -4320,7 +4320,10 @@ public class PhysicalItemService {
                     ? "You lay out what you have — " + have + " " + need + " — and it is not enough: this takes " + wants + "."
                     : where != null
                     ? "You have not got enough " + need + " within reach. What there is of it sits at " + where + ", not here."
-                    : "You have not got enough " + need + " within reach. What is missing is not here — it lies wherever you last set it down, and you have not brought it."};
+                    // AND NONE AT ALL IS NONE AT ALL (#1158). This said "it lies wherever you last set it down" to a
+                    // Chronicle who had never had one: Chronicle 60 was carrying the pot it had just shaped, under a key the
+                    // firing did not take, and was sent to look for an unfired vessel it had never set anywhere.
+                    : "You have not got any " + need + ": it is not here, and you know of none set down anywhere else."};
             }
 
         // ENOUGH STONE IS NOT THE SAME AS A STONE THAT WILL DO (#916). The count above is blind to what a

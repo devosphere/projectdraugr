@@ -204,10 +204,25 @@ public class RuntimeAuthoringService {
             for (ProcessDraft.Ingredient in : draft.inputs())
                 if (declaredOutput.equals(in.itemKey())) return Optional.empty();
 
-        // Only the output is created, and only it is sourced from the process below.
+        // AN OUTPUT THE CATALOGUE ALREADY KNOWS IS THE CATALOGUE'S ITEM (#1158). Inputs were remapped above; the
+        // output never was, so Chronicle 60's improvised pottery became unfired_clay_pot_cf8f0cf00, a key no firing
+        // recipe takes. "Fire the unfired clay pot" then refused it, and fire_vessel, which turns the catalogue's
+        // unfired_vessel into the very clay pot it was meant to become, never saw it. A thing the world already
+        // makes has one key, whoever makes it, so the next stage it has is the next stage this one gets.
+        //
+        // Only when the recipe's own inputs can account for the catalogue item's mass: the Auditor's rule
+        // (process_mass_balance) holds an authored process to it as much as any other, and a draft that made
+        // a light pot out of little clay may not turn into one that makes a heavy pot out of the same.
+        if (draft.newItems() != null && declaredOutput != null) for (ProcessDraft.NewItem n : draft.newItems()) {
+            if (!declaredOutput.equals(n.itemKey())) continue;
+            String known = theCatalogueAlreadyMakes(n.itemKey(), n.displayName());
+            if (known != null && accountsForTheMass(draft, remap, known)) remap.put(declaredOutput, known);
+        }
+
+        // Only an output the catalogue does not know is created, and only it is sourced from the process below.
         String scopedOutput = null;
         if (draft.newItems() != null) for (ProcessDraft.NewItem n : draft.newItems()) {
-            if (n.itemKey() == null || !n.itemKey().equals(declaredOutput)) continue;
+            if (n.itemKey() == null || !n.itemKey().equals(declaredOutput) || remap.containsKey(declaredOutput)) continue;
             scopedOutput = trunc(n.itemKey(), 100 - sfx.length()) + sfx;
             remap.put(n.itemKey(), scopedOutput);
             jdbc.update(
@@ -288,6 +303,54 @@ public class RuntimeAuthoringService {
             " ORDER BY (d.item_key = ?) DESC, length(d.item_key) LIMIT 1",
             rs -> rs.next() ? rs.getString(1) : null,
             key, singular, plural, key, spoken, key);
+    }
+
+    /**
+     * THE CATALOGUE'S OWN ITEM FOR AN OUTPUT A DRAFT INVENTED, or null (#1158).
+     *
+     * <p>Two ways the same thing gets named. By its name, as inputs are matched ({@link
+     * #somethingThatAlreadyExistsAndCanBeGot}). Or as the UNFIRED form of something a canonical firing makes:
+     * "Unfired clay pot" is whatever goes into the verified fire-requiring process whose output is the
+     * "Clay pot", and that is unfired_vessel. Kept to one-input firings of an unfired_ item, so it can only ever
+     * name a piece of greenware.
+     */
+    private String theCatalogueAlreadyMakes(String key, String displayName) {
+        String byKey = key == null ? null : somethingThatAlreadyExistsAndCanBeGot(key);
+        if (byKey != null) return byKey;
+        String spoken = (displayName != null ? displayName : key == null ? "" : key.replace('_', ' '))
+            .toLowerCase(java.util.Locale.ROOT).trim().replaceAll("\\s+", " ");
+        String byName = spoken.isEmpty() ? null : somethingThatAlreadyExistsAndCanBeGot(spoken.replace(' ', '_'));
+        if (byName != null) return byName;
+        if (!spoken.startsWith("unfired ")) return null;
+        String fired = spoken.substring("unfired ".length());
+        String withoutClay = fired.startsWith("clay ") ? fired.substring(5) : fired;
+        return jdbc.query(
+            "SELECT i.item_key FROM material_process p JOIN material_process_input i ON i.process_key=p.process_key " +
+            "  JOIN item_definition o ON o.item_key=p.output_item_key " +
+            " WHERE p.review_state='VERIFIED' AND p.requires_fire AND p.discovered_by_chronicle_id IS NULL " +
+            "   AND i.item_key LIKE 'unfired%' AND i.quantity=1 " +
+            "   AND (SELECT count(*) FROM material_process_input x WHERE x.process_key=p.process_key)=1 " +
+            "   AND lower(o.display_name) IN (?, ?, ?) " +
+            " ORDER BY p.process_key LIMIT 1",
+            rs -> rs.next() ? rs.getString(1) : null, fired, withoutClay, "clay " + withoutClay);
+    }
+
+    /**
+     * Whether the draft's inputs weigh enough to make {@code outputQty} of {@code known}: the same arithmetic
+     * as process_mass_balance and the Auditor's 5% allowance, asked before the row is written (#1158).
+     */
+    private boolean accountsForTheMass(ProcessDraft draft, Map<String, String> remap, String known) {
+        long in = 0;
+        if (draft.inputs() != null) for (ProcessDraft.Ingredient ing : draft.inputs()) {
+            Integer g = jdbc.query("SELECT unit_mass_grams FROM item_definition WHERE item_key=?",
+                rs -> rs.next() ? rs.getInt(1) : null, remap.getOrDefault(ing.itemKey(), ing.itemKey()));
+            if (g == null) return false;
+            in += (long) Math.max(1, ing.quantity()) * g;
+        }
+        Integer out = jdbc.query("SELECT unit_mass_grams FROM item_definition WHERE item_key=?",
+            rs -> rs.next() ? rs.getInt(1) : null, known);
+        if (out == null) return false;
+        return (long) Math.max(1, draft.outputQty()) * out <= in * 1.05;
     }
 
     /**
