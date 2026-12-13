@@ -85,6 +85,21 @@ class MeltingSnowIntegrationTest {
             "ORDER BY grid_y DESC, grid_x DESC LIMIT 1", UUID.class);
     }
 
+    /**
+     * The warmest of the world's low ground, for the case where there is no snow to melt. The far-north forest
+     * this used to take could sit at +1 to +3C in a December run, where a snow front still falls as snow; the
+     * warmest low chunk gives the no-snow case the best chance of a sky that is not snowing.
+     */
+    private UUID warmestLowGround() {
+        UUID best = null; double warmest = Double.NEGATIVE_INFINITY;
+        for (UUID c : jdbc.queryForList("SELECT id FROM world_chunk WHERE biome NOT IN ('CAVE_INTERIOR') " +
+                "ORDER BY COALESCE(elevation,0) ASC, grid_x, grid_y LIMIT 60", UUID.class)) {
+            double t = degreesAt(c);
+            if (t > warmest) { warmest = t; best = c; }
+        }
+        return best == null ? lowlandForest() : best;
+    }
+
     /** The highest ground the world has, where the lapse rate puts the air below freezing. */
     private UUID frozenHeights() {
         return jdbc.queryForObject("SELECT id FROM world_chunk ORDER BY COALESCE(elevation,0) DESC, " +
@@ -147,10 +162,10 @@ class MeltingSnowIntegrationTest {
 
         // Lowland forest, and the roof of the world. Neither is the chunk BankedFireIntegrationTest stands
         // on: one shared world means a test that borrows another's hearth measures the other test.
-        UUID warmGround = lowlandForest();
+        UUID warmGround = warmestLowGround();
         UUID chunk = frozenHeights();
         assertTrue(degreesAt(warmGround) > 0.0,
-            () -> "the lowland forest must be above freezing for the no-snow case to mean anything: "
+            () -> "the warmest low ground must be above freezing for the no-snow case to mean anything: "
                 + degreesAt(warmGround) + "C");
         assertTrue(degreesAt(chunk) <= 0.0,
             () -> "the high ground must be below freezing for snow to lie on it: " + degreesAt(chunk) + "C");
@@ -165,8 +180,23 @@ class MeltingSnowIntegrationTest {
         // the next refusal in the chain is "There is snow enough here to melt, and no fire to melt it over",
         // which contains "snow" and says the opposite of what this case is about. An assertion that cannot
         // tell the two apart is not holding the rule it was written for.
-        assertTrue(bare.perception().contains("no snow lying here"),
-            () -> "a refusal must name what is actually missing: " + bare.perception());
+        // WHAT THE SKY WAS WHEN THE ACT READ IT (found in CI on #1177, in December). Snow keeps falling as snow
+        // up to +4C (BiomeClimate: "snow melts to rain when warm" only at >= 4.0), and the front rolls during
+        // every action, so ground that read +2C before the sentence could be under a snow front when MELT_SNOW
+        // asked. The act then answered "There is snow enough here to melt, and no fire to melt it over", which
+        // was the world being right. So the expected refusal is decided by the sky the act itself saw: read
+        // AFTER the action, nothing having ticked since. Both branches still assert the exact refusal, so the
+        // break-test above, which makes snow lie everywhere, still fails this case whenever the sky is clear.
+        com.devosphere.draugr.simulation.BiomeClimate.Local skyAsRead =
+            com.devosphere.draugr.simulation.LocalWeatherService.at(jdbc, warmGround);
+        boolean snowWasLying = "SNOW".equals(skyAsRead.kind()) || skyAsRead.temperatureC() <= 0.0;
+        if (!snowWasLying)
+            assertTrue(bare.perception().contains("no snow lying here"),
+                () -> "a refusal must name what is actually missing: " + bare.perception());
+        else
+            assertTrue(bare.perception().contains("snow enough here to melt"),
+                () -> "snow was falling here when the act looked (" + skyAsRead.kind() + ", "
+                    + skyAsRead.temperatureC() + "C), so the refusal is about the fire: " + bare.perception());
         assertTrue(!bare.perception().contains("no stream, no spring"),
             () -> "this is the sentence the player was given, and it is about the wrong thing entirely: " + bare.perception());
 

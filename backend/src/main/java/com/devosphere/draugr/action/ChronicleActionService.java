@@ -639,6 +639,14 @@ public class ChronicleActionService {
         if (localZone == null && intent != Intent.TRAVEL && speededByToolShed(intent) && wearsUtilityBelt(chronicle.id())) {
             minutes = Math.max(5, (int) Math.round(minutes * 0.92));
         }
+        // THE WEAPON THE HUNTER NAMED, READ BEFORE THE CLOCK RUNS (#1128). `Hunt a weasel with my stone spear`
+        // was fought with the knife already in the hand, because the encounter counts EQUIPPED hand weapons and
+        // the spear stayed in the pack. Reading the sentence here, ahead of the span, is what lets a refusal
+        // cost a moment of feeling through the pack rather than the whole hunt's time and half its exertion.
+        // This only reads; the weapon is taken into the hand in the branch itself.
+        WeaponAsked weaponAsked = intent == Intent.CONFRONT_WILDLIFE ? theWeaponTheHunterNamed(chronicle, text)
+                                                                     : WeaponAsked.NOTHING_NAMED;
+        if (weaponAsked.refused()) minutes = 1;
         // F2 — capture the body and the sky as they stood before the tick runs, so
         // the frame can report what the passage of time changed, not just the state
         // it left behind. A chronicle who lies down hungry and wakes starving must
@@ -1305,7 +1313,19 @@ public class ChronicleActionService {
                 ? "You work through it with empty hands — step, turn, the same guard again and again until your legs know it without asking. It is not fighting and it is not nothing."
                 : drillNarration(items.plainNamesOf(java.util.List.of(heldWeaponKey(chronicle.id()))).get(0), already);
         }
-        else if (intent == Intent.CONFRONT_WILDLIFE) { double spec=SuccessModel.specificity(text,HUNT_SIGNALS); double fam=capability.familiarity(chronicle.id(),"AIM");
+        else if (intent == Intent.CONFRONT_WILDLIFE && weaponAsked.refused()) {
+            // A NAMED WEAPON THEY HAVE NOT GOT (#1128). Nothing is fought, nothing is substituted, and the clock
+            // above ran one minute rather than the hunt's span. The ticket's own words: a named-weapon action must
+            // not be accepted as fulfilled by a different weapon.
+            outcome = "FAILED"; perception = weaponAsked.said();
+        }
+        else if (intent == Intent.CONFRONT_WILDLIFE) {
+            // TAKEN UP FIRST, before anything below reads the hands (#1128): the competence line reads
+            // weaponInHand, the encounter counts what is equipped, the wear falls on the held weapon with the best
+            // guard, and the practice is credited to weaponInHand again. With the named weapon in the hand, and
+            // nothing else in a hand that would compete with it, all four describe the same fight.
+            String tookUp = takeUpTheWeaponNamed(chronicle, weaponAsked, resolvedAt);
+            double spec=SuccessModel.specificity(text,HUNT_SIGNALS); double fam=capability.familiarity(chronicle.id(),"AIM");
             // WHICH DISCIPLINE THIS FIGHT ACTUALLY ASKS FOR (#954). fam is AIM, shared by seven intents and
             // blind to what is in your hands: it treated a drawn bow, a thrust spear and bare fists as one
             // skill. The weapon decides the discipline -- archery, the spear, the knife, the axe, the club,
@@ -1324,7 +1344,7 @@ public class ChronicleActionService {
             + wildlife.unseenBonus(chronicle.id()); // The TEXT, so the hunt closes with what the hunter named (#37): "hunt the deer" in a wood that
             // also held a boar closed with the boar, because the quarry was picked carnivores-first and the
             // words were never read. The most consequential act in the game, answered about the wrong animal.
-            WildlifeEncounterService.EncounterResult result=wildlife.confront(chronicle.id(),chronicle.location(),actionId,resolvedAt,tactic,text); outcome=result.outcome(); perception=result.narration(); wildlife.recordEmissionDrift(chronicle.location(),"PREDATION",40,resolvedAt); }
+            WildlifeEncounterService.EncounterResult result=wildlife.confront(chronicle.id(),chronicle.location(),actionId,resolvedAt,tactic,text); outcome=result.outcome(); perception=(tookUp == null ? "" : tookUp + " ") + result.narration(); wildlife.recordEmissionDrift(chronicle.location(),"PREDATION",40,resolvedAt); }
         else if (intent == Intent.HARVEST_CARCASS) { WildlifeEncounterService.HarvestResult result=wildlife.harvest(chronicle.id(),chronicle.location(),actionId,resolvedAt); outcome=result.outcome(); perception=result.narration(); if("SUCCEEDED".equals(outcome)) wildlife.recordRefuse(chronicle.location(),wildlife.butcheryRefuse(chronicle.location()),resolvedAt); }
         else if (intent == Intent.DISENGAGE) { physiology.applyMinorExertion(chronicle.id(), 3); String v=text.toLowerCase(Locale.ROOT); perception = (v.contains("hide")||v.contains("conceal")||v.contains("go to ground")) ? "You drop low and still, putting cover between yourself and whatever you fear, and wait there unseen." : (v.contains("flee")||v.contains("run")||v.contains("escape")) ? "You break away and put ground between yourself and the danger, heart hammering, until it falls behind you." : "You give way and withdraw step by careful step, keeping your face to the danger until distance makes it safe."; }
         else if (intent == Intent.LIGHT_FIRE) {
@@ -8409,7 +8429,11 @@ public class ChronicleActionService {
         // One question with two readers again, and only one of them had been told. Fetched once for the whole
         // candidate list rather than per row, and scored at the WEAKEST reading, so an item named outright is
         // never answered about a plant instead.
-        java.util.Map<String, java.util.List<String>> plants = items.plantNamesFor(
+        //
+        // AND WHAT THE THING IS MADE OF (#1128/V520): a Primitive spear has a stone point, and `my stone spear`
+        // was refused by the #37 qualifier guard because nothing told this reader so. alsoCalledFor is the
+        // plants plus the catalogue's item_spoken_name rows, at the same weakest score.
+        java.util.Map<String, java.util.List<String>> plants = items.alsoCalledFor(
             rows.stream().map(r -> (String) r.get("item_key")).filter(java.util.Objects::nonNull).toList());
         int best = 0; String bestName = null;
         for (java.util.Map<String,Object> r : rows) {
@@ -8421,6 +8445,207 @@ public class ChronicleActionService {
         if (best == 0) return java.util.List.of();
         final String chosen = bestName;
         return rows.stream().filter(r -> chosen.equals(r.get("display_name"))).collect(java.util.stream.Collectors.toList());
+    }
+
+    /**
+     * WHAT A HUNTER ASKED TO FIGHT WITH (#1128).
+     *
+     * <p>{@code Hunt a weasel with my stone spear} succeeded twice with a Primitive spear in the pack and a Stone
+     * knife in the right hand, and both hunts recorded KNIFE_COMBAT. The attribution was not the fault. The
+     * encounter counts EQUIPPED hand weapons and nothing else, so the fight really was fought with the knife,
+     * and the odds, the wear, the practice and the prose all agreed about it. What nothing did was read the
+     * weapon the player named. The spear never left the pack.
+     *
+     * <p>So the sentence's instrument is read first. A weapon the Chronicle has within reach is taken into the
+     * hand before anything measures the fight ({@link #takeUpTheWeaponNamed}). A weapon of a kind the catalogue
+     * knows that they do not have refuses the hunt, says so, and says what they do carry, before the hunt's time
+     * is spent. A refusal can be read; a wrong weapon cannot (#37).
+     *
+     * <p>Only an explicit instrument is read: "with my spear", "using the axe", "wielding a club". A bare
+     * {@code spear the beaver} is a verb, not a request for a particular thing, and is left exactly as it was.
+     * "with care" and "with the wind behind me" name no weapon the catalogue knows, so they change nothing.
+     *
+     * @param take the weapon to have in hand for this fight, or null when nothing needs taking up: none was
+     *        named, or it is a bow, sling, javelin, arrow or thrown stone, which the encounter already uses
+     *        from the pack.
+     */
+    record WeaponAsked(boolean refused, String said, UUID take, String name, String slot, String layer,
+                       int hands, boolean inHand) {
+        static final WeaponAsked NOTHING_NAMED = new WeaponAsked(false, null, null, null, null, null, 0, false);
+        static WeaponAsked refusal(String said) { return new WeaponAsked(true, said, null, null, null, null, 0, false); }
+    }
+
+    /**
+     * The part of the sentence after its first "with", "using" or "wielding", which is the only part that names
+     * an instrument; null when there is none. Pure, for the no-database lane.
+     */
+    static String theInstrumentalClause(String text) {
+        if (text == null) return null;
+        String lower = " " + text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9'-]+", " ").trim() + " ";
+        int first = -1; String marker = null;
+        for (String m : new String[] {" with ", " using ", " wielding "}) {
+            int at = lower.indexOf(m);
+            if (at >= 0 && (first < 0 || at < first)) { first = at; marker = m; }
+        }
+        if (first < 0) return null;
+        String clause = lower.substring(first + marker.length()).trim();
+        return clause.isEmpty() ? null : clause;
+    }
+
+    /**
+     * The weapon KIND the clause names, from the catalogue's own head nouns, or null. The LAST such word wins,
+     * because English puts the head noun last: in "my stone spear" the thing is a spear, and "stone" is only
+     * what it is made of, even though "stone" is itself a weapon kind (a thrown stone). Pure.
+     */
+    static String aWeaponKindIn(String clause, java.util.Collection<String> kinds) {
+        if (clause == null || kinds == null) return null;
+        String[] said = clause.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().split(" ");
+        for (int i = said.length - 1; i >= 0; i--)
+            for (String kind : kinds)
+                if (kind != null && !kind.isBlank()
+                    && (said[i].equals(kind) || said[i].equals(PhysicalItemService.pluralOf(kind)))) return kind;
+        return null;
+    }
+
+    /** "my bronze spear before it bolts" asked for a "bronze spear": the words up to the kind, less the request words. Pure. */
+    static String whatWasAskedFor(String clause, String kind) {
+        String[] said = clause.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().split(" ");
+        int end = -1;
+        for (int i = said.length - 1; i >= 0 && end < 0; i--)
+            if (said[i].equals(kind) || said[i].equals(PhysicalItemService.pluralOf(kind))) end = i;
+        if (end < 0) return kind;
+        int start = end;
+        while (start > 0 && !ASKING_WORDS.contains(said[start - 1])) start--;
+        return String.join(" ", java.util.Arrays.copyOfRange(said, start, end + 1));
+    }
+
+    private static final java.util.Set<String> ASKING_WORDS = java.util.Set.of(
+        "the", "a", "an", "my", "mine", "our", "your", "their", "his", "her", "its", "this", "that", "these",
+        "those", "some", "any", "one", "just", "only", "and", "or", "then", "with", "using", "wielding");
+
+    /** "a Primitive spear", "an Obsidian knife". */
+    static String withArticle(String name) {
+        if (name == null || name.isEmpty()) return name;
+        return ("aeiou".indexOf(Character.toLowerCase(name.charAt(0))) >= 0 ? "an " : "a ") + name;
+    }
+
+    /** "a Primitive spear", "a Stone knife and a Bronze knife", "a, b and c". */
+    static String aListOf(java.util.List<String> names) {
+        java.util.List<String> each = names.stream().map(ChronicleActionService::withArticle).toList();
+        if (each.size() <= 1) return each.isEmpty() ? "" : each.get(0);
+        return String.join(", ", each.subList(0, each.size() - 1)) + " and " + each.get(each.size() - 1);
+    }
+
+    /**
+     * What a hunter who named a weapon they have not got is told. It says what was felt for and not found, and
+     * what is actually in the pack, without telling them what to do about it. Pure.
+     *
+     * @param ofThatKind display names of weapons of the named kind that they DO carry (named otherwise)
+     * @param carried    display names of every weapon they carry
+     */
+    static String noSuchWeapon(String asked, String kind, java.util.List<String> ofThatKind, java.util.List<String> carried) {
+        String many = PhysicalItemService.pluralOf(kind);
+        boolean plural = !many.equals(kind) && (asked.equals(many) || asked.endsWith(" " + many));
+        String sought = plural ? asked : withArticle(asked);
+        String first = "You feel through your pack for " + sought + ", and there is " + (plural ? "none" : "no such thing") + ".";
+        if (!ofThatKind.isEmpty())
+            return first + (ofThatKind.size() == 1
+                ? " The only " + kind + " you carry is " + withArticle(ofThatKind.get(0)) + "."
+                : " The " + PhysicalItemService.pluralOf(kind) + " you carry are " + aListOf(ofThatKind) + ".");
+        return first + (carried.isEmpty() ? " You carry nothing to fight with."
+                                          : " What you carry to fight with is " + aListOf(carried) + ".");
+    }
+
+    /** What taking the weapon up looked like, or null when nothing in the hands changed. Pure. */
+    static String takingUpSaid(String name, java.util.List<String> putAway, boolean alreadyInHand, boolean bothHands) {
+        if (alreadyInHand && putAway.isEmpty()) return null;
+        String grip = bothHands ? " in both hands" : "";
+        String away = putAway.isEmpty() ? "You " : "You put away the " + String.join(" and the ", putAway) + " and ";
+        String take = alreadyInHand ? "keep the " + name + " in hand" : "take up the " + name + grip;
+        return away + take + ".";
+    }
+
+    private WeaponAsked theWeaponTheHunterNamed(ActiveChronicle chronicle, String text) {
+        String clause = theInstrumentalClause(text);
+        if (clause == null) return WeaponAsked.NOTHING_NAMED;
+        // EVERY WEAPON WITHIN REACH OF THE HANDS: carried, worn, or inside something carried, which is the
+        // same reach equipByName uses. Arrows included, so "with an arrow" is never refused while a quiver of
+        // them hangs off the pack.
+        java.util.List<java.util.Map<String,Object>> mine = jdbc.queryForList(
+            "WITH RECURSIVE reachable(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' " +
+            "  UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reachable r ON r.id=ic.container_id " +
+            "  JOIN world_object nested ON nested.id=ic.item_id WHERE nested.lifecycle_state='ACTIVE') " +
+            "SELECT DISTINCT w.id, w.display_name, i.item_key, p.combat_role, p.hands_required, " +
+            "       (SELECT e.body_position FROM equipment_attachment e WHERE e.item_id=w.id " +
+            "         AND e.body_position IN ('HAND_LEFT','HAND_RIGHT') LIMIT 1) AS held_at " +
+            "  FROM reachable r JOIN world_object w ON w.id=r.id JOIN item_instance i ON i.object_id=w.id " +
+            "  JOIN weapon_profile p ON p.item_key=i.item_key ORDER BY w.display_name",
+            chronicle.id());
+        java.util.List<java.util.Map<String,Object>> named = rowsNamedIn(mine, clause);
+        if (!named.isEmpty()) {
+            java.util.Map<String,Object> it = named.stream().filter(w -> w.get("held_at") != null).findFirst().orElse(named.get(0));
+            String role = (String) it.get("combat_role");
+            // Thrown and loosed weapons fight from the pack: the encounter counts them as owned, not held.
+            if (!"HAND".equals(role) && !"BLUNT".equals(role)) return WeaponAsked.NOTHING_NAMED;
+            UUID id = (UUID) it.get("id");
+            String name = (String) it.get("display_name");
+            int hands = it.get("hands_required") == null ? 1 : ((Number) it.get("hands_required")).intValue();
+            String heldAt = (String) it.get("held_at");
+            if (heldAt != null) return new WeaponAsked(false, null, id, name, heldAt, null, hands, true);
+            java.util.Map<String,Object> slot = jdbc.query(
+                "SELECT c.body_position, c.layer FROM item_equipment_compatibility c WHERE c.item_key=? " +
+                "   AND c.body_position IN ('HAND_LEFT','HAND_RIGHT') " +
+                " ORDER BY CASE c.body_position WHEN 'HAND_RIGHT' THEN 0 ELSE 1 END, c.layer LIMIT 1",
+                rs -> rs.next() ? java.util.Map.<String,Object>of("pos", rs.getString(1), "layer", rs.getString(2)) : null,
+                it.get("item_key"));
+            if (slot == null)
+                // A hand weapon the catalogue gives no place in the hand. Said plainly rather than fought with
+                // something else; V520's validation found none, so this is a guard for a future row.
+                return WeaponAsked.refusal("You take hold of the " + name + ", and cannot find a grip on it to fight with.");
+            return new WeaponAsked(false, null, id, name, (String) slot.get("pos"), (String) slot.get("layer"), hands, false);
+        }
+        // NOTHING OF THEIRS ANSWERS TO IT. A refusal only when a weapon kind was actually named.
+        java.util.List<String> kinds = jdbc.queryForList(
+            "SELECT DISTINCT lower(regexp_replace(trim(d.display_name), '^.*[ _-]', '')) " +
+            "  FROM weapon_profile p JOIN item_definition d ON d.item_key = p.item_key", String.class);
+        String kind = aWeaponKindIn(clause, kinds);
+        if (kind == null) return WeaponAsked.NOTHING_NAMED;
+        java.util.List<String> carried = mine.stream().map(w -> (String) w.get("display_name")).distinct().toList();
+        java.util.List<String> ofThatKind = carried.stream()
+            .filter(n -> n != null && aWeaponKindIn(n, java.util.List.of(kind)) != null).toList();
+        return WeaponAsked.refusal(noSuchWeapon(whatWasAskedFor(clause, kind), kind, ofThatKind, carried));
+    }
+
+    /**
+     * PUT THE NAMED WEAPON IN THE HAND, AND ONLY IT (#1128). Returns what that looked like, or null.
+     *
+     * <p>A hand holds one thing, whatever layer the catalogue files it under: the stone knife sits in the hand
+     * as ATTACHED and the bronze one as CARRIED, and {@code equip} displaces only the same slot AND layer, so
+     * without this a knife and a spear could share a right hand. Any other WEAPON in either hand is put away
+     * too, because a hunter who named a spear fights with the spear, and leaving a second weapon held would let
+     * the practice and the wear each pick a different one. A weapon that wants both hands (V480's
+     * {@code hands_required}) empties the other hand of anything at all.
+     */
+    private String takeUpTheWeaponNamed(ActiveChronicle chronicle, WeaponAsked asked, Instant at) {
+        if (asked.take() == null) return null;
+        java.util.List<java.util.Map<String,Object>> held = jdbc.queryForList(
+            "SELECT e.item_id, w.display_name, e.body_position, " +
+            "       (p.item_key IS NOT NULL AND p.combat_role IN ('HAND','BLUNT')) AS a_weapon " +
+            "  FROM equipment_attachment e JOIN world_object w ON w.id=e.item_id " +
+            "  JOIN item_instance i ON i.object_id=w.id LEFT JOIN weapon_profile p ON p.item_key=i.item_key " +
+            " WHERE e.chronicle_id=? AND e.body_position IN ('HAND_LEFT','HAND_RIGHT') AND e.item_id<>? " +
+            " ORDER BY w.display_name",
+            chronicle.id(), asked.take());
+        boolean bothHands = asked.hands() >= 2;
+        java.util.List<String> putAway = new java.util.ArrayList<>();
+        for (java.util.Map<String,Object> h : held) {
+            boolean inTheSameHand = asked.slot().equals(h.get("body_position"));
+            if (inTheSameHand || bothHands || Boolean.TRUE.equals(h.get("a_weapon"))) {
+                if (items.unequip((UUID) h.get("item_id"), at)) putAway.add((String) h.get("display_name"));
+            }
+        }
+        if (!asked.inHand()) items.equip(asked.take(), asked.slot(), asked.layer());
+        return takingUpSaid(asked.name(), putAway, asked.inHand(), bothHands);
     }
 
     /**
