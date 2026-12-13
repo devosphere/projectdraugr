@@ -6256,7 +6256,14 @@ public class PhysicalItemService {
           : v.contains("legging") || v.contains("trouser") ? new Pattern("hide_leggings","Hide leggings", "hide", 1, 1, true)
           : v.contains("boot") || v.contains("shoe")       ? new Pattern("hide_boots",   "Hide boots",    "hide", 1, 1, true)
           : v.contains("tunic") || v.contains("woven")     ? new Pattern("fiber_tunic",  "Woven tunic",   null,   0, 6, false)
-          :                                                  new Pattern("hide_coat",    "Hide coat",     "hide", 2, 1, true);
+          : v.contains("coat") || v.contains("jacket") || v.contains("garment") || v.contains("cloth") || v.contains("wear")
+                                                           ? new Pattern("hide_coat",    "Hide coat",     "hide", 2, 1, true)
+          :                                                  null;
+        // A BLANKET IS NOT A COAT (#1125). Anything unrecognised used to become a hide coat, so "craft a fibre
+        // blanket" and "craft a bark shoulder cape" were answered with the skins a coat wants. The coat stays the
+        // answer to a request for a coat, or for clothing in general; anything else is told what this makes.
+        if (p == null)
+            return new String[]{"FAILED", "Cutting and stitching garments here makes a hide coat, hide leggings, hide boots, a fur cloak or a woven tunic, and what you named is none of those."};
 
         if (p.needsBlade() && !hasCuttingTool(chronicle))
             return new String[]{"FAILED", "You lay the material out and reach for something to cut it with. You have no blade."};
@@ -7610,7 +7617,9 @@ public class PhysicalItemService {
           : v.contains("char")                                  ? new Kit("char_tinder","Charred tinder","plant_fiber",2,false,"You char the fiber slowly and smother it before it burns away. What is left will take a spark that raw fiber would shrug off.")
           : v.contains("ember")||v.contains("bundle")           ? new Kit("ember_bundle","Ember bundle","plant_fiber",3,false,"You pack the fiber into a tight bundle with a hollow at its heart — somewhere an ember can travel and stay alive.")
           :                                                       null;
-        if (k == null) return new String[]{"FAILED","You turn the wood over in your hands without settling on what to make of it."};
+        // Name the kit this makes rather than a shrug (#1125): "craft a fire poker" was told only that the wood was
+        // turned over, which said nothing about why.
+        if (k == null) return new String[]{"FAILED","The fire kit shaped this way is a fire bow, a bearing block, a fire plough board, a fire saw set, charred tinder or an ember bundle, and what you named is none of those."};
         if (k.blade() && !hasCuttingTool(chronicle))
             return new String[]{"FAILED","The shaping needs a blade, and you have none."};
         if (!hasAtLeast(chronicle, k.needKey(), k.needQty()))

@@ -161,15 +161,25 @@ public class IntentReader {
      * shares the action's connection, so the savepoint is taken on exactly the transaction that holds the lock.
      */
     public void recordReading(java.util.UUID chronicle, String actionText, Reading reading, java.time.Instant at) {
+        recordReading(chronicle, actionText, reading, at, true);
+    }
+
+    /**
+     * ...and a reading the game would not take (#1125): an act whose handler does not make what the words named. It
+     * is filed REJECTED / MAKES_SOMETHING_ELSE under the act it named, so the receipt says what was proposed and
+     * why it was not run, rather than ACCEPTED for a reading that never ran.
+     */
+    public void recordReading(java.util.UUID chronicle, String actionText, Reading reading, java.time.Instant at, boolean fits) {
         if (jdbc == null || chronicle == null) return;
-        boolean named = reading != null && !reading.isEmpty();
+        boolean proposed = reading != null && !reading.isEmpty();
+        boolean named = proposed && fits;
         boolean inATransaction = TransactionSynchronizationManager.isActualTransactionActive();
         if (inATransaction) jdbc.execute("SAVEPOINT intent_reading_receipt");
         try {
             jdbc.update("INSERT INTO ai_procedure_receipt (chronicle_id, action_text, candidate_key, step_index, " +
                 "verdict, reason_code, confidence, cited_context, occurred_at) VALUES (?,?,?,1,?,?,?,?,?)",
-                chronicle, actionText, named ? reading.act() : "NONE",
-                named ? "ACCEPTED" : "REJECTED", named ? "FILLED_A_VOID" : "NO_READING",
+                chronicle, actionText, proposed ? reading.act() : "NONE",
+                named ? "ACCEPTED" : "REJECTED", named ? "FILLED_A_VOID" : proposed ? "MAKES_SOMETHING_ELSE" : "NO_READING",
                 reading == null ? 0 : reading.confidence(), new String[0], java.sql.Timestamp.from(at));
             if (inATransaction) jdbc.execute("RELEASE SAVEPOINT intent_reading_receipt");
         } catch (RuntimeException unfiled) {

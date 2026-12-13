@@ -553,14 +553,30 @@ public class ChronicleActionService {
         // own refusal, which is a better answer than any act) and BEFORE the duration is read off the act,
         // so a read act costs what that act costs rather than what a miss costs.
         // Only when the reader is ACTIVE: with AI off it is never consulted, so there is no reading to record.
-        if (intent == Intent.UNKNOWN && !meantForPeople && reader != null && reader.isActive()) {
+        //
+        // THE CATALOGUE WAS UNDERSTANDING THESE TOO, ONE STEP LATER (#1125). UNKNOWN here does not mean nothing
+        // understood the sentence: the assembly and recipe matchers are asked in the dispatch chain's last branch,
+        // after this. So with AI on, `craft a fibre blanket`, `fold a bark cup`, `craft a fire poker`, `twist plant
+        // fibre into cordage` and `craft a bark shoulder cape` -- every one a VERIFIED recipe that ran with AI off --
+        // were handed to the reader first, and it named CRAFT_GARMENT, CRAFT_BASKET, CRAFT_FIRE_TOOL and CRAFT_NET,
+        // whose handlers asked for hides, weaving lengths and net cordage. A recipe or an assembly that answers the
+        // words is asked first now, which is what "only at UNKNOWN" always meant.
+        String asked = text.toLowerCase(Locale.ROOT);
+        if (intent == Intent.UNKNOWN && !meantForPeople && reader != null && reader.isActive()
+            && !namesAnAssembly(asked) && !items.actionMatchesProcess(text)) {
             com.devosphere.draugr.ai.IntentReader.Reading reading = reader.read(text, ACTS_A_READER_MAY_NAME);
+            // AND A READING MUST MAKE WHAT WAS NAMED (#1125). A broad act name and a confidence score are not
+            // enough: the reader named COOK_MEAT for earthworms and CRAFT_BASKET for a cup. A maker act stands only
+            // where the words name something its handler makes; otherwise the reading is refused, recorded as
+            // refused, and the sentence goes on down the chain to the catalogue (and, with authoring on, to the
+            // Architect) like any other miss -- never to a handler that will ask for another product's materials.
+            boolean fits = reading.isEmpty() || aReadingMakesWhatWasNamed(reading.act(), asked, whatTheFireCooksByName());
             // The note about the reading may never cost the Chronicle the reading. recordReading runs behind a
             // savepoint so a bad row cannot mark this transaction rollback-only, and is caught here because the
             // failure still propagates — the two together are what make the record non-load-bearing.
-            try { reader.recordReading(chronicle.id(), text, reading, ticks.current().simulatedAt()); }
+            try { reader.recordReading(chronicle.id(), text, reading, ticks.current().simulatedAt(), fits); }
             catch (RuntimeException unrecorded) { /* the decision stands; only the note was lost */ }
-            if (!reading.isEmpty()) intent = Intent.valueOf(reading.act());
+            if (!reading.isEmpty() && fits) intent = Intent.valueOf(reading.act());
         }
         // HOW FAST THIS BODY WALKS (#1042, requirement 3). Read before the minutes are computed, because
         // the going of the country is only half of how long a journey takes -- the other half is the pack on
@@ -4367,6 +4383,9 @@ public class ChronicleActionService {
         // name a fire of its own for the ignition reading to be the one meant.
         if(((value.contains("start")||value.contains("make")||value.contains("kindle")||value.contains("set")
              ||value.contains("get")||value.contains("build"))&&word(value,"fire")&&askedToLightAFireAtAll(value)
+            // A THING MADE FOR THE FIRE IS NOT THE FIRE (#1125): `make a poker for the fire` was answered by crouching
+            // to light one. The sentence names its own object before "for the fire".
+            &&!A_THING_MADE_FOR_THE_FIRE.matcher(value).find()
             &&!value.contains("pit")&&!value.contains("firepit")&&!value.contains("hearth")&&!value.contains("ring")
             // "set fire to THEIR store" is arson against a people, which ConductService owns and prices. The
             // conduct pre-pass takes it whenever a community is in reach — but off the isle this rule would have
@@ -9485,6 +9504,46 @@ public class ChronicleActionService {
         Intent.SETTLE_CLAIM);
 
     /** The offered vocabulary, in enum order, as names. Package-visible so the suite can hold it to account. */
+    /**
+     * What each MAKER act's handler can make, in the words a person names it by (#1125). Read off the handlers
+     * themselves: craftGarment's five patterns, craftFireTool's six kits, the woven basket, the knotted net.
+     */
+    private static final Pattern A_THING_MADE_FOR_THE_FIRE = Pattern.compile(
+        "\\b(make|makes|making|carve|carving|cut|cutting|craft|crafting|shape|shaping|fashion|fashioning)\\s+(?:a|an|the|some|my)\\s+"
+        + "(?!fire\\b|fires\\b|blaze\\b|flame\\b)[a-z-]+(?:\\s+[a-z-]+)?\\s+(?:for|to tend|to stir|to poke)\\s+the\\s+fire\\b");
+
+    private static final java.util.Map<String, Pattern> WHAT_A_MAKER_MAKES = java.util.Map.of(
+        "CRAFT_GARMENT", Pattern.compile("\\b(coats?|cloaks?|leggings?|trousers?|tunics?|boots?|shoes?|garments?|clothes|clothing|jackets?)\\b"),
+        "CRAFT_FIRE_TOOL", Pattern.compile("\\b(fire ?bows?|bow ?drills?|bows?|bearing blocks?|sockets?|handholds?|plough boards?|plow boards?|fire ploughs?|fire plows?|fire saws?|char(red)? tinder|char cloth|ember bundles?|tinder bundles?)\\b"),
+        "CRAFT_BASKET", Pattern.compile("\\b(baskets?|creels?|panniers?|hampers?)\\b"),
+        "CRAFT_NET", Pattern.compile("\\b(nets?|netting|seines?)\\b"));
+
+    /** Words for meat in general, which the fire's own table (fire_cooking) leaves to its rows. */
+    private static final Pattern MEAT_IN_GENERAL = Pattern.compile(
+        "\\b(meat|meats|flesh|carcass|carcasses|game|kill|catch|what i have|what i am carrying|something)\\b");
+
+    /**
+     * Whether a reader's act makes what the words name (#1125). Acts that are not makers are not second-guessed: the
+     * dispatch chain's own gates answer those. A maker act fits only where the words name its product; COOK_MEAT
+     * fits only where they name something the fire cooks -- a fire_cooking row's own words, or meat in general.
+     * Pure, so the suite holds it to account without a model.
+     */
+    static boolean aReadingMakesWhatWasNamed(String act, String lower, java.util.List<String> whatTheFireCooks) {
+        if (act == null || lower == null) return true;
+        Pattern makes = WHAT_A_MAKER_MAKES.get(act);
+        if (makes != null) return makes.matcher(lower).find();
+        if (!"COOK_MEAT".equals(act)) return true;
+        if (MEAT_IN_GENERAL.matcher(lower).find()) return true;
+        for (String word : whatTheFireCooks == null ? java.util.List.<String>of() : whatTheFireCooks)
+            if (!word.isBlank() && Pattern.compile("\\b" + Pattern.quote(word.trim()) + "(e?s)?\\b").matcher(lower).find()) return true;
+        return false;
+    }
+
+    /** Every word the fire's cooking table answers to, lower-cased. */
+    private java.util.List<String> whatTheFireCooksByName() {
+        return jdbc.queryForList("SELECT DISTINCT lower(trim(k)) FROM fire_cooking, unnest(string_to_array(keywords, ',')) k", String.class);
+    }
+
     static final java.util.List<String> ACTS_A_READER_MAY_NAME = java.util.Arrays.stream(Intent.values())
         .filter(i -> !NOT_A_PLAYERS_SENTENCE.contains(i)).map(Enum::name).toList();
 
