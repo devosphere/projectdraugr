@@ -3611,6 +3611,109 @@ public class PhysicalItemService {
         return null;
     }
 
+    /** How many of an item the Chronicle can reach where it stands: carried, on the ground, in a store here. */
+    @Transactional(readOnly = true)
+    public int howManyInReach(UUID chronicle, String itemKey) {
+        return reachCount(chronicle, chronicleLocation(chronicle), itemKey);
+    }
+
+    /**
+     * ONE LINE OF A BILL FOR HAND-BUILT WORK (#1152): {@code count} of any ONE of {@code anyOf}, all of a kind,
+     * or, when {@code tool} is set, a tool of that class (CUTTING, STRIKING, AXE, DIG).
+     *
+     * <p>Traps and the camp structures keep their bills in Java rather than in material_process. The builders
+     * spend against them; this is how the same bill is SAID, so that asking what a snare needs is answered
+     * from what setting one actually checks.
+     */
+    public record Need(int count, java.util.List<String> anyOf, String tool) {
+        public static Need of(int count, String... anyOf) { return new Need(count, java.util.List.of(anyOf), null); }
+        public static Need tool(String toolClass) { return new Need(1, java.util.List.of(), toolClass); }
+    }
+
+    private boolean hasTheTool(UUID chronicle, String toolClass) {
+        return "DIG".equals(toolClass) ? diggingTool(chronicle) != null : hasToolOfClass(chronicle, toolClass);
+    }
+
+    /** Whether one need is met from what is in reach. */
+    @Transactional(readOnly = true)
+    public boolean meets(UUID chronicle, Need need) {
+        if (need.tool() != null) return hasTheTool(chronicle, need.tool());
+        for (String key : need.anyOf()) if (hasAtLeast(chronicle, key, need.count())) return true;
+        return false;
+    }
+
+    private static final String[] SMALL_NUMBERS =
+        {"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"};
+    static String counted(int n) { return n >= 0 && n < SMALL_NUMBERS.length ? SMALL_NUMBERS[n] : Integer.toString(n); }
+
+    private static String aToolOfTheClassSaid(String toolClass) {
+        return switch (toolClass) {
+            case "CUTTING" -> "a blade";
+            case "STRIKING" -> "something to strike with";
+            case "AXE" -> "an axe";
+            case "DIG" -> "a tool to dig with";
+            default -> "the right tool";
+        };
+    }
+
+    /** A catalogue name in lower case, so the bill says "dry grass bundle" and never "dry_grass_bundle". */
+    private String spokenName(String key) {
+        try {
+            String name = jdbc.query("SELECT display_name FROM item_definition WHERE item_key=?",
+                rs -> rs.next() ? rs.getString(1) : null, key);
+            if (name != null) return name.toLowerCase(java.util.Locale.ROOT);
+        } catch (RuntimeException ignored) { }
+        return key.replace('_', ' ');
+    }
+
+    /** "two of reed bundle, thatch bundle or dry grass bundle", "a blade", "eight dry branch". */
+    public String needSaid(Need need) {
+        if (need.tool() != null) return aToolOfTheClassSaid(need.tool());
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (String key : need.anyOf()) names.add(need.count() == 1 ? spokenName(key) : pluralOf(spokenName(key)));
+        if (names.size() == 1) return (need.count() == 1 ? "one " : counted(need.count()) + " ") + names.get(0);
+        return (need.count() == 1 ? "one " : counted(need.count()) + ", all of one kind, ") + "of " + joinOr(names);
+    }
+
+    /** What is in hand toward an unmet need: the best of its kinds, or nothing. */
+    private String towardIt(UUID chronicle, Need need) {
+        if (need.tool() != null) return "you have none";
+        String best = null; int most = 0;
+        for (String key : need.anyOf()) { int n = howManyInReach(chronicle, key); if (n > most) { most = n; best = key; } }
+        return best == null ? "you have none" : "you have " + counted(most) + " " + (most == 1 ? spokenName(best) : pluralOf(spokenName(best)));
+    }
+
+    /**
+     * WHAT A PIECE OF HAND-BUILT WORK TAKES, against what is in reach (#1152). {@code ways} are the bills it
+     * can be made by, tried in the order its builder tries them; the one nearest to hand is the one reckoned.
+     * Read-only. The answer to a question, so it SUCCEEDS whether or not the Chronicle can make the thing.
+     */
+    @Transactional(readOnly = true)
+    public String[] sayTheBill(UUID chronicle, String name, java.util.List<java.util.List<Need>> ways, String also) {
+        StringBuilder b = new StringBuilder(Character.toUpperCase(name.charAt(0)) + name.substring(1) + " takes ");
+        java.util.List<String> said = new java.util.ArrayList<>();
+        for (java.util.List<Need> way : ways) {
+            java.util.List<String> parts = new java.util.ArrayList<>();
+            for (Need n : way) parts.add(needSaid(n));
+            said.add(joinAnd(parts));
+        }
+        b.append(said.size() == 1 ? said.get(0) : "either " + String.join("; or ", said)).append('.');
+        if (also != null && !also.isBlank()) b.append(' ').append(also);
+
+        java.util.List<Need> nearest = null; java.util.List<Need> missingFromNearest = null;
+        for (java.util.List<Need> way : ways) {
+            java.util.List<Need> missing = new java.util.ArrayList<>();
+            for (Need n : way) if (!meets(chronicle, n)) missing.add(n);
+            if (missingFromNearest == null || missing.size() < missingFromNearest.size()) { nearest = way; missingFromNearest = missing; }
+        }
+        if (missingFromNearest == null || missingFromNearest.isEmpty())
+            return new String[]{"SUCCEEDED", b + " You have all of it to hand."};
+        java.util.List<String> lack = new java.util.ArrayList<>();
+        for (Need n : missingFromNearest) lack.add(needSaid(n) + " (" + towardIt(chronicle, n) + ")");
+        b.append(" You are still short of ").append(joinAnd(lack)).append('.');
+        return new String[]{"SUCCEEDED", b.toString()};
+    }
+
     @Transactional(readOnly = true)
     public boolean hasAtLeast(UUID chronicle, String itemKey, int required) {
         return reachCount(chronicle, chronicleLocation(chronicle), itemKey) >= required;
