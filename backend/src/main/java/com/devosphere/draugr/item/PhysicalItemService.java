@@ -7666,19 +7666,76 @@ public class PhysicalItemService {
      * two bark fibre bundles sat untouched in the pack. The act was right; the sentence taught the wrong
      * material, and a player learns this world from its sentences.
      *
-     * @return the item key consumed, or null if nothing to hand was fine and dry enough
+     * <p>What making a tinder nest came to (#1156): the stock it was made {@code from}, or, when that is null, the
+     * stock that was there but could not be carried as a nest ({@code noRoomWith}), or neither when nothing to hand
+     * takes a spark at all. Two refusals that are not the same refusal, and a player must be told which.
+     */
+    public record Tinder(String from, String noRoomWith) { }
+
+    /**
+     * Make a tinder nest from the first stock to hand that can be carried once it is one (#1156).
+     *
+     * <p>Chronicle 60 carried six plant fibre and was told twice that "nothing here is dry and fine enough to catch
+     * an ember"; it set a digging stick and a pelt down and the same craft worked. The capacity test ran BEFORE the
+     * stock was chosen, and asked for room for a whole new nest as if nothing were used up to make it, and its
+     * refusal came back as the same null as having no tinder at all. A nest from fibre is 40 g and 220 ml out of
+     * 80 g and 250 ml in: making it LIGHTENS the pack, and it was refused for weight.
+     *
+     * <p>So each stock is judged by the load AFTER the trade, the stock out and the nest in, which is the only
+     * load {@link #createCarriedItem} will hold the Chronicle to.
      */
     @Transactional
-    public String tinderFrom(Instant at) {
+    public Tinder makeTinder(Instant at) {
         UUID chronicle=activeChronicle();
-        if(capacityHeadroomUnits(chronicle,"tinder_nest")<=0) return null;
-        String from = null;
+        LoadState load = loadState(chronicle);
+        int[] nest = unitDimensions("tinder_nest");
+        String noRoomWith = null;
         // Bare-hand tinder stock (#192): dry leaf litter, dry twigs, and a tuft of shed fur all take a spark.
-        for (String k : new String[]{"cattail_fluff","birch_polypore","fatwood_stick","wood_shaving","plant_fiber","fallen_leaf_litter","dry_twig","shed_fur_tuft"})
-            if (hasAtLeast(chronicle, k, 1)) { from = k; break; }
-        if(from==null || !consumeOne(chronicle,from,at)) return null;
-        createCarriedItem(chronicle,"tinder_nest","Tinder nest",at,"CRAFTED");
-        return from;
+        for (String k : new String[]{"cattail_fluff","birch_polypore","fatwood_stick","wood_shaving","plant_fiber","fallen_leaf_litter","dry_twig","shed_fur_tuft"}) {
+            if (!hasAtLeast(chronicle, k, 1)) continue;
+            // Only a unit taken OUT OF THE PACK lightens it. Stock lying in reach on the ground is consumed too,
+            // and then the nest is all gain to the load.
+            int[] in = nextConsumedIsCarried(chronicle, k) ? unitDimensions(k) : new int[]{0, 0};
+            if (!fitsOnceTraded(load, in, nest)) { if (noRoomWith == null) noRoomWith = k; continue; }
+            if (!consumeOne(chronicle, k, at)) continue;
+            createCarriedItem(chronicle,"tinder_nest","Tinder nest",at,"CRAFTED");
+            return new Tinder(k, null);
+        }
+        return new Tinder(null, noRoomWith);
+    }
+
+    /**
+     * Whether the unit {@link #consumeOne} would take next is one the Chronicle CARRIES, in its pack or in something
+     * the pack holds, rather than one lying in reach (#1156). Same order consumeFromReach spends in.
+     */
+    private boolean nextConsumedIsCarried(UUID chronicle, String itemKey) {
+        UUID location = chronicleLocation(chronicle);
+        UUID next = jdbc.query(REACHABLE_CTE +
+            "SELECT r.id FROM reachable r JOIN item_instance i ON i.object_id=r.id JOIN world_object w ON w.id=r.id " +
+            "WHERE i.item_key=? " + POOREST_FIRST + "LIMIT 1",
+            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chronicle, location, itemKey, chronicle);
+        if (next == null) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "WITH RECURSIVE up(id, owner) AS (SELECT id, current_owner_id FROM world_object WHERE id=? " +
+            "  UNION ALL SELECT w.id, w.current_owner_id FROM world_object w JOIN up ON w.id=up.owner) " +
+            "SELECT EXISTS(SELECT 1 FROM up WHERE owner=?)", Boolean.class, next, chronicle));
+    }
+
+    /** An item's unit mass (g) and bulk (ml), zeros when the catalogue has no figure. */
+    private int[] unitDimensions(String itemKey) {
+        return jdbc.query("SELECT unit_mass_grams,unit_volume_ml FROM item_definition WHERE item_key=?",
+            rs -> rs.next() ? new int[]{rs.getInt(1), rs.getInt(2)} : new int[]{0, 0}, itemKey);
+    }
+
+    /**
+     * Whether a load stays within what can be carried once one unit {@code in} is given up and one unit {@code out}
+     * is made from it (#1156): the load after the trade, against the same limits {@link #assertCarryCapacity} holds.
+     * Pure.
+     */
+    static boolean fitsOnceTraded(LoadState load, int[] in, int[] out) {
+        return load.massGrams() - in[0] + out[0] <= load.sustainedMassCapacityGrams()
+            && load.bulkMl() - in[1] + out[1] <= load.directBulkCapacityMl()
+            && out[0] <= load.maximumSingleLiftGrams();
     }
 
     @Transactional

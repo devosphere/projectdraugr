@@ -1456,10 +1456,18 @@ public class ChronicleActionService {
             // fluff, birch polypore, fatwood, shavings, plant fibre, leaf litter, dry twigs, shed fur — and
             // returned a boolean, so every one of them was reported as plant fibre. A player learns this world
             // from its sentences, and that one taught a material the act had not touched.
-            String from = items.tinderFrom(resolvedAt);
-            if (from != null) {
-                String what = items.plainNamesOf(java.util.List.of(from)).get(0);
+            // A FULL PACK IS NOT WET TINDER (#1156). Two refusals, two answers: a load that cannot take the nest
+            // says so and names the stock that is waiting, so the player sets something down instead of going
+            // looking for drier fibre they already have.
+            PhysicalItemService.Tinder made = items.makeTinder(resolvedAt);
+            if (made.from() != null) {
+                String what = items.plainNamesOf(java.util.List.of(made.from())).get(0);
                 perception = "You tease " + what + " apart into a loose, dry nest, fine enough to hold a spark.";
+            } else if (made.noRoomWith() != null) {
+                outcome="FAILED";
+                String what = items.plainNamesOf(java.util.List.of(made.noRoomWith())).get(0);
+                perception = "You have " + what + " fine and dry enough to take a spark, but you are carrying all you can, "
+                    + "and a nest of it is more than you can find room for. Set something down and you can make it.";
             } else { outcome="FAILED"; perception="You pull at what you have, but nothing here is dry and fine enough to catch an ember."; }
         }
         else if (intent == Intent.CRAFT_DESK) { if (items.craftFurniture(chronicle.id(),chronicle.location(),"wooden_desk","Wooden desk",5,0,false,0,0,resolvedAt)) perception="You lash cut branches into a broad, steady work surface and set it in place. The desk stands where you built it."; else { outcome="FAILED"; perception="Without a blade, sound branches, and fiber to bind them, no surface holds together."; } }
