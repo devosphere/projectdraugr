@@ -2683,6 +2683,71 @@ public class WildlifeEncounterService {
     }
 
     /**
+     * LET A CATCH GO (#1163). Chronicle 60 said "Release the harpy from the snare without harming it" and was
+     * answered by SNARE, which set a snare and charged twenty-five minutes, and the harpy stayed in the trap.
+     *
+     * <p><b>Whether it CAN be let go is the set's, and the game has already said so.</b> Its own narration for a held
+     * catch is the truth to honour: a snare "has drawn tight on a harpy, and it is still", a deadfall "lies under
+     * the weight of it" — those hold their catch dead, and a request to free it is answered by saying so, with
+     * nothing changed and the catch left where it is to be taken out or left. A cage, a pit, a fish trap and a net
+     * hold theirs alive ("pressing at the bars", "cannot get out", "turning against the withies", "stopped
+     * fighting"), and those can be opened: the catch goes, and is not created anywhere or taken into the pack.
+     *
+     * <p>The set is left as an emptied one is left — sprung, standing, wanting resetting — so the reset act re-arms
+     * it and nothing is built twice. Which set, when more than one holds something: the one holding the creature
+     * named, else the kind of set named, else the one that has held its catch longest. Trap catches are drawn from
+     * what moves through the ground and take nothing from a counted population, so letting one go gives nothing
+     * back to one either.
+     */
+    @Transactional
+    public EncounterResult releaseTheCatch(UUID chronicle, UUID chunk, Instant at, String text) {
+        String v = text == null ? "" : text.toLowerCase(java.util.Locale.ROOT);
+        java.util.List<java.util.Map<String,Object>> holding = jdbc.query(
+            "SELECT object_id, trap_kind, holding_species, built_from FROM placed_trap " +
+            " WHERE chunk_id=? AND holding_species IS NOT NULL AND NOT sprung ORDER BY held_since, object_id FOR UPDATE",
+            (rs, row) -> {
+                java.util.Map<String,Object> m = new java.util.HashMap<>();
+                m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2)); m.put("held", rs.getString(3));
+                java.sql.Array a = rs.getArray(4);
+                m.put("whole", a == null ? null : wholeTrapIn((String[]) a.getArray()));
+                return m;
+            }, chunk);
+        if (holding.isEmpty()) {
+            boolean standing = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM placed_trap WHERE chunk_id=? AND NOT sprung)", Boolean.class, chunk));
+            return new EncounterResult("FAILED", standing
+                ? "Nothing is held in your sets here, so there is nothing to let go."
+                : "There is nothing of yours standing here, and nothing held in anything to let go.");
+        }
+        java.util.Map<String,Object> set = holding.stream()
+            .filter(t -> PhysicalItemService.saidAsASpeciesName(v, (String) t.get("held"))).findFirst()
+            .orElseGet(() -> {
+                String kind = kindNamedIn(v);
+                return holding.stream().filter(t -> kind != null && kind.equals(t.get("kind"))).findFirst().orElse(holding.get(0));
+            });
+        String kind = (String) set.get("kind"), what = display((String) set.get("held"));
+        if ("SNARE".equals(kind) || "DEADFALL".equals(kind))
+            return new EncounterResult("FAILED", ("SNARE".equals(kind)
+                ? "The snare drew tight on the " + what + " and held it until it was still. It is dead, and there is nothing "
+                : "The deadfall came down on the " + what + " with all its weight. It is dead, and there is nothing ")
+                + "left in it to let go. You can take it out of the " + kindName(kind) + ", or leave it where it lies.");
+        int freed = jdbc.update("UPDATE placed_trap SET sprung=true, holding_species=NULL, held_since=NULL, checked_at=? " +
+            "WHERE object_id=? AND holding_species IS NOT NULL", Timestamp.from(at), set.get("id"));
+        if (freed == 0) return new EncounterResult("FAILED", "You reach for it and there is nothing there — the set is already empty.");
+        String gone = switch (kind) {
+            case "CAGE" -> "You lift the cage door and stand well back. The " + what + " goes out low and fast and is gone. "
+                + "The cage stands open and empty.";
+            case "PIT" -> "You lay a long branch down into the pit and step away from the edge. In time the " + what
+                + " finds the slope of it, scrambles up and is gone. The cover is spoiled; the digging stands.";
+            case "FISH_TRAP" -> "You lift the " + (set.get("whole") != null ? key2name((String) set.get("whole")).toLowerCase(java.util.Locale.ROOT) : "trap")
+                + " to the shallows and tip it. The " + what + " slides out into the water and is gone.";
+            default -> "You work the " + what + " free of the mesh, slowly, careful of it, and open your hands. It is gone "
+                + "almost before you have let go.";
+        };
+        return new EncounterResult("SUCCEEDED", gone + " The set wants resetting before it will take anything again.");
+    }
+
+    /**
      * EMPTY A TRAP THAT IS HOLDING SOMETHING (#1026) — the act that was folded into checking.
      *
      * <p>Against RECORDED STATE and never a fresh roll: the hold is cleared in the same statement that reads
