@@ -127,6 +127,12 @@ class ADrySpellAndTheBirdsIntegrationTest {
     }
 
     private int reap(UUID chronicle) {
+        // The same hands at every reaping (#1133): farming practice now keeps some of a late stand's loss, and every
+        // sowing and reaping here is practice, so without this the later late stands would be saved by the reaper
+        // and not lost to the birds this test measures.
+        jdbc.update("DELETE FROM chronicle_skill_practice WHERE chronicle_id=? AND skill_key='FARMING'", chronicle);
+        jdbc.update("DELETE FROM chronicle_capability_adaptation WHERE chronicle_id=?", chronicle);
+        jdbc.update("INSERT INTO chronicle_capability_adaptation (chronicle_id) VALUES (?)", chronicle);
         int before = heads(chronicle);
         ChronicleActionService.ActionResult cut = actions.resolve("reap the crop");
         assertEquals("SUCCEEDED", cut.outcome(), () -> "the ripe stand must be reapable: " + cut.perception());
