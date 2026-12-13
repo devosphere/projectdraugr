@@ -5536,4 +5536,13 @@ class IntentClassificationRegressionTest {
         for (String s : new String[]{"dismantle the debris hut", "take apart the hut", "reclaim the materials from the hut", "salvage the hut", "tear it down", "take this apart"})
             assertEquals("DISMANTLE", classify(s), s);
     }
+
+    // #1125: a thing made FOR the fire is not the fire. `make a poker for the fire` was answered by crouching to light one.
+    @Test void aPokerForTheFireIsNotAFire() throws Exception {
+        assertNotEquals("LIGHT_FIRE", classify("make a poker for the fire"));
+        assertNotEquals("LIGHT_FIRE", classify("carve a poker for the fire"));
+        assertEquals("LIGHT_FIRE", classify("make a fire for the night"));
+        assertEquals("LIGHT_FIRE", classify("make a fire"));
+        assertEquals("LIGHT_FIRE", classify("start a fire to cook"));
+    }
 }

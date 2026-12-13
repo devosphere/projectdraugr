@@ -148,12 +148,12 @@ class IntentReaderTest {
      * therefore present as the deterministic game being untouched, which is the one lie the receipt must not be
      * able to tell. Caught here, it cannot reach a database at all.
      *
-     * <p>Read out of V359, V372 and V511 rather than restated, so widening the writer without widening the
+     * <p>Read out of V359, V372, V511 and V528 rather than restated, so widening the writer without widening the
      * constraint fails before anything runs.
      */
     @Test void everyCodeThisWritesIsOneTheConstraintNames() throws Exception {
         String migrations = Files.list(Path.of("src/main/resources/db/migration"))
-            .filter(p -> p.getFileName().toString().matches("V(359|372|511)__.*\\.sql"))
+            .filter(p -> p.getFileName().toString().matches("V(359|372|511|528)__.*\\.sql"))
             .sorted()
             .map(p -> { try { return Files.readString(p); } catch (Exception e) { throw new RuntimeException(e); } })
             .reduce("", (a, b) -> a + "\n" + b);
@@ -165,7 +165,7 @@ class IntentReaderTest {
         String reasonList = null;
         while (reasons.find()) reasonList = reasons.group(1);
         assertNotNull(reasonList, "no reason_code CHECK found at all");
-        for (String code : List.of("FILLED_A_VOID", "NO_READING"))
+        for (String code : List.of("FILLED_A_VOID", "NO_READING", "MAKES_SOMETHING_ELSE"))
             assertTrue(reasonList.contains("'" + code + "'"),
                 code + " is written by recordReading but the CHECK does not name it: " + reasonList);
 
@@ -209,6 +209,13 @@ class IntentReaderTest {
                 + ". A separate transaction's foreign-key check waits on the FOR UPDATE that "
                 + "ChronicleActionService.resolve holds on the Chronicle row, and waits forever: the holder is "
                 + "suspended in the JVM, so no deadlock detector can see it. That cost six hours of CI once.");
+        // #1125's overload writes the same row, for a reading the game refused, and is held to the same rule.
+        var withFit = IntentReader.class.getMethod("recordReading",
+            java.util.UUID.class, String.class, IntentReader.Reading.class, java.time.Instant.class, boolean.class);
+        var txFit = withFit.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        if (txFit != null)
+            assertFalse(forbidden.contains(txFit.propagation()),
+                "the refused-reading receipt must share the action's transaction too, but declares " + txFit.propagation());
 
         // And the savepoint is really there, because without it "a bad row cannot cost the action" is only
         // intended. Asserted on the source, since a savepoint is three SQL statements and not an annotation.
