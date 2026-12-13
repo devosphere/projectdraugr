@@ -5415,4 +5415,45 @@ class IntentClassificationRegressionTest {
         assertEquals("STRIP_BARK", classify("gather willow bark"));
         assertEquals("STRIP_BARK", classify("strip the bark"));
     }
+
+    /**
+     * A REST TOLD IN DETAIL IS STILL A REST (#1154). The live middle step, "rest for two hours inside the hut beside
+     * the banked fire", banked the fire for two hours. The surroundings are where the act happens, not the act.
+     */
+    @Test void aRestBesideABankedFireIsARest() throws Exception {
+        assertEquals("REST", classify("rest for two hours inside the hut beside the banked fire"));
+        assertEquals("REST", classify("Rest for two hours inside the debris hut."), "the control");
+        assertEquals("REST", classify("rest beside the fire until the coals are banked"));
+        assertEquals("REST", classify("rest by the unbanked fire"), "an unbanked fire described is not unbanked");
+        assertEquals("REST", classify("I rest on the riverbank"));
+        assertNotEquals("BANK_FIRE", classify("I rest on the riverbank by the fire"), "a riverbank is not banking");
+        assertEquals("SLEEP", classify("sleep beside the banked fire"));
+        assertEquals("SLEEP", classify("lie down beside the banked coals"));
+
+        assertEquals("WARM_BODY", classify("rest by the fire"), "act ten's settlement, kept");
+        // "banked" said of the fire with no rest at all: only the verb-only banking rule decides these.
+        assertNotEquals("BANK_FIRE", classify("warm my hands at the banked fire"));
+        assertNotEquals("BANK_FIRE", classify("sit by the banked embers"));
+        assertNotEquals("BANK_FIRE", classify("cook the fish on the riverbank fire"));
+        // The orders are still orders.
+        assertEquals("BANK_FIRE", classify("bank the fire"));
+        assertEquals("BANK_FIRE", classify("bank the fire for the night"));
+        assertEquals("BANK_FIRE", classify("bank it"));
+        assertEquals("BANK_FIRE", classify("cover the coals with ash"));
+        assertEquals("UNBANK_FIRE", classify("unbank the fire"));
+        assertEquals("UNBANK_FIRE", classify("wake the embers"));
+    }
+
+    @Test void theOpeningRestVerb() {
+        assertEquals("REST", ChronicleActionService.aRestOpensTheSentence("rest for two hours beside the banked fire"));
+        assertEquals("REST", ChronicleActionService.aRestOpensTheSentence("let me rest"));
+        assertEquals("REST", ChronicleActionService.aRestOpensTheSentence("I will rest here"));
+        assertEquals("SLEEP", ChronicleActionService.aRestOpensTheSentence("go sleep in the hut"));
+        assertEquals("SLEEP", ChronicleActionService.aRestOpensTheSentence("lie down by the fire"));
+        assertNull(ChronicleActionService.aRestOpensTheSentence("rest the pot on the coals"));
+        assertNull(ChronicleActionService.aRestOpensTheSentence("bank the fire and rest"));
+        assertNull(ChronicleActionService.aRestOpensTheSentence("bed down the stock"), "tending the animals");
+        assertNull(ChronicleActionService.aRestOpensTheSentence("lay down the spear"), "putting it down");
+        assertNull(ChronicleActionService.aRestOpensTheSentence(null));
+    }
 }
