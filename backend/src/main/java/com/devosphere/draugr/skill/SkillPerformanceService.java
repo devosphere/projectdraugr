@@ -37,7 +37,11 @@ public class SkillPerformanceService {
     /** One skill's profile: a metric at mastery, or null where the skill does not change it (with the reason). */
     public record Profile(String skill, Double successAtMastery, String successNa, Double energyAtMastery,
                           String energyNa, Double timeAtMastery, String timeNa, Double wasteKeptAtMastery,
-                          String wasteNa, int wiredBy, String status) { }
+                          String wasteNa, int wiredBy, String status,
+                          java.util.Set<Metric> wired) {
+        /** Whether the live resolvers apply this metric yet (V531): a profile never acts ahead of its tested code. */
+        public boolean wires(Metric metric) { return wired.contains(metric); }
+    }
 
     /** What this competence does to one action, with the competence it was read at. */
     public record Effect(String skill, double competence, Profile profile) {
@@ -72,11 +76,11 @@ public class SkillPerformanceService {
     public Optional<Profile> profileOf(String skill) {
         if (skill == null) return Optional.empty();
         return jdbc.query("SELECT skill_key, success_at_mastery, success_na, energy_at_mastery, energy_na, "
-                + "time_at_mastery, time_na, waste_kept_at_mastery, waste_na, wired_by, status "
+                + "time_at_mastery, time_na, waste_kept_at_mastery, waste_na, wired_by, status, wired_metrics "
                 + "FROM skill_performance_profile WHERE skill_key = ?",
             rs -> rs.next() ? Optional.of(new Profile(rs.getString(1), num(rs.getObject(2)), rs.getString(3),
                 num(rs.getObject(4)), rs.getString(5), num(rs.getObject(6)), rs.getString(7), num(rs.getObject(8)),
-                rs.getString(9), rs.getInt(10), rs.getString(11))) : Optional.<Profile>empty(), skill);
+                rs.getString(9), rs.getInt(10), rs.getString(11), wiredOf(rs.getArray(12)))) : Optional.<Profile>empty(), skill);
     }
 
     /**
@@ -86,6 +90,16 @@ public class SkillPerformanceService {
     @Transactional(readOnly = true)
     public Optional<Effect> effectFor(UUID chronicle, String skill) {
         return profileOf(skill).map(p -> new Effect(skill, skills.competence(chronicle, skill), p));
+    }
+
+    /**
+     * The effect to APPLY to one metric of a live action: present only when the skill has a profile AND that
+     * metric is wired (V531). Resolvers ask this, never {@link #effectFor}, so wiring is a recorded decision.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Effect> wiredFor(UUID chronicle, String skill, Metric metric) {
+        return profileOf(skill).filter(p -> p.wires(metric))
+            .map(p -> new Effect(skill, skills.competence(chronicle, skill), p));
     }
 
     /**
@@ -102,6 +116,12 @@ public class SkillPerformanceService {
                 + "baseline, effective, reason) VALUES (?,?,?,?,?,?,?,?) "
                 + "ON CONFLICT (action_id, skill_key, metric) WHERE action_id IS NOT NULL DO NOTHING",
             action, chronicle, effect.skill(), metric.name(), effect.competence(), baseline, effective, reason);
+    }
+
+    private static java.util.Set<Metric> wiredOf(java.sql.Array array) throws java.sql.SQLException {
+        java.util.EnumSet<Metric> wired = java.util.EnumSet.noneOf(Metric.class);
+        if (array != null) for (Object m : (Object[]) array.getArray()) wired.add(Metric.valueOf(m.toString()));
+        return wired;
     }
 
     private static Double num(Object o) {
