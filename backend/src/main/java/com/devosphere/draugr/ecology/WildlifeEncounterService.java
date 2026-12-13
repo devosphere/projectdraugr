@@ -2033,6 +2033,76 @@ public class WildlifeEncounterService {
     }
 
     public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText) {
+        return setTrap(chronicle, chunk, at, actionText, 1);
+    }
+
+    /**
+     * SET AS MANY AS WERE ASKED FOR (#1166). Chronicle 60 said "set 3 small-game snares" with seven bundles of fibre
+     * in hand -- enough for three -- and one snare was set, one bill spent, and the reply said nothing of the
+     * other two. Each set is now built on its own, with every check a single set has (water for a fish trap, its
+     * own bill, its own bait), one after another, stopping at the first that cannot be built; the reply says how
+     * many stand, and when it is fewer than asked, why. Nothing is set that was not paid for.
+     */
+    public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText, int asked) {
+        EncounterResult first = placeOne(chronicle, chunk, at, actionText);
+        if (asked <= 1 || !"SUCCEEDED".equals(first.outcome())) return first;
+        int placed = 1;
+        EncounterResult stopped = null;
+        while (placed < asked) {
+            EncounterResult next = placeOne(chronicle, chunk, at, actionText);
+            if (!"SUCCEEDED".equals(next.outcome())) { stopped = next; break; }
+            placed++;
+        }
+        String kind = trapKindIn(actionText.toLowerCase(java.util.Locale.ROOT));
+        String many = countWord(placed) + " " + TRAP_PLURALS.getOrDefault(kind, "traps");
+        if (stopped == null)
+            return new EncounterResult("SUCCEEDED", "You build them one after another and set them along the runs: "
+                + many + ", as you meant. They stand there after you have gone. What comes to them is not yours to decide.");
+        String why = items.sayTheBill(chronicle, TRAP_NAMES.get(kind), TRAP_BILLS.get(kind), null)[1];
+        return new EncounterResult("PARTIAL", "You set " + many + " of the " + countWord(asked) + " you meant to, and then "
+            + "there was nothing left to build another from. " + why);
+    }
+
+    /** A count as a person says it (#1166). */
+    static String countWord(int n) {
+        String[] w = {"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"};
+        return n >= 0 && n < w.length ? w[n] : String.valueOf(n);
+    }
+
+    static final java.util.Map<String, String> TRAP_PLURALS = java.util.Map.of(
+        "SNARE", "snares", "DEADFALL", "deadfalls", "PIT", "covered pits", "FISH_TRAP", "fish traps",
+        "CAGE", "cage traps", "NET", "nets", "BIRD_NET", "bird nets");
+
+    /**
+     * HOW MANY OF THE SETS ASKED FOR CAN BE BUILT FROM WHAT IS IN REACH (#1166), without building any. Read ahead of
+     * the clock so the act takes as many sets' time as it will actually make. The same bills, in the same order of
+     * preference, that building spends; a made water trap carried counts as one set each.
+     */
+    @Transactional(readOnly = true)
+    public int setsThatCanBeBuilt(UUID chronicle, String actionText, int asked) {
+        String kind = trapKindIn(actionText.toLowerCase(java.util.Locale.ROOT));
+        java.util.Map<String, Integer> have = new java.util.HashMap<>();
+        for (java.util.List<PhysicalItemService.Need> way : TRAP_BILLS.get(kind))
+            for (PhysicalItemService.Need n : way) have.computeIfAbsent(n.anyOf().get(0), k -> items.howManyInReach(chronicle, k));
+        int made = 0;
+        if (kind.equals("FISH_TRAP")) for (String key : WHOLE_WATER_TRAPS) made += items.howManyInReach(chronicle, key);
+        while (made < asked) {
+            boolean built = false;
+            for (java.util.List<PhysicalItemService.Need> way : TRAP_BILLS.get(kind)) {
+                boolean all = true;
+                for (PhysicalItemService.Need n : way) if (have.get(n.anyOf().get(0)) < n.count()) { all = false; break; }
+                if (!all) continue;
+                for (PhysicalItemService.Need n : way) have.merge(n.anyOf().get(0), -n.count(), Integer::sum);
+                built = true;
+                break;
+            }
+            if (!built) break;
+            made++;
+        }
+        return Math.min(made, asked);
+    }
+
+    private EncounterResult placeOne(UUID chronicle, UUID chunk, Instant at, String actionText) {
         String v = actionText.toLowerCase(java.util.Locale.ROOT);
         String kind = trapKindIn(v);
         // What this set actually cost, recorded so the lift can return it (#37, V418). Filled by `spend`,
