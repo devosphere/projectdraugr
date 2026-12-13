@@ -3809,6 +3809,21 @@ public class ChronicleActionService {
         // taming. An animal must be named, by the same vocabulary the legacy hunt rule reads, so "hunt for
         // firewood" is not a fight. And a beast the Chronicle KEEPS, or a sentence that says tame/befriend,
         // is left to the rules that own those, so a keeper is never sent to hunt their own goat.
+        // A REST TOLD IN DETAIL IS STILL A REST (#1154), the same settlement as the hunt below. Live, Chronicle 60:
+        //
+        //   Set a small-game snare; rest for two hours inside the hut beside the banked fire; check the snare.
+        //       -> step 2 BANK_FIRE / SUCCEEDED, 120 minutes, "You rake the coals into a tight heap..."
+        //   Rest for two hours inside the debris hut.     -> REST / SUCCEEDED, 120 minutes (the control)
+        //
+        // REST and SLEEP are decided at the very bottom of classifyLegacy, so every rule above them reads the
+        // surroundings as the act: "banked" said where the fire was, and the banking rule heard an order. The verb
+        // that OPENS the sentence is the act; "beside the banked fire" is where it happens.
+        String opensWithRest = aRestOpensTheSentence(value);
+        if ("SLEEP".equals(opensWithRest)) return Intent.SLEEP;
+        // "rest by the fire" stays WARM_BODY (act ten, #37): the warming rule below claims sit/stand/stay/rest "by",
+        // "at" or "near the fire", and that settlement is kept. Only the rest it never claimed is decided here.
+        if ("REST".equals(opensWithRest)
+            && !(value.contains("by the fire")||value.contains("at the fire")||value.contains("near the fire"))) return Intent.REST;
         if(aHuntOpensTheSentence(value) && namesQuarryToHunt(value) && !items.keepsSuchABeast(value)
            && !value.contains("tame") && !value.contains("befriend") && !value.contains("domesticate"))
             return Intent.CONFRONT_WILDLIFE;
@@ -4200,7 +4215,7 @@ public class ChronicleActionService {
            ||value.contains("wake the fire")||value.contains("wake the coals")||value.contains("wake the embers")
            ||value.contains("rouse the fire")||value.contains("rouse the coals")||value.contains("rouse the embers")) return Intent.UNBANK_FIRE;
         // And "bank it for the night" and "damp it down", which are how banking is actually said.
-        if((value.contains("bank")||value.contains("cover the coals")||value.contains("cover the embers")||value.contains("preserve the ember")||value.contains("rake the coals"))&&(value.contains("fire")||value.contains("coal")||value.contains("ember"))
+        if((BANKING_IT.matcher(value).find()||value.contains("cover the coals")||value.contains("cover the embers")||value.contains("preserve the ember")||value.contains("rake the coals"))&&(value.contains("fire")||value.contains("coal")||value.contains("ember"))
            ||value.contains("bank it")||value.contains("bank them")||value.contains("damp it down")||value.contains("damp down the")
            ||value.contains("let it burn down")||value.contains("let the fire burn down")) return Intent.BANK_FIRE;
         if((value.contains("tend")||value.contains("keep the fire")||value.contains("keep it going")||value.contains("maintain")
@@ -6934,6 +6949,40 @@ public class ChronicleActionService {
             if (WRITTEN_THINGS.contains(said[next])) return true;
         return false;
     }
+
+    /** What may follow "rest" when it is the Chronicle resting, not a thing being rested on something (#1154). */
+    private static final java.util.Set<String> RESTING_ON = java.util.Set.of(
+        "for", "a", "an", "awhile", "beside", "by", "near", "in", "inside", "under", "until", "till", "here", "there",
+        "now", "up", "against", "on", "my", "and", "then", "while", "within", "at", "out", "easy", "quietly", "briefly");
+
+    /**
+     * Whether the sentence OPENS with resting or sleeping, after the words that only open a request (#1154).
+     * "SLEEP", "REST", or null. Pure.
+     *
+     * <p>"rest" is held to the intransitive: "rest for two hours beside the banked fire" is the Chronicle resting,
+     * "rest the pot on the coals" is setting a pot down, so the word after it must be one of {@link #RESTING_ON}
+     * or nothing at all.
+     */
+    static String aRestOpensTheSentence(String value) {
+        if (value == null) return null;
+        String[] said = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z]+", " ").trim().split(" ");
+        int at = 0;
+        while (at < said.length && (OPENS_A_REQUEST.contains(said[at]) || "go".equals(said[at]) || "try".equals(said[at])
+                                    || "to".equals(said[at]))) at++;
+        if (at >= said.length) return null;
+        String verb = said[at], next = at + 1 < said.length ? said[at + 1] : "";
+        if (verb.equals("sleep") || verb.equals("nap") || verb.equals("doze")) return "SLEEP";
+        // "lie down" and "bed down" only with nothing after, or a resting word: "bed down the stock" is tending the
+        // animals, and "lay down the spear" is putting it down, so "lay" is not read at all.
+        String after = at + 2 < said.length ? said[at + 2] : "";
+        if ((verb.equals("lie") || verb.equals("bed")) && next.equals("down") && (after.isEmpty() || RESTING_ON.contains(after)))
+            return "SLEEP";
+        if (verb.equals("rest") && (next.isEmpty() || RESTING_ON.contains(next))) return "REST";
+        return null;
+    }
+
+    /** "bank" said as a VERB: bank, banks, banking. Not "the banked fire", which is where it is, nor "riverbank". */
+    private static final Pattern BANKING_IT = Pattern.compile("\\bbank(?:s|ing)?\\b");
 
     /** The verbs that open a hunt (#1151). Only these two: "kill", "attack" and "spear" are said of kept stock, fish and fights alike. */
     private static final java.util.Set<String> HUNTING_VERBS = java.util.Set.of("hunt", "hunts", "stalk", "stalks");
