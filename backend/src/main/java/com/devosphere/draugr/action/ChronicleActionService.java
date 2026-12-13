@@ -681,6 +681,9 @@ public class ChronicleActionService {
         // it, and Chronicle 57 still Sleep deprived at 50.52 hours after three full sheltered nights.
         // advanceTo reads this window and accrues debt for the AWAKE part of its span only.
         if (intent == Intent.SLEEP) physiology.sleepingThrough(chronicle.id(), ticks.current().simulatedAt(), minutes);
+        // AND WHERE THE SPAN IS SPENT (#1172), for the same reason: the tick at its end decides whether the hut's smoke
+        // was breathed, and only this knows whether the act was done under the roof or out beside the fire.
+        if (minutes > 0) physiology.spendingTheSpan(chronicle.id(), underTheRoof(intent.name(), text == null ? "" : text.toLowerCase(java.util.Locale.ROOT)));
         Instant resolvedAt = ticks.advanceBy(Duration.ofMinutes(minutes)).simulatedAt();
         // A BODY THAT DID NOT LIVE THROUGH THE SPAN DOES NOT DO THE ACT (#884). The clock has just run the whole
         // span, and the physiology tick at its end is where every death lands — and where a dead Chronicle's
@@ -1703,6 +1706,10 @@ public class ChronicleActionService {
         // no prerequisite and suggests no action, because the rule against hinting does not bend for a failure.
         // The mechanical attention (what wildlife makes of the Chronicle) is deliberately left alone.
         String narrationAttention = (intent == Intent.UNKNOWN && "FAILED".equals(outcome)) ? "HIGH" : attention;
+        // THE SMOKE IS SAID (#1172). It was charged silently, so a player keeping warm, clean and fed could not tell
+        // why the fever held. Reported from what the tick measured for this span, never worked out again here.
+        if (minutes > 0 && physiology.breathedSmoke(chronicle.id()))
+            perception = perception + " The shelter is thick with smoke from the unvented fire, and you breathe it the whole while.";
         if (intent != Intent.OBSERVE) perception = groundPerception(perception, chronicle.location(), narrationAttention, beforeWeather, resolvedAt);
         // chronicle_action is append-only IMMUTABLE history (the prevent_chronicle_action_mutation
         // trigger blocks any UPDATE/DELETE). Persist the deterministic prose ONCE, here, and never
@@ -7413,6 +7420,25 @@ public class ChronicleActionService {
           + "|knee|knees|head|face|ear|ears|eye|eyes|nose|mouth|lip|lips|neck|throat|back|side|ribs|chest|belly"
           + "|stomach|gut|skin|wrist|hip|hips|scalp|jaw|tooth|teeth|body"
           + "|clothes|clothing|boots|shoes|socks|cloak|coat|shirt|trousers|mittens|gloves|hood|cap|hat";
+
+    /** The acts done where you live: lying up, keeping yourself, eating and tending yourself (#1172). */
+    private static final java.util.Set<String> DONE_UNDER_THE_ROOF = java.util.Set.of(
+        "SLEEP", "REST", "SHELTER_BODY", "WARM_BODY", "DRY_BODY", "MAKE_BED", "EAT", "DRINK", "TREAT_WOUND", "TREAT_ILLNESS");
+    private static final java.util.regex.Pattern IN_THE_OPEN = java.util.regex.Pattern.compile(
+        "\\b(outdoors|outside|out of the (hut|shelter|smoke)|in the open( air)?|open air|fresh air|under the (sky|stars)|by the fire outside)\\b");
+
+    /**
+     * Whether an act's span is spent under a shelter's roof (#1172). Pure.
+     *
+     * <p>The game keeps no place for a body within a tile, so this is decided by the act: lying up, keeping yourself
+     * warm and dry, eating and tending yourself are done where you live; work, gathering and travel are done in the
+     * open. Words that put the act outside ("outdoors", "in the fresh air", "outside") take it out from under
+     * the roof whatever the act. Where there is no enclosing shelter, the answer does not matter: there is no roof.
+     */
+    static boolean underTheRoof(String intent, String lowerText) {
+        if (lowerText != null && IN_THE_OPEN.matcher(lowerText).find()) return false;
+        return DONE_UNDER_THE_ROOF.contains(intent);
+    }
 
     private static boolean saysOfSelf(String value, String conditions) {
         String s = value.strip().toLowerCase(Locale.ROOT).replaceAll("[.!?]+$", "").replaceAll("\\s+", " ");

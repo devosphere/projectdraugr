@@ -249,7 +249,19 @@ public class ChroniclePhysiologyService {
             // Woodsmoke in an enclosed shelter with an unvented fire fouls the air (#198): a small, non-lethal
             // pressure toward illness. A smoke hood at the hearth vents it away entirely; a worn smoke face wrap
             // only cuts what is breathed, so it eases but does not end the exposure — the real fix is the vent.
-            boolean smoke = environment.enclosed() && environment.fuelMinutes() > 0 && !environment.vented();
+            //
+            // AND ONLY FOR A BODY THAT IS UNDER THE ROOF (#1172). This asked whether a hut and a burning fire shared the
+            // tile, and nothing about where the Chronicle was: Chronicle 60 rested "outdoors beside the fire for 1 hour
+            // in the fresh air", was charged the hut's smoke for the hour, and since any illness pressure stops mending
+            // altogether, a warm, clean, fed rest left the fever climbing. Each act now says whether its span was spent
+            // under the roof (ChronicleActionService.underTheRoof), and the smoke is breathed only there. The open-air
+            // plume of a fire beside you is not modelled, and is not charged as if it were the hut's.
+            Boolean underRoof = jdbc.queryForObject("SELECT under_roof FROM chronicle_physiology WHERE chronicle_id=?", Boolean.class, id);
+            boolean smoke = environment.enclosed() && environment.fuelMinutes() > 0 && !environment.vented()
+                && !Boolean.FALSE.equals(underRoof);
+            // WHAT WAS BREATHED, written by the one code that decides it, for the narration to report (#1172). A span
+            // with no time in it measured nothing and keeps the last real reading.
+            if (hours > 0) jdbc.update("UPDATE chronicle_physiology SET breathed_smoke=? WHERE chronicle_id=?", smoke, id);
             double smokePressure = smoke ? hours * (environment.smokeWrap() ? .15 : .4) : 0;
             // A camp choked with refuse (#218) breeds disease: filth left to pile up where a Chronicle lives is a
             // non-lethal pressure toward illness, like a foul body or a smoky shelter. A built latrine/refuse pit
@@ -1329,6 +1341,17 @@ public class ChroniclePhysiologyService {
      *
      * @param from  the simulated instant the body lies down — the clock as it stands BEFORE the span runs
      */
+    /** Where the coming span is spent (#1172): under the shelter's roof, or out in the open. Set before the clock runs. */
+    public void spendingTheSpan(UUID chronicleId, boolean underRoof) {
+        jdbc.update("UPDATE chronicle_physiology SET under_roof=? WHERE chronicle_id=?", underRoof, chronicleId);
+    }
+
+    /** Whether the last span with time in it was spent breathing a shelter's unvented smoke (#1172), as the tick found. */
+    public boolean breathedSmoke(UUID chronicleId) {
+        return Boolean.TRUE.equals(jdbc.query("SELECT breathed_smoke FROM chronicle_physiology WHERE chronicle_id=?",
+            rs -> rs.next() ? rs.getBoolean(1) : null, chronicleId));
+    }
+
     public void sleepingThrough(UUID chronicleId, Instant from, int minutes) {
         jdbc.update("UPDATE chronicle_physiology SET asleep_from=?, asleep_until=? WHERE chronicle_id=?",
             Timestamp.from(from), Timestamp.from(from.plusSeconds(Math.max(0L, minutes) * 60L)), chronicleId);
