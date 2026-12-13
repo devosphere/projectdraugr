@@ -46,6 +46,7 @@ class AFullLoadIsNotAnEmptyWoodIntegrationTest {
     @Autowired ChronicleService chronicles;
     @Autowired ChronicleActionService actions;
     @Autowired PersistentStateAuditor auditor;
+    @Autowired com.devosphere.draugr.item.PhysicalItemService items;
     @Autowired JdbcTemplate jdbc;
 
     /** Awaken a fed, rested Chronicle in temperate forest at June midday, on a tile with dry wood to take. */
@@ -72,14 +73,13 @@ class AFullLoadIsNotAnEmptyWoodIntegrationTest {
         return summary.id();
     }
 
-    /** The bulk the Chronicle already carries, read the way the load is computed: everything owned, and what that holds. */
+    /**
+     * The bulk the Chronicle already carries, ASKED OF THE GAME rather than summed again here. This summed every owned
+     * thing's catalogue volume, so it went on counting a worn shirt after #1170 took worn clothes out of direct bulk,
+     * and the room it left was a branch more than the test meant.
+     */
     private int carriedBulkMl(UUID chronicle) {
-        Integer ml = jdbc.queryForObject(
-            "WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' "
-          + "UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON ic.container_id=c.id) "
-          + "SELECT COALESCE(SUM(d.unit_volume_ml),0) FROM carried JOIN item_instance i ON i.object_id=carried.id "
-          + "JOIN item_definition d ON d.item_key=i.item_key", Integer.class, chronicle);
-        return ml == null ? 0 : ml;
+        return items.currentLoad(chronicle).bulkMl();
     }
 
     private int carriedBranches(UUID chronicle) {
