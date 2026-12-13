@@ -76,6 +76,12 @@ class SkillPerformanceProfileCoverageIntegrationTest {
         assertRefused("UPDATE skill_performance_profile SET success_at_mastery=NULL, success_na='x' WHERE skill_key='OBSERVATION'",
             "UPDATE skill_performance_profile SET success_at_mastery=0.30, success_na=NULL WHERE skill_key='OBSERVATION'",
             "a profile that improves nothing at all");
+        assertRefused("UPDATE skill_performance_profile SET status='WIRED' WHERE skill_key='FORAGING'",
+            "UPDATE skill_performance_profile SET status='PENDING' WHERE skill_key='FORAGING'",
+            "a WIRED status while success and waste are not wired (V531)");
+        assertRefused("UPDATE skill_performance_profile SET wired_metrics=ARRAY['WASTE']::VARCHAR(10)[] WHERE skill_key='HAULING'",
+            "UPDATE skill_performance_profile SET wired_metrics=ARRAY['TIME','ENERGY']::VARCHAR(10)[], status='WIRED' WHERE skill_key='HAULING'",
+            "a wired metric the profile has no bound for");
     }
 
     @Test

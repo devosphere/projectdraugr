@@ -277,6 +277,11 @@ class TheGoingOfTheGroundIntegrationTest {
         // so each journey starts from the same full strength and differs only in what it crosses.
         jdbc.update("UPDATE chronicle_physiology SET energy_level=100, last_metabolic_update=" +
             "(SELECT simulated_at FROM simulation_clock ORDER BY id LIMIT 1) WHERE chronicle_id=?", chronicle);
+        // ...and with the same skill (#1133): wayfaring practice now shortens a journey, and every leg here is
+        // practice, so without this the third leg would be quicker than the first for the walker, not the ground.
+        jdbc.update("DELETE FROM chronicle_skill_practice WHERE chronicle_id=? AND skill_key='WAYFARING'", chronicle);
+        jdbc.update("DELETE FROM chronicle_capability_adaptation WHERE chronicle_id=?", chronicle);
+        jdbc.update("INSERT INTO chronicle_capability_adaptation (chronicle_id) VALUES (?)", chronicle);
 
         Instant before = ticks.current().simulatedAt();
         var travelled = actions.resolve("travel to Stonewell");

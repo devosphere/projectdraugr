@@ -169,7 +169,7 @@ public class ChronicleActionService {
         "You turn it over and try it two or three ways. Each one stops at the same place, and you set it down again.",
         "The stuff of it is willing enough; it is the working that will not come. You leave it as you found it.",
         "You get your hands properly into it and still cannot find the step that would take it further."};
-    private final JdbcTemplate jdbc; private final SimulationTickService ticks; private final ChroniclePhysiologyService physiology; private final NarrationPolicy narration; private final PhysicalItemService items; private final CapabilityAdaptationService capability; private final com.devosphere.draugr.skill.SkillProgressionService skills; private final ConstructionService construction; private final ChronicleDiscoveryService discoveries; private final WildlifeEncounterService wildlife; private final FireService fire; private final LiteratureService literature; private final FoodPreservationService food; private final ActionInputClassifier inputClassifier; private final AssemblyService assembly; private final NarrationRouter narrationRouter; private final SimulationNarrator simulationNarrator; private final com.devosphere.draugr.narration.NarrationEngine narrationEngine; private final com.devosphere.draugr.ai.RuntimeAuthoringService authoring; private final ExaminationService examination; private final com.devosphere.draugr.chronicle.ToxinService toxins; private final com.devosphere.draugr.ai.IntentReader reader;
+    private final JdbcTemplate jdbc; private final SimulationTickService ticks; private final ChroniclePhysiologyService physiology; private final NarrationPolicy narration; private final PhysicalItemService items; private final CapabilityAdaptationService capability; private final com.devosphere.draugr.skill.SkillProgressionService skills; private final ConstructionService construction; private final ChronicleDiscoveryService discoveries; private final WildlifeEncounterService wildlife; private final FireService fire; private final LiteratureService literature; private final FoodPreservationService food; private final ActionInputClassifier inputClassifier; private final AssemblyService assembly; private final NarrationRouter narrationRouter; private final SimulationNarrator simulationNarrator; private final com.devosphere.draugr.narration.NarrationEngine narrationEngine; private final com.devosphere.draugr.ai.RuntimeAuthoringService authoring; private final ExaminationService examination; private final com.devosphere.draugr.chronicle.ToxinService toxins; private final com.devosphere.draugr.ai.IntentReader reader; private final com.devosphere.draugr.skill.SkillPerformanceService performance;
     private final com.devosphere.draugr.people.ContactService contact;
     private final com.devosphere.draugr.people.TradeService trade;
     private final com.devosphere.draugr.people.ConductService conduct;
@@ -178,7 +178,7 @@ public class ChronicleActionService {
     private final com.devosphere.draugr.people.AudienceService audience;
     private final com.devosphere.draugr.people.MembershipService membership;
     private final com.devosphere.draugr.people.ClaimService claims;
-    public ChronicleActionService(JdbcTemplate jdbc, SimulationTickService ticks, ChroniclePhysiologyService physiology, NarrationPolicy narration, PhysicalItemService items, CapabilityAdaptationService capability, com.devosphere.draugr.skill.SkillProgressionService skills, ConstructionService construction, ChronicleDiscoveryService discoveries, WildlifeEncounterService wildlife, FireService fire, LiteratureService literature, FoodPreservationService food, ActionInputClassifier inputClassifier, AssemblyService assembly, NarrationRouter narrationRouter, SimulationNarrator simulationNarrator, com.devosphere.draugr.narration.NarrationEngine narrationEngine, com.devosphere.draugr.ai.RuntimeAuthoringService authoring, ExaminationService examination, com.devosphere.draugr.chronicle.ToxinService toxins, com.devosphere.draugr.people.ContactService contact, com.devosphere.draugr.people.TradeService trade, com.devosphere.draugr.people.ConductService conduct, com.devosphere.draugr.people.AgreementService agreement, com.devosphere.draugr.people.CompanionService companions, com.devosphere.draugr.people.AudienceService audience, com.devosphere.draugr.people.MembershipService membership, com.devosphere.draugr.people.ClaimService claims, com.devosphere.draugr.ai.IntentReader reader) { this.reader = reader; this.claims = claims; this.membership = membership; this.audience = audience; this.companions = companions; this.agreement = agreement; this.conduct = conduct; this.trade = trade; this.contact = contact; this.jdbc = jdbc; this.ticks = ticks; this.physiology = physiology; this.narration = narration; this.items=items; this.capability=capability; this.skills=skills; this.construction=construction; this.discoveries=discoveries; this.wildlife=wildlife; this.fire=fire; this.literature=literature; this.food=food; this.inputClassifier=inputClassifier; this.assembly=assembly; this.narrationRouter=narrationRouter; this.simulationNarrator=simulationNarrator; this.narrationEngine=narrationEngine; this.authoring=authoring; this.examination=examination; this.toxins=toxins; }
+    public ChronicleActionService(JdbcTemplate jdbc, SimulationTickService ticks, ChroniclePhysiologyService physiology, NarrationPolicy narration, PhysicalItemService items, CapabilityAdaptationService capability, com.devosphere.draugr.skill.SkillProgressionService skills, ConstructionService construction, ChronicleDiscoveryService discoveries, WildlifeEncounterService wildlife, FireService fire, LiteratureService literature, FoodPreservationService food, ActionInputClassifier inputClassifier, AssemblyService assembly, NarrationRouter narrationRouter, SimulationNarrator simulationNarrator, com.devosphere.draugr.narration.NarrationEngine narrationEngine, com.devosphere.draugr.ai.RuntimeAuthoringService authoring, ExaminationService examination, com.devosphere.draugr.chronicle.ToxinService toxins, com.devosphere.draugr.people.ContactService contact, com.devosphere.draugr.people.TradeService trade, com.devosphere.draugr.people.ConductService conduct, com.devosphere.draugr.people.AgreementService agreement, com.devosphere.draugr.people.CompanionService companions, com.devosphere.draugr.people.AudienceService audience, com.devosphere.draugr.people.MembershipService membership, com.devosphere.draugr.people.ClaimService claims, com.devosphere.draugr.ai.IntentReader reader) { this.reader = reader; this.claims = claims; this.membership = membership; this.audience = audience; this.companions = companions; this.agreement = agreement; this.conduct = conduct; this.trade = trade; this.contact = contact; this.jdbc = jdbc; this.ticks = ticks; this.physiology = physiology; this.narration = narration; this.items=items; this.capability=capability; this.skills=skills; this.construction=construction; this.discoveries=discoveries; this.wildlife=wildlife; this.fire=fire; this.literature=literature; this.food=food; this.inputClassifier=inputClassifier; this.assembly=assembly; this.narrationRouter=narrationRouter; this.simulationNarrator=simulationNarrator; this.narrationEngine=narrationEngine; this.authoring=authoring; this.examination=examination; this.toxins=toxins; this.performance = new com.devosphere.draugr.skill.SkillPerformanceService(jdbc, skills); }
 
     @Transactional
     public ActionResult resolve(String text) { return resolve(text, null); }
@@ -685,6 +685,24 @@ public class ChronicleActionService {
         if (localZone == null && intent != Intent.TRAVEL && speededByToolShed(intent) && wearsUtilityBelt(chronicle.id())) {
             minutes = Math.max(5, (int) Math.round(minutes * 0.92));
         }
+        // WHAT PRACTICE IS WORTH IN THE HANDS THAT DO THE WORK (#1133, V531). A practised forager, feller,
+        // quarrier, farmer, hauler or walker does the same work in less active time: fewer wasted searches,
+        // cleaner cuts, a better line across the ground. Read HERE, after the place has made its own claims
+        // (shed, desk, belt) and before the clock runs, and read on the competence held BEFORE this act's own
+        // practice is credited, so skilled work never feeds itself. Three things are left exactly alone:
+        //   - a span the player stated. "Forage for two hours" is two hours; the skill does not end it early;
+        //   - acts in a local zone, which take their fixed five minutes;
+        //   - anything whose skill has no TIME wired (V531 names which), so no profile acts ahead of its code.
+        // The curve has a floor in the profile (no less than 0.70 of a novice's time for foraging) and never
+        // goes below a minute. Practice is then credited for the minutes actually worked: a faster hand gets
+        // less exposure per finished task, which is the honest brake on the curve (DR-0028).
+        String practisedFirst = localZone == null ? skills.disciplineOf(intent.name(), null, null) : null;
+        com.devosphere.draugr.skill.SkillPerformanceService.Effect skilledTime = practisedFirst == null
+            || (intent != Intent.TRAVEL && intent != Intent.MOVE && requestedMinutes(text) != null) ? null
+            : performance.wiredFor(chronicle.id(), practisedFirst,
+                  com.devosphere.draugr.skill.SkillPerformanceService.Metric.TIME).orElse(null);
+        int unskilledMinutes = minutes;
+        if (skilledTime != null) minutes = skilledTime.activeMinutes(minutes);
         // THE WEAPON THE HUNTER NAMED, READ BEFORE THE CLOCK RUNS (#1128). `Hunt a weasel with my stone spear`
         // was fought with the knife already in the hand, because the encounter counts EQUIPPED hand weapons and
         // the spear stayed in the pack. Reading the sentence here, ahead of the span, is what lets a refusal
@@ -1777,6 +1795,19 @@ public class ChronicleActionService {
         // other half of requirement 4: the hours are charged at the tier's rate, and RESTING's rate is zero, so
         // time spent not working costs only what being alive costs.
         double spent = com.devosphere.draugr.chronicle.Exertion.costOf(labor.energy(), minutes);
+        // ...AND IN LESS EFFORT (#1133). The rate the work demands is the work's; a practised body wastes less of
+        // it in false strokes and needless lifting. Read on the same pre-practice competence as the time was.
+        com.devosphere.draugr.skill.SkillPerformanceService.Effect skilledEffort = practisedFirst == null ? null
+            : performance.wiredFor(chronicle.id(), practisedFirst,
+                  com.devosphere.draugr.skill.SkillPerformanceService.Metric.ENERGY).orElse(null);
+        double unskilledSpent = spent;
+        if (skilledEffort != null) spent = skilledEffort.activeEnergy(spent);
+        if (skilledTime != null && minutes > 1)
+            performance.record(actionId, chronicle.id(), skilledTime,
+                com.devosphere.draugr.skill.SkillPerformanceService.Metric.TIME, unskilledMinutes, minutes, intent.name());
+        if (skilledEffort != null)
+            performance.record(actionId, chronicle.id(), skilledEffort,
+                com.devosphere.draugr.skill.SkillPerformanceService.Metric.ENERGY, unskilledSpent, spent, intent.name());
         boolean heavyWork = com.devosphere.draugr.chronicle.Exertion.isHeavy(labor.energy()) && !failed;
         if (!diedInTheSpan) physiology.applyLabor(chronicle.id(), items, failed ? spent / 2 : spent,
             failed ? labor.hygiene() / 2 : labor.hygiene(), heavyWork);
