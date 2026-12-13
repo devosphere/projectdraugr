@@ -1306,6 +1306,22 @@ public class ChronicleActionService {
         else if (intent == Intent.MAINTAIN_CAMP) { String[] r = construction.maintainCamp(chronicle.id(), chronicle.location(), resolvedAt, text); outcome = r[0]; perception = r[1]; if ("SUCCEEDED".equals(outcome)) physiology.settleCamp(chronicle.id()); }
         else if (intent == Intent.PLACE_WINDBREAK) { String[] r = construction.placeWindbreak(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.PLACE_COVER) { String[] r = construction.placeCover(chronicle.id(), chronicle.location(), resolvedAt, coverKindOf(text.toLowerCase(Locale.ROOT))); outcome = r[0]; perception = r[1]; }
+        else if (intent == Intent.TREAT_ILLNESS) {
+            // Nursing your own sickness (#1171): the remedy in hand if there is one, and an honest account of what
+            // keeps the sickness fed. Never a binding, and never SUCCEEDED for something that was not done.
+            ChroniclePhysiologyService.Ailments sick = physiology.ailments(chronicle.id());
+            var body = jdbc.queryForMap("SELECT hygiene_level, wetness_level, core_temperature_c FROM chronicle_physiology WHERE chronicle_id=?", chronicle.id());
+            int hygiene = ((Number) body.get("hygiene_level")).intValue(), wetness = ((Number) body.get("wetness_level")).intValue();
+            double core = ((Number) body.get("core_temperature_c")).doubleValue();
+            boolean dosed = false;
+            if (sick.illness() > 10 && items.hasAtLeast(chronicle.id(), "herbal_infusion", 1)) {
+                String[] drunk = eatItem(chronicle.id(), "herbal_infusion", actionId, resolvedAt);
+                dosed = "SUCCEEDED".equals(drunk[0]);
+            }
+            perception = whatNursingASicknessFinds(sick.illness(), sick.illnessTrend(), hygiene, wetness, core, sick.injury(), dosed);
+            // Nothing to dose with is a refusal: the work asked for was not done, whatever the advice is worth.
+            if (sick.illness() > 10 && !dosed) outcome = "FAILED";
+        }
         else if (intent == Intent.TREAT_WOUND) { if (physiology.bindWound(chronicle.id(), items, actionId, resolvedAt)) perception="You press and bind the wounded place until the immediate bleeding eases."; else { outcome="FAILED";
             // Say which of the two it was (#37). bindWound returns false for a body with nothing open AND for a
             // body with nothing to bind it with, and the one sentence covered both — so a Chronicle bleeding for
@@ -6484,6 +6500,11 @@ public class ChronicleActionService {
         // over yourself and find nothing open and nothing bleeding" — so a statement is REPORTED on when it is
         // only a statement, and acted on when there is something to act on. Where no act exists at all
         // (exhausted, dizzy, weak), the body reading is the honest answer and is all this claims.
+        // A FEVER IS NOT A WOUND (#1171). "treat my fever using any suitable medicinal supplies" reached nothing
+        // here, and the AI reader, offered no act for a sickness, named the nearest one it had: TREAT_WOUND bound
+        // a strain and answered SUCCEEDED for a body at illness 96. Nursing a sickness is its own act now, claimed
+        // before the reader is ever asked, so the answer is the same with AI on or off.
+        if (nursingASickness(value)) return Intent.TREAT_ILLNESS;
         if(saysOfSelf(value,"bleeding|bleed|bleeds|hurt|injured|cut|wounded|in pain|sore|gashed|bruised|grazed|hurts"))
             return Intent.TREAT_WOUND;
         // ...AND A LAME LEG STATED (#37). `my leg hurts` reached the dressing, while `my leg is lame`, `i am
@@ -7413,6 +7434,52 @@ public class ChronicleActionService {
           + "|knee|knees|head|face|ear|ears|eye|eyes|nose|mouth|lip|lips|neck|throat|back|side|ribs|chest|belly"
           + "|stomach|gut|skin|wrist|hip|hips|scalp|jaw|tooth|teeth|body"
           + "|clothes|clothing|boots|shoes|socks|cloak|coat|shirt|trousers|mittens|gloves|hood|cap|hat";
+
+    private static final java.util.regex.Pattern NURSING_VERB = java.util.regex.Pattern.compile(
+        "\\b(treat|treating|ease|easing|tend|tending|nurse|nursing|cure|curing|break|soothe|doctor|medicate|dose|fight off|bring down|bring)\\b");
+    private static final java.util.regex.Pattern A_SICKNESS_OF_MY_OWN = java.util.regex.Pattern.compile(
+        "\\b(my|the|this|this cursed)\\s+(fever|illness|sickness|ague|chills|chill and fever|flux)\\b|\\bmyself through\\b");
+    private static final java.util.regex.Pattern A_WOUND_WORD = java.util.regex.Pattern.compile(
+        "\\b(wound|wounds|cut|gash|bleeding|bandage|bind|dressing|splint)\\b");
+
+    /**
+     * Whether the words ask to nurse the Chronicle's own sickness (#1171): a nursing verb with a fever, an illness
+     * or a sickness that is theirs. A sentence that also names a wound is the dressing's, and the beasts' fevers are
+     * TEND_ANIMAL's, claimed before this. Pure.
+     */
+    static boolean nursingASickness(String value) {
+        if (value == null) return false;
+        return NURSING_VERB.matcher(value).find() && A_SICKNESS_OF_MY_OWN.matcher(value).find()
+            && !A_WOUND_WORD.matcher(value).find();
+    }
+
+    /**
+     * What nursing a sickness can honestly say (#1171), from the body's own figures. Pure.
+     *
+     * <p>The game has no cure for a fever and pretends none. Illness is thrown off by the physiology tick only while
+     * NOTHING is feeding it (filth, sodden cold, an open hurt past sixty, smoke, refuse) and the body is kept warm,
+     * dry, clean, fed, watered and rested. So the true answer to "treat my fever" is the remedy in hand, if there
+     * is one, and the things this body is doing that keep the sickness fed: those are what a player can change.
+     */
+    static String whatNursingASicknessFinds(int illness, int trend, int hygiene, int wetness, double core, int injury,
+                                            boolean dosed) {
+        if (illness <= 10) return "You look for the fever and do not find it: your skin is cool and your head is clear. There is nothing here to nurse.";
+        StringBuilder b = new StringBuilder(dosed
+            ? "You sip the infusion slowly, letting its warmth and the herb settle you. It soothes; it does not break the fever. "
+            : "You have nothing steeped or ready that treats a fever. No binding touches a sickness, and you do not pretend one. ");
+        java.util.List<String> feeding = new java.util.ArrayList<>();
+        if (hygiene <= 10) feeding.add("the filth on you");
+        if (wetness >= 70 && core < 36.0) feeding.add("sodden, chilled clothes");
+        if (injury >= 60) feeding.add("the hurt in you that has not closed");
+        if (!feeding.isEmpty())
+            b.append("What is feeding it is ").append(String.join(" and ", feeding)).append(": while that goes on, no rest will mend you. ");
+        else if (trend > 0)
+            b.append("Something in how you are living is still feeding it. ");
+        b.append(trend < 0
+            ? "It is easing, slowly. Keep warm, dry, clean, fed and watered, and rest: that is what throws a sickness off."
+            : "A sickness is thrown off by keeping yourself warm, dry, clean, fed and watered, and by rest, with nothing feeding it.");
+        return b.toString();
+    }
 
     private static boolean saysOfSelf(String value, String conditions) {
         String s = value.strip().toLowerCase(Locale.ROOT).replaceAll("[.!?]+$", "").replaceAll("\\s+", " ");
@@ -9315,7 +9382,7 @@ public class ChronicleActionService {
             || (word(v, "fix") && !v.contains("memory") && !v.contains("mind"));
     }
 
-    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RELEASE_CATCH, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, MELT_SNOW, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_FISHING_WATER, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
+    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RELEASE_CATCH, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, MELT_SNOW, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, TREAT_ILLNESS, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_FISHING_WATER, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
     /**
      * THE ACTS A READING MAY NAME (#988) — everything the game owns, minus the ones that are not a player's
      * plain sentence about what to do next. Built from the act vocabulary itself, so a new act is readable the
