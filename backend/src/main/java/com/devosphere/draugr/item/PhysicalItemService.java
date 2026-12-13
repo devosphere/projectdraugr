@@ -2715,6 +2715,29 @@ public class PhysicalItemService {
         return byItem;
     }
 
+    /**
+     * EVERY OTHER NAME A SET OF ITEMS TRULY ANSWERS TO, by item key (#1128). That is the plants they were
+     * gathered from ({@link #plantNamesFor}) and the plain descriptions the catalogue records in
+     * {@code item_spoken_name} (V520), such as "stone spear" for a Primitive spear whose point is a shaped stone.
+     *
+     * <p>This is what every act that finds a belonging by name hands to {@link #howWellNamed}, which scores these
+     * at the weakest reading. Before it, the #37 qualifier guard refused "my stone spear" for a spear that IS
+     * stone-pointed, because nothing had told the reader what the spear was made of.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, java.util.List<String>> alsoCalledFor(java.util.Collection<String> itemKeys) {
+        java.util.Map<String, java.util.List<String>> byItem = new java.util.HashMap<>();
+        plantNamesFor(itemKeys).forEach((k, v) -> byItem.computeIfAbsent(k, x -> new java.util.ArrayList<>()).addAll(v));
+        if (itemKeys == null || itemKeys.isEmpty()) return byItem;
+        java.util.List<String> keys = itemKeys.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (keys.isEmpty()) return byItem;
+        String places = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
+        jdbc.query("SELECT item_key, spoken_name FROM item_spoken_name WHERE item_key IN (" + places + ")",
+            rs -> { byItem.computeIfAbsent(rs.getString(1), k -> new java.util.ArrayList<>()).add(rs.getString(2)); },
+            keys.toArray());
+        return byItem;
+    }
+
     /** The catalogue's own word for an item key, lower-cased; the key itself if the catalogue has no row.
      *  Public since #1028: eleven other files prettify an item key into prose because they could not reach it. */
     public String namedInTheCatalogue(String itemKey) {
@@ -5881,11 +5904,18 @@ public class PhysicalItemService {
 
     /** Every weapon-and-nothing-else this Chronicle is carrying. Overridden in the suite's DB-free harness. */
     protected java.util.List<String[]> weaponsCarriedForNaming() {
+        UUID chronicle = activeChronicle();
         return jdbc.query(
             "SELECT w.display_name, i.item_key FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
             "JOIN weapon_profile p ON p.item_key=i.item_key LEFT JOIN tool_profile t ON t.item_key=i.item_key " +
+            "WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND t.item_key IS NULL " +
+            // ...and under every other name the thing truly answers to (#1128/V520), so `throw my stone spear at
+            // the boar` reaches the fight exactly as `throw my primitive spear at the boar` does.
+            "UNION ALL SELECT s.spoken_name, i.item_key FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
+            "JOIN weapon_profile p ON p.item_key=i.item_key LEFT JOIN tool_profile t ON t.item_key=i.item_key " +
+            "JOIN item_spoken_name s ON s.item_key=i.item_key " +
             "WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND t.item_key IS NULL",
-            (rs, n) -> new String[]{rs.getString(1), rs.getString(2)}, activeChronicle());
+            (rs, n) -> new String[]{rs.getString(1), rs.getString(2)}, chronicle, chronicle);
     }
 
     /**
