@@ -995,6 +995,7 @@ public class ChronicleActionService {
         else if (intent == Intent.JUDGE_CLOTHING) { String[] r = judgeClothing(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_PLACE) { String[] r = judgePlace(chronicle); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_CAMP_GROUND) { String[] r = judgeCampGround(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
+        else if (intent == Intent.JUDGE_FISHING_WATER) { String[] r = wildlife.judgeFishingWater(chronicle.id(), chronicle.location(), resolvedAt, waterNamed(chronicle.location())); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_TOOLS) { String[] r = judgeTools(chronicle); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_UNSEEN) { String[] r = judgeUnseen(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.TURN_OUT_STOCK) { String[] r = items.turnOutStock(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
@@ -3758,6 +3759,14 @@ public class ChronicleActionService {
         // First in the chain, because the phrase is a whole submission and nothing else can be meant by it.
         if(ActionPlan.isResumeRequest(action)) return Intent.TAKE_UP_AGAIN;
         if(DOCUMENT_EDIT.matcher(action).matches()) return Intent.EDIT_DOCUMENT;
+        // A TRAP THAT COULD BE SET IS NOT A TRAP THAT IS SET (#1160). Live, Chronicle 60 at a spring outflow:
+        // `inspect the spring outflow for fish and a shallow flowing channel where a fish trap could be set`
+        // reached CHECK_TRAP and was told "There is nothing of yours standing here to check". The player owned no
+        // trap and claimed none; they were choosing a site. Without the trap clause the same sentence went to
+        // FISH, which FISHES — the very thing #1026 says an inspection must never become. Asked first, because
+        // the trap rules below and the catalogue-name rule ("fish trap" is an item) each claim these words.
+        Intent site = askingWhereATrapWouldGo(value);
+        if(site != null) return site;
         // THE CATALOGUE'S OWN NAME FOR A THING IS A REQUEST FOR IT (#37/#99).
         //
         // This chain is a hundred and twenty-six branches of raw `contains` with no word boundaries, and it is
@@ -7885,6 +7894,48 @@ public class ChronicleActionService {
      * while a bare {@code contains} on the verbs would also claim {@code I have checked the weirs already, fish
      * it}. The verb is anchored to a word boundary and the weir is required by name.
      */
+    /** A trap spoken of as one that could be set, not one that stands (#1160): "where a fish trap could be set". */
+    private static final java.util.regex.Pattern A_TRAP_NOT_YET_SET = java.util.regex.Pattern.compile(
+        "\\b(?:a|an|any)\\s+(?:[a-z]+\\s+){0,2}?(?:trap|snare|deadfall|weir)s?\\s+(?:could|might|would|can|should|will)\\b"
+      + "|\\b(?:place|spot|site|somewhere|ground|channel|stretch|run|reach|pool|shallows)\\s+(?:for|to\\s+(?:set|lay|put|build|place|sink))"
+      + "\\s+(?:a|an)\\s+(?:[a-z]+\\s+){0,2}?(?:trap|snare|deadfall|weir)\\b"
+      + "|\\b(?:trap|snare|weir)\\s+sites?\\b"
+      + "|\\bwhere\\s+(?:to|i\\s+(?:could|might|can))\\s+(?:set|lay|put|build|place)\\s+(?:a|an)\\s+(?:[a-z]+\\s+){0,2}?(?:trap|snare|deadfall|weir)\\b");
+    /** A sentence that LOOKS or ASKS, rather than acts, by its opening word (#1160). */
+    private static final java.util.regex.Pattern OPENS_BY_LOOKING = java.util.regex.Pattern.compile(
+        "^(?:(?:please|now|then|first|carefully|i\\s+(?:want|need)\\s+to|let\\s+me|i'?ll|i\\s+will)\\s+)*"
+      + "(?:inspect|examine|look|search|survey|study|check|scout|watch|read|assess|judge|find|seek|explore|is|are|would|could|can|does|do)\\b");
+    /** An inspecting verb proper, which never means "go fishing" whatever follows it (#1160). */
+    private static final java.util.regex.Pattern OPENS_BY_INSPECTING = java.util.regex.Pattern.compile(
+        "^(?:(?:please|now|then|first|carefully|let\\s+me|i'?ll)\\s+)*(?:inspect|examine|study|survey|assess|scout)\\b");
+    private static final java.util.regex.Pattern WATER_WORD = java.util.regex.Pattern.compile(
+        "\\b(?:water|stream|spring|outflow|channel|river|creek|brook|burn|pool|shallows|current|pond|lake|riffle|eddy|ford|headwater)s?\\b");
+    private static final java.util.regex.Pattern FISH_WORD = java.util.regex.Pattern.compile(
+        "\\b(?:fish|fishes|fishing|crayfish|eels?|trout|salmon)\\b");
+
+    /**
+     * WHETHER A SENTENCE IS CHOOSING A SITE RATHER THAN WORKING A TRAP (#1160). Pure.
+     *
+     * <p>A sentence that opens by looking or asking, and speaks of a trap only as one that COULD be set, is a
+     * reading of the ground: of the water, when water or fish are what it is about ({@code JUDGE_FISHING_WATER}),
+     * otherwise of the place ({@code OBSERVE}). And an inspecting verb aimed at water for fish is the water
+     * reading too, trap or none: "inspect the stream for fish" is not a request to fish it.
+     *
+     * <p>Left alone on purpose: "check my fish trap" and "inspect the snare" (a trap that stands), "where should I
+     * set a snare" (#37 answers it with what of yours is standing), the weir looks (#1026), and the bare "look
+     * for fish", which is the owner's documented decision (IntentClassificationRegressionTest).
+     */
+    static Intent askingWhereATrapWouldGo(String value) {
+        if (value == null) return null;
+        boolean aboutWater = WATER_WORD.matcher(value).find() || FISH_WORD.matcher(value).find();
+        if (OPENS_BY_LOOKING.matcher(value).find() && A_TRAP_NOT_YET_SET.matcher(value).find())
+            return aboutWater ? Intent.JUDGE_FISHING_WATER : Intent.OBSERVE;
+        if (OPENS_BY_INSPECTING.matcher(value).find() && WATER_WORD.matcher(value).find()
+            && FISH_WORD.matcher(value).find() && !value.contains("weir"))
+            return Intent.JUDGE_FISHING_WATER;
+        return null;
+    }
+
     private static final java.util.regex.Pattern LOOKING_INTO_A_WEIR = java.util.regex.Pattern.compile(
         "\\b(?:check|checks|checking|inspect|inspects|inspecting|look|looks|looking|see|peer|peers|peering)\\b"
       + "(?:\\s+(?!and\\b|then\\b)[\\w'-]+){0,4}?\\s+\\bweirs?\\b");
@@ -9222,7 +9273,7 @@ public class ChronicleActionService {
             || (word(v, "fix") && !v.contains("memory") && !v.contains("mind"));
     }
 
-    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RELEASE_CATCH, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, MELT_SNOW, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
+    private record ActiveChronicle(UUID id, UUID location) { } private record TravelPlan(UUID destination, int distance, String reason, int minutesPerChunk) { } private enum Intent { OBSERVE, MOVE, TRAVEL, MARK, REST, SLEEP, GATHER_FIBER, GATHER_STONE, GATHER_BERRIES, GATHER_BRANCHES, GATHER_CLAY, GATHER_STONE_SLAB, GATHER_PLANT, FELL_TREE, PLANT_TREE, COPPICE, TILL_GROUND, SOW, HARVEST_CROP, WEED_CROP, JUDGE_CROSSING, HIDE_TRAIL, TAKE_STOCK_OF_CAMP, READ_THE_SKY, WHICH_WAY, CHECK_FIRE, CHECK_STANDING, CHECK_CROP, TAKE_STOCK_OF_GEAR, TAKE_STOCK_OF_FOOD, JUDGE_WATER, WATER_CROP, SCARE_BIRDS, LINE_GARMENT, CLEAR_LAND, FEED_ANIMAL, RAID_HIVE, RAID_NEST, COLLECT_INSECTS, FISH, SNARE, TRACK, SCOUT, TAME, LURE, SET_TRAP, CHECK_TRAP, EMPTY_TRAP, RELEASE_CATCH, RESET_TRAP, CRAFT_GARMENT, GATHER_MINERAL, CRAFT_FIRE_TOOL, PROCESS_MATERIAL, SKETCH_MAP, EAT, DRINK, COLLECT_WATER, BOIL_WATER, MELT_SNOW, FILTER_WATER, WASH, WARM_BODY, DRY_BODY, COOL_BODY, SHELTER_BODY, STRETCH, TREAT_WOUND, EDIT_DOCUMENT, WRITE, STRIP_BARK, MAKE_CHARCOAL, LIGHT_FIRE, FEED_FIRE, EXTINGUISH_FIRE, BANK_FIRE, UNBANK_FIRE, COOK_MEAT, CONFRONT_WILDLIFE, HARVEST_CARCASS, DISENGAGE, CRAFT_BASKET, CRAFT_SPEAR, CRAFT_KNIFE, CRAFT_HAMMER, CRAFT_PICKAXE, CRAFT_HATCHET, CRAFT_FIRE_KIT, CRAFT_TINDER, CRAFT_DESK, CRAFT_CHAIR, CRAFT_SHELF, CRAFT_WORKSTATION, CRAFT_NET, CRAFT_BELT, BUILD_FIRE_PIT, BUILD_ALARM, BUILD_FENCE, BUILD_PEN, BUILD_LOOKOUT, BUILD_FUEL_RACK, BUILD_LATRINE, BUILD_TOOL_SHED, BUILD_SMOKE_VENT, BUILD_STORAGE_AREA, RESTORE_HABITAT, START_LEAN_TO, WORK_LEAN_TO, ABANDON_LEAN_TO, RESUME_LEAN_TO, REPAIR_LEAN_TO, REPAIR_ITEM, REPAIR_STRUCTURE, DISMANTLE, EQUIP, UNEQUIP, DROP, PICK_UP, STORE, OPEN_CONTAINER, CLOSE_CONTAINER, DESIGNATE, REFINE, ADVANCE_ASSEMBLY, INSPECT, EXAMINE, ANALYZE, INVESTIGATE, SEARCH, LISTEN, SMELL, FEEL, READ, MEASURE, REWORK, URINATE, DEFECATE, PERSONAL_ACT, AGGRESSION_WILDLIFE, AGGRESSION_INANIMATE, MAKE_BED, MAINTAIN_CAMP, PLACE_WINDBREAK, PLACE_COVER, FORAGE_GROUND, TAKE_ANIMAL_YIELD, TEND_ANIMAL, GROOM_ANIMAL, CHECK_STOCK, SENSE_BODY, BREEDING_PROSPECTS, CONTACT_PEOPLE, TRADE_WITH_PEOPLE, CONDUCT_TOWARD_PEOPLE, AGREE_WITH_PEOPLE, WORK_FOR_PEOPLE, COMPANION_PEOPLE, ADDRESS_PEOPLE, JOIN_PEOPLE, SETTLE_CLAIM, EMPTY_CONTAINER, JUDGE_HAULAGE, JUDGE_FOOD, JUDGE_LIGHT, JUDGE_MAKING, JUDGE_CLOTHING, JUDGE_PLACE, JUDGE_WORK_IN_HAND, JUDGE_LEARNING, JUDGE_FLORA, JUDGE_RAISING, JUDGE_CAMP_GROUND, JUDGE_FISHING_WATER, JUDGE_TOOLS, JUDGE_UNSEEN, TURN_OUT_STOCK, BRING_IN_STOCK, SLAUGHTER_STOCK, JUDGE_WHERE_TO_GO, PARE_HOOVES, TAKE_UP_AGAIN, PRACTISE_WEAPON, UNKNOWN }
     /**
      * THE ACTS A READING MAY NAME (#988) — everything the game owns, minus the ones that are not a player's
      * plain sentence about what to do next. Built from the act vocabulary itself, so a new act is readable the

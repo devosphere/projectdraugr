@@ -19,6 +19,33 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 class IntentClassificationRegressionTest {
 
+    /**
+     * A TRAP THAT COULD BE SET IS NOT A TRAP THAT IS SET (#1160). A look that speaks of a trap only as one that could
+     * be set is a reading of the water (or of the ground, on dry land), and an inspection of water for fish is that
+     * reading too, never fishing. The trap that stands, the #37 question, the weir looks and the owner's bare
+     * "look for fish" are all left where they were.
+     */
+    @Test
+    void aTrapThatCouldBeSetIsNotATrapThatIsSet() throws Exception {
+        for (String p : new String[]{
+                "inspect the spring outflow for fish and a shallow flowing channel where a fish trap could be set",
+                "inspect the spring outflow for fish",
+                "examine the stream for a good place to set a fish trap",
+                "look at the channel to see if a fish trap would work here",
+                "is this a good place for a fish trap",
+                "survey the stream for a fish trap site"})
+            assertEquals("JUDGE_FISHING_WATER", classify(p), p);
+        assertEquals("OBSERVE", classify("search the bank for a spot where a snare could go"), "dry ground, a snare: the ground is read");
+        assertEquals("OBSERVE", classify("find a good spot to set a snare"));
+        for (String[] kept : new String[][]{
+                {"check the fish trap", "CHECK_TRAP"}, {"check my crayfish trap", "CHECK_TRAP"}, {"inspect my snare", "CHECK_TRAP"},
+                {"look at the deadfall I set", "CHECK_TRAP"}, {"is the snare still set", "CHECK_TRAP"},
+                {"where should I set a snare", "CHECK_TRAP"}, {"how many traps have I set", "CHECK_TRAP"},
+                {"look for fish in the weir", "CHECK_TRAP"}, {"set a fish trap in the channel", "SET_TRAP"},
+                {"look for fish", "FISH"}, {"fish the river", "FISH"}, {"examine the stream", "EXAMINE"}, {"examine the fish", "EXAMINE"}})
+            assertEquals(kept[1], classify(kept[0]), kept[0]);
+    }
+
     /** No material process matches — the ordinary case for the intent phrases below. */
     private String classify(String text) throws Exception { return classify(text, false); }
 

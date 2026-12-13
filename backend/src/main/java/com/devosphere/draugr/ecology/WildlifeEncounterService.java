@@ -3170,6 +3170,64 @@ public class WildlifeEncounterService {
     }
 
     /**
+     * WHETHER THIS WATER IS WORTH A TRAP (#1160), read and not fished. Chronicle 60, choosing a site at a spring
+     * outflow before spending any materials, was told it had no trap here to check; worded without the trap, the
+     * same look would have FISHED. This answers the question that was asked, from the readers fishing itself uses,
+     * so the reading and the act cannot disagree:
+     *
+     * <ul>
+     *   <li>what the water holds is {@link #aquaticSpeciesAt}, the draw a line or a trap would be made from;</li>
+     *   <li>how it runs is {@link #waterCharacterAt} (and a beaver pool, {@link #beaverPoolAt}), the same reading
+     *       that shifts fishing's odds: current carries fish INTO a fixed trap and sweeps a line off its hold;</li>
+     *   <li>whether it is fished out is {@link #fishRemaining};</li>
+     *   <li>and what already stands in it is a weir ({@link #weirHere}) or a fish trap of the CHRONICLE'S OWN in
+     *       {@code placed_trap}: nothing is assumed to be theirs that the world does not record as theirs.</li>
+     * </ul>
+     *
+     * <p>It reports and does not advise, takes nothing and sets nothing; a fishable channel is never invented because
+     * the player names one. Where the water holds no fish, it says so.
+     */
+    public String[] judgeFishingWater(UUID chronicle, UUID chunk, Instant at, String waterName) {
+        java.util.List<String> species = aquaticSpeciesAt(chunk);
+        String yours = placedFishTrapsOf(chronicle, chunk) > 0 ? " You have a fish trap set in it already." : "";
+        if (species.isEmpty())
+            return new String[]{"SUCCEEDED", "You look over the ground for water worth setting a fish trap in. There is "
+                + "none here that holds fish: nothing a trap could be set in, and nothing for it to take if it were." + yours};
+        StringBuilder s = new StringBuilder("You study ")
+            .append(waterName == null || waterName.isBlank() ? "the water here" : "the " + waterName).append(" a while. ");
+        String current = beaverPoolAt(chunk) ? "POOL" : waterCharacterAt(chunk);
+        s.append(current == null ? "Nothing in how it moves sets it apart from any other water in this country. "
+            : switch (current) {
+                case "FAST" -> "It runs fast and shallow, pushing hard over the stones. ";
+                case "POOL" -> "It stands dammed and still behind a beaver's work, deep and slow. ";
+                default -> "It runs slow, with deep, quiet water where a fish can lie. ";
+            });
+        s.append("This water holds ").append(listed(species.stream().map(this::display).toList())).append(". ");
+        if (fishRemaining(chunk, at) <= 0)
+            s.append("It has been fished hard lately and will give up little until it has rested. ");
+        s.append(current == null ? "How it runs favours neither a trap nor a line."
+            : "FAST".equals(current) ? "Fast water suits a trap: the current carries fish into anything set across it, "
+                + "where a baited line would be swept off its hold."
+            : "Slow water favours a line, which lies where the fish lie; a trap set here waits for fish to find it "
+                + "rather than having them carried in.");
+        if (weirHere(chunk) != null) s.append(" A weir already stands across it.");
+        s.append(yours.isEmpty() ? " You have nothing set in it." : yours);
+        return new String[]{"SUCCEEDED", s.toString()};
+    }
+
+    /** The Chronicle's own fish traps standing set on this chunk (#1160): theirs by record, not by assumption. */
+    private int placedFishTrapsOf(UUID chronicle, UUID chunk) {
+        Integer n = jdbc.queryForObject("SELECT count(*) FROM placed_trap p JOIN world_object w ON w.id=p.object_id " +
+            "WHERE p.chunk_id=? AND p.set_by=? AND p.trap_kind='FISH_TRAP' AND w.lifecycle_state='ACTIVE'", Integer.class, chunk, chronicle);
+        return n == null ? 0 : n;
+    }
+
+    private static String listed(java.util.List<String> names) {
+        if (names.size() <= 1) return names.isEmpty() ? "" : names.get(0);
+        return String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.get(names.size() - 1);
+    }
+
+    /**
      * Take a fish from the water. Method decides the odds: bare hands rarely work,
      * a spear is a real tool for it, a woven trap works patiently and well. The
      * fish species present are those the registry places in this biome, and how
