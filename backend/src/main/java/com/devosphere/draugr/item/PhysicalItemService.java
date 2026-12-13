@@ -7732,7 +7732,13 @@ public class PhysicalItemService {
      * Fails specifically (not carried by that name / no room) rather than with generic no-effect narration.
      */
     @Transactional
-    public String[] pickUp(UUID chronicle, UUID location, String text, Instant at) {
+    /**
+     * Take up to {@code wanted} of the named thing from the ground or a reachable store (#1157). Live, Chronicle 60:
+     * "pick up 2 dry branches" took one and said "the dry branch", and the second was still lying there. Every one
+     * of the same kind is a candidate now, each is checked for its own way out (a shut container, the carry
+     * limit), and the sentence says how many came and why not more.
+     */
+    public String[] pickUp(UUID chronicle, UUID location, String text, int wanted, Instant at) {
         String lower = text.toLowerCase(java.util.Locale.ROOT);
         java.util.List<java.util.Map<String,Object>> cands = jdbc.queryForList(
             "WITH RECURSIVE reach(id) AS (" +
@@ -7748,18 +7754,42 @@ public class PhysicalItemService {
         java.util.Map<String,Object> match = cands.stream()
             .filter(c -> lower.contains(((String)c.get("display_name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
         if (match == null) return new String[]{"FAILED", "You look about, but nothing here by that name lies within reach to take up."};
-        UUID id = (UUID) match.get("id"); String key = (String) match.get("item_key"); String name = ((String) match.get("display_name")).toLowerCase(java.util.Locale.ROOT);
-        // A closed or sealed container must be opened before anything can be taken out of it (#67).
-        String contState = jdbc.query("SELECT cp.access_state FROM item_containment ic JOIN container_properties cp ON cp.object_id=ic.container_id WHERE ic.item_id=?",
-            rs -> rs.next() ? rs.getString(1) : null, id);
-        if (contState != null && !"OPEN".equals(contState))
-            return new String[]{"FAILED", "The " + name + " lies inside a " + contState.toLowerCase(java.util.Locale.ROOT) + " container — open it before you can take anything out."};
-        if (capacityHeadroomUnits(chronicle, key) < 1)
-            return new String[]{"FAILED", "You cannot carry the " + name + " — your load is already as much as you can bear. Set something down first."};
-        jdbc.update("DELETE FROM item_containment WHERE item_id=?", id);
-        jdbc.update("UPDATE world_object SET current_owner_id=?, current_location_id=NULL WHERE id=?", chronicle, id);
-        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'PICKED_UP',jsonb_build_object('itemKey',?))", id, Timestamp.from(at), key);
-        return new String[]{"SUCCEEDED", "You take up the " + name + " and add it to what you carry."};
+        String key = (String) match.get("item_key"); String shown = (String) match.get("display_name");
+        String name = shown.toLowerCase(java.util.Locale.ROOT);
+        java.util.List<UUID> same = cands.stream()
+            .filter(c -> key.equals(c.get("item_key")) && shown.equals(c.get("display_name")))
+            .map(c -> (UUID) c.get("id")).toList();
+        int taken = 0; String shut = null; boolean full = false;
+        for (UUID id : same) {
+            if (taken >= wanted) break;
+            // A closed or sealed container must be opened before anything can be taken out of it (#67).
+            String contState = jdbc.query("SELECT cp.access_state FROM item_containment ic JOIN container_properties cp ON cp.object_id=ic.container_id WHERE ic.item_id=?",
+                rs -> rs.next() ? rs.getString(1) : null, id);
+            if (contState != null && !"OPEN".equals(contState)) { if (shut == null) shut = contState.toLowerCase(java.util.Locale.ROOT); continue; }
+            if (capacityHeadroomUnits(chronicle, key) < 1) { full = true; break; }
+            jdbc.update("DELETE FROM item_containment WHERE item_id=?", id);
+            jdbc.update("UPDATE world_object SET current_owner_id=?, current_location_id=NULL WHERE id=?", chronicle, id);
+            jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'PICKED_UP',jsonb_build_object('itemKey',?))", id, Timestamp.from(at), key);
+            taken++;
+        }
+        if (taken == 0) {
+            if (full) return new String[]{"FAILED", "You cannot carry the " + name + " — your load is already as much as you can bear. Set something down first."};
+            return new String[]{"FAILED", "The " + name + " lies inside a " + shut + " container — open it before you can take anything out."};
+        }
+        if (taken == 1 && wanted <= 1) return new String[]{"SUCCEEDED", "You take up the " + name + " and add it to what you carry."};
+        String said = taken == 1 ? "You take up the " + name + " and add it to what you carry."
+            : "You take up " + taken + " " + pluralOf(name) + " and add them to what you carry.";
+        if (wanted > taken) said += " " + whyNotMore("take", wanted, taken,
+            full ? "you cannot carry any more than that" : shut != null ? "the rest are shut inside a " + shut + " container" : null);
+        return new String[]{"SUCCEEDED", said};
+    }
+
+    /**
+     * The shortfall said, so the number in the sentence is the number that moved (#1157, as #1038 did for dropping):
+     * "You meant to take 4; you cannot carry any more than that." With no other reason, there were no more.
+     */
+    static String whyNotMore(String verb, int wanted, int moved, String reason) {
+        return "You meant to " + verb + " " + wanted + "; " + (reason != null ? reason : (moved == 1 ? "that was the only one" : "that is all of them there were")) + ".";
     }
 
     /** Free (mass_grams, volume_ml) left in a container after its full nested contents. */
@@ -7778,8 +7808,13 @@ public class PhysicalItemService {
      * container's containment, if mass/volume allow. Capacity is pre-checked in Java so a full container fails
      * gracefully rather than tripping the containment trigger into a hard rollback of the whole action.
      */
+    /**
+     * Store up to {@code wanted} of the named thing (#1157). Live, Chronicle 60: "Store four dry branches in the
+     * woven basket" moved one, said "the dry branch", and left seven carried. Each unit is checked against the room
+     * the container has left after the ones before it, and the sentence says how many went in and why not more.
+     */
     @Transactional
-    public String[] storeInContainer(UUID chronicle, UUID location, String text, Instant at) {
+    public String[] storeInContainer(UUID chronicle, UUID location, String text, int wanted, Instant at) {
         String lower = text.toLowerCase(java.util.Locale.ROOT);
         java.util.List<java.util.Map<String,Object>> containers = jdbc.query(REACHABLE_CTE +
             "SELECT w.id, w.display_name FROM reachable r JOIN world_object w ON w.id=r.id JOIN container_properties cp ON cp.object_id=w.id ORDER BY length(w.display_name) DESC",
@@ -7803,25 +7838,41 @@ public class PhysicalItemService {
         java.util.Map<String,Object> item = stock.stream()
             .filter(c -> lower.contains(((String)c.get("name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
         if (item == null) return new String[]{"FAILED", "You have nothing by that name within reach to put in the " + containerName + "."};
-        UUID itemId = (UUID) item.get("id"); String itemName = ((String) item.get("name")).toLowerCase(java.util.Locale.ROOT);
-        // Nesting rule: a container that forbids nested containers rejects another container.
-        Boolean isContainer = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM container_properties WHERE object_id=?)", Boolean.class, itemId);
-        Boolean allowsNested = jdbc.queryForObject("SELECT allows_nested_containers FROM container_properties WHERE object_id=?", Boolean.class, containerId);
-        if (Boolean.TRUE.equals(isContainer) && Boolean.FALSE.equals(allowsNested))
-            return new String[]{"FAILED", "The " + containerName + " will not take another container inside it."};
-        int[] free = containerFreeSpace(containerId);
-        Integer im = jdbc.queryForObject("SELECT object_mass_grams(?)", Integer.class, itemId);
-        Integer iv = jdbc.queryForObject("SELECT object_volume_ml(?)", Integer.class, itemId);
-        if (im != null && iv != null && (im > free[0] || iv > free[1]))
-            return new String[]{"FAILED", "The " + containerName + " has no room left for the " + itemName + "."};
-        // Clear any prior home (equipped slot or another container) before re-homing, so re-storing an
-        // already-placed item moves it rather than colliding on item_containment's per-item primary key.
-        jdbc.update("DELETE FROM equipment_attachment WHERE item_id=?", itemId);
-        jdbc.update("DELETE FROM item_containment WHERE item_id=?", itemId);
-        jdbc.update("INSERT INTO item_containment (item_id, container_id, placed_at) VALUES (?,?,?)", itemId, containerId, Timestamp.from(at));
-        jdbc.update("UPDATE world_object SET current_owner_id=?, current_location_id=NULL WHERE id=?", containerId, itemId);
-        jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'STORED',jsonb_build_object('containerId',?::text))", itemId, Timestamp.from(at), containerId.toString());
-        return new String[]{"SUCCEEDED", "You place the " + itemName + " into the " + containerName + "."};
+        String shown = (String) item.get("name"), key = (String) item.get("key");
+        String itemName = shown.toLowerCase(java.util.Locale.ROOT);
+        // Every one of the same kind, in the order already chosen: loose before nested elsewhere.
+        java.util.List<UUID> same = stock.stream()
+            .filter(c -> key.equals(c.get("key")) && shown.equals(c.get("name")))
+            .map(c -> (UUID) c.get("id")).toList();
+        int placed = 0; boolean noRoom = false;
+        for (UUID itemId : same) {
+            if (placed >= wanted) break;
+            // Nesting rule: a container that forbids nested containers rejects another container.
+            Boolean isContainer = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM container_properties WHERE object_id=?)", Boolean.class, itemId);
+            Boolean allowsNested = jdbc.queryForObject("SELECT allows_nested_containers FROM container_properties WHERE object_id=?", Boolean.class, containerId);
+            if (Boolean.TRUE.equals(isContainer) && Boolean.FALSE.equals(allowsNested))
+                return new String[]{"FAILED", "The " + containerName + " will not take another container inside it."};
+            // The room left AFTER the ones already put in, read fresh each time.
+            int[] free = containerFreeSpace(containerId);
+            Integer im = jdbc.queryForObject("SELECT object_mass_grams(?)", Integer.class, itemId);
+            Integer iv = jdbc.queryForObject("SELECT object_volume_ml(?)", Integer.class, itemId);
+            if (im != null && iv != null && (im > free[0] || iv > free[1])) { noRoom = true; break; }
+            // Clear any prior home (equipped slot or another container) before re-homing, so re-storing an
+            // already-placed item moves it rather than colliding on item_containment's per-item primary key.
+            jdbc.update("DELETE FROM equipment_attachment WHERE item_id=?", itemId);
+            jdbc.update("DELETE FROM item_containment WHERE item_id=?", itemId);
+            jdbc.update("INSERT INTO item_containment (item_id, container_id, placed_at) VALUES (?,?,?)", itemId, containerId, Timestamp.from(at));
+            jdbc.update("UPDATE world_object SET current_owner_id=?, current_location_id=NULL WHERE id=?", containerId, itemId);
+            jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'STORED',jsonb_build_object('containerId',?::text))", itemId, Timestamp.from(at), containerId.toString());
+            placed++;
+        }
+        if (placed == 0) return new String[]{"FAILED", "The " + containerName + " has no room left for the " + itemName + "."};
+        if (placed == 1 && wanted <= 1) return new String[]{"SUCCEEDED", "You place the " + itemName + " into the " + containerName + "."};
+        String said = placed == 1 ? "You place the " + itemName + " into the " + containerName + "."
+            : "You place " + placed + " " + pluralOf(itemName) + " into the " + containerName + ".";
+        if (wanted > placed) said += " " + whyNotMore("store", wanted, placed,
+            noRoom ? "the " + containerName + " has no room for more" : null);
+        return new String[]{"SUCCEEDED", said};
     }
 
     /**
