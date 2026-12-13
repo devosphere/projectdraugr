@@ -5524,4 +5524,16 @@ class IntentClassificationRegressionTest {
         assertNotEquals("TREAT_ILLNESS", classify("do i have a fever"));
         assertEquals("DRINK", classify("drink the herbal infusion for my fever"));
     }
+
+    // #1173: reclaimed clay is clay. The adjective claimed the sentence as a DISMANTLE and the hut came down.
+    @Test void reclaimedClayIsClay() throws Exception {
+        assertEquals("BUILD_SMOKE_VENT", classify("build a roof smoke vent in the debris hut, daubing the rim with the reclaimed clay to protect the opening from sparks."));
+        assertEquals("BUILD_SMOKE_VENT", classify("build a roof smoke vent in the debris hut, daubing the rim with the clay to protect the opening from sparks."));
+        assertEquals("BUILD_SMOKE_VENT", classify("build a smoke vent with reclaimed clay"));
+        assertNotEquals("DISMANTLE", classify("build a fire pit from salvaged stone"));
+        assertNotEquals("DISMANTLE", classify("pull the branch down"), "a branch pulled down is not a demolition");
+        // The verbs still ask for a taking-apart.
+        for (String s : new String[]{"dismantle the debris hut", "take apart the hut", "reclaim the materials from the hut", "salvage the hut", "tear it down", "take this apart"})
+            assertEquals("DISMANTLE", classify(s), s);
+    }
 }

@@ -4166,7 +4166,8 @@ public class ChronicleActionService {
         if((value.contains("close")||value.contains("shut")||value.contains("cover")||value.contains("fasten")||value.contains("seal")||value.contains("stopper")||value.contains("put the lid on")||value.contains("put a lid on")||value.contains("the lid on")||value.contains("its lid"))&&containerNoun) return Intent.CLOSE_CONTAINER;
         // Taking a construction apart (#70 dismantle/salvage) — before the lean-to check, so "dismantle the
         // lean-to" is a dismantle rather than a build stage. Recovers only a fraction of the materials.
-        if(value.contains("dismantle")||value.contains("take apart")||value.contains("pull down")||value.contains("tear down")||value.contains("salvage")||value.contains("reclaim")||(value.contains("recover")&&value.contains("material"))) return Intent.DISMANTLE;
+        if(value.contains("dismantle")||value.contains("take apart")||value.contains("pull down")||value.contains("tear down")||SALVAGE_VERB.matcher(value).find()||A_PRONOUN_TAKEN_APART.matcher(value).find()||(value.contains("recover")&&value.contains("material"))) return Intent.DISMANTLE;
+        // ("reclaim"/"salvage" are read as verbs only, #1173: see SALVAGE_VERB.)
         if(value.contains("lean-to") || value.contains("lean to")) return classifyLeanTo(value);
         // Garment work before the generic craft rules, so "sew a hide coat" is not
         // swallowed by the furniture or tool branches.
@@ -7480,6 +7481,16 @@ public class ChronicleActionService {
             : "A sickness is thrown off by keeping yourself warm, dry, clean, fed and watered, and by rest, with nothing feeding it.");
         return b.toString();
     }
+
+    /**
+     * RECLAIMED CLAY IS CLAY (#1173). "reclaim" and "salvage" were matched as substrings, so the ADJECTIVE claimed the
+     * sentence: "Build a roof smoke vent in the debris hut, daubing the rim with the reclaimed clay" was a DISMANTLE,
+     * and Chronicle 60, Critical in winter, took the whole hut apart for one piece of material. Only the verb asks for
+     * a taking-apart; "reclaimed" and "salvaged" describe what the thing is made of.
+     */
+    static final java.util.regex.Pattern SALVAGE_VERB = java.util.regex.Pattern.compile("\\b(reclaim|reclaims|reclaiming|salvage|salvages|salvaging)\\b");
+    /** "tear it down", "take this apart": the split verb, with a pronoun only, so "pull the branch down" is never a demolition. */
+    static final java.util.regex.Pattern A_PRONOUN_TAKEN_APART = java.util.regex.Pattern.compile("\\b(take|tear|pull) (it|this|that) (apart|down)\\b");
 
     private static boolean saysOfSelf(String value, String conditions) {
         String s = value.strip().toLowerCase(Locale.ROOT).replaceAll("[.!?]+$", "").replaceAll("\\s+", " ");
