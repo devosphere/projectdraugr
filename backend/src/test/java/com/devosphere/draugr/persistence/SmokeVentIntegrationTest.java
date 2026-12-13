@@ -60,7 +60,7 @@ class SmokeVentIntegrationTest {
      *  so the only illness pressure that can move is the enclosed-fire smoke (mirrors the refuse-sanitation test). */
     private int illnessAfter(UUID chronicle, Instant base, int hours) {
         jdbc.update("UPDATE chronicle_physiology SET illness_severity=0, hygiene_level=80, wetness_level=0, injury_severity=0, " +
-                "core_temperature_c=37, hours_without_food=40, hours_without_water=5, energy_level=80, last_metabolic_update=? WHERE chronicle_id=?",
+                "under_roof=true, core_temperature_c=37, hours_without_food=40, hours_without_water=5, energy_level=80, last_metabolic_update=? WHERE chronicle_id=?",
                 Timestamp.from(base), chronicle);
         physiology.advanceTo(base.plus(Duration.ofHours(hours)));
         return jdbc.queryForObject("SELECT illness_severity FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicle);
