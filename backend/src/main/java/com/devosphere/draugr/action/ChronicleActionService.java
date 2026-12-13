@@ -3787,6 +3787,26 @@ public class ChronicleActionService {
         // it, and nothing the entry mentions gets a vote. Opening, not anywhere, so "head east across the
         // grassland and write a note there" is still the walk it begins with.
         if(aWriteOpensTheSentence(value)) return Intent.WRITE;
+        // A HUNT TOLD IN DETAIL IS STILL A HUNT (#1151), settled the same way as the write above: the verb that
+        // OPENS the sentence decides the act, and the clauses after it describe how. Live, Chronicle 60 with a
+        // Primitive spear in hand:
+        //
+        //   hunt an ibex with my equipped spear, approaching from downwind ...  -> EQUIP / FAILED
+        //   Hunt an ibex with the spear, approaching quietly from downwind ...  -> TAME / PARTIAL, 30 minutes
+        //   Hunt an ibex with my spear.                                         -> CONFRONT_WILDLIFE
+        //
+        // The hunt rule lives at the bottom of classifyLegacy, so every rule above it read the method words as
+        // the act: contains("equip") took "equipped", and approach + quiet is how TAME recognises winning a wild
+        // animal over. Those rules are right about their own sentences. They were simply asked first about a
+        // sentence whose act had already been said in its first word.
+        //
+        // Bounded three ways. The opening word must be a hunting verb, so "approach the deer quietly" is still
+        // taming. An animal must be named, by the same vocabulary the legacy hunt rule reads, so "hunt for
+        // firewood" is not a fight. And a beast the Chronicle KEEPS, or a sentence that says tame/befriend,
+        // is left to the rules that own those, so a keeper is never sent to hunt their own goat.
+        if(aHuntOpensTheSentence(value) && namesQuarryToHunt(value) && !items.keepsSuchABeast(value)
+           && !value.contains("tame") && !value.contains("befriend") && !value.contains("domesticate"))
+            return Intent.CONFRONT_WILDLIFE;
         if((value.contains("craft")||value.contains("make"))&&value.contains("spear")&&!namedOnlyAsTheToolUsed(value,"spear")) return Intent.CRAFT_SPEAR;
         // DRILLING WITH A WEAPON (#965). Deliberately a VERB-first rule and deliberately above the craft
         // rules, because "practise with my stone knife" is not a request to make one. A weapon word is not
@@ -6894,6 +6914,42 @@ public class ChronicleActionService {
         return false;
     }
 
+    /** The verbs that open a hunt (#1151). Only these two: "kill", "attack" and "spear" are said of kept stock, fish and fights alike. */
+    private static final java.util.Set<String> HUNTING_VERBS = java.util.Set.of("hunt", "hunts", "stalk", "stalks");
+
+    /**
+     * Whether the sentence's opening verb, after the words that only open a request, is a hunting verb (#1151).
+     * Pure. "Hunt an ibex with the spear, approaching quietly" opens with a hunt; "approach the ibex quietly"
+     * and "how do I hunt an ibex" do not.
+     */
+    static boolean aHuntOpensTheSentence(String value) {
+        if (value == null) return false;
+        String[] said = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z]+", " ").trim().split(" ");
+        int at = 0;
+        while (at < said.length && (OPENS_A_REQUEST.contains(said[at]) || "go".equals(said[at]) || "try".equals(said[at])
+                                    || "to".equals(said[at]))) at++;
+        return at < said.length && HUNTING_VERBS.contains(said[at]);
+    }
+
+    /**
+     * WHETHER AN ANIMAL TO HUNT IS NAMED, the one vocabulary the hunt rules share (#1151). This used to sit
+     * inline in classifyLegacy's hunt rule. It is one reader now, so the opening-verb rule in classify and the
+     * legacy rule cannot disagree about what counts as quarry.
+     */
+    private boolean namesQuarryToHunt(String value) {
+        return value.contains("animal")||value.contains("wildlife")||value.contains("creature")||value.contains("beast")
+            ||word(value,"deer")||word(value,"boar")||word(value,"wolf")||word(value,"hare")||word(value,"rabbit")
+            ||word(value,"fox")||word(value,"elk")||word(value,"aurochs")||word(value,"bear")||word(value,"goat")
+            ||word(value,"bird")
+            // AND EVERY OTHER ANIMAL THE WORLD HOLDS (#99). The eleven literals above are kept because a literal
+            // cannot regress and two of them name no species at all; what they could not do is grow. The catalogue
+            // holds ~190 species and this gate knew eleven, so `hunt the hedgehog`, `stalk the lynx` and `spear the
+            // beaver` reached NOTHING while confront() stood ready to read any of them by name.
+            // "something"/"anything" are the generic words, and confrontWhateverIsHere has always existed to answer
+            // them. See WildlifeEncounterService.namesWildQuarry for why MONSTRUM is excluded.
+            ||word(value,"something")||word(value,"anything")||wildlife.namesWildQuarry(value);
+    }
+
     private static final Pattern ENTRY_AFTER_A_WORD = Pattern.compile("(?is)\\b(?:about|that)\\s+(.+)$");
 
     /**
@@ -8146,7 +8202,7 @@ public class ChronicleActionService {
             // Act eleven: "take the hide" reached nothing standing over a deer this same rule would have skinned,
             // because every phrasing it knew named the animal. Naming the yield is naming the act; when nothing
             // here is dead, the harvest says so, which is a better answer than no answer.
-            || namesTheYieldItself(value)) return Intent.HARVEST_CARCASS; if ((value.contains("bind") || value.contains("bandage") || value.contains("dress") || value.contains("clean") || value.contains("tend") || value.contains("treat") || value.contains("see to") || value.contains("wash")) && !value.contains("woundwort") && (value.contains("wound") || value.contains("injury") || value.contains("bleeding") || value.contains("the cut") || value.contains("my cut") || value.contains("gash"))) return Intent.TREAT_WOUND; if ((value.contains("feed") || value.contains("stoke") || value.contains("add wood")) && value.contains("fire")) return Intent.FEED_FIRE; if ((value.contains("light")||value.contains("ignite")) && value.contains("fire")) return Intent.LIGHT_FIRE; if (value.contains("fire pit") || value.contains("firepit")) return Intent.BUILD_FIRE_PIT; if ((value.contains("fight")||value.contains("attack")||value.contains("strike")||value.contains("spear ")||value.contains("shoot")||value.contains("hurl")||value.contains("throw the")||value.contains("throw my")||word(value,"kill")||word(value,"hunt")||word(value,"stalk")) && (value.contains("animal")||value.contains("wildlife")||value.contains("creature")||value.contains("beast")||word(value,"deer")||word(value,"boar")||word(value,"wolf")||word(value,"hare")||word(value,"rabbit")||word(value,"fox")||word(value,"elk")||word(value,"aurochs")||word(value,"bear")||word(value,"goat")||word(value,"bird")/* AND EVERY OTHER ANIMAL THE WORLD HOLDS (#99). The eleven literals above are kept because a literal cannot regress and two of them name no species at all; what they could not do is grow. The catalogue holds ~190 species and this gate knew eleven, so `hunt the hedgehog`, `stalk the lynx` and `spear the beaver` reached NOTHING while confront() stood ready to read any of them by name. "something"/"anything" are the generic words, and confrontWhateverIsHere has always existed to answer them. See WildlifeEncounterService.namesWildQuarry for why MONSTRUM is excluded. */||word(value,"something")||word(value,"anything")||wildlife.namesWildQuarry(value))) return Intent.CONFRONT_WILDLIFE; if ((value.contains("weave") || value.contains("craft") || value.contains("make")) && value.contains("basket") && !value.contains("burden") && !value.contains("pack") && !value.contains("large") && !value.contains("big") && !value.contains("pannier") && !value.contains("carrying") && !value.contains("back basket") && !value.contains("shoulder") && !value.contains("lidded") && !value.contains("covered") && !value.contains("with a lid")) return Intent.CRAFT_BASKET; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("fiber")||value.contains("plant fibre"))) return Intent.GATHER_FIBER; if (!namesFreshWoodRatherThanDeadWood(value) && (((value.contains("gather")||value.contains("collect")) && (value.contains("branch")||value.contains("stick")))
+            || namesTheYieldItself(value)) return Intent.HARVEST_CARCASS; if ((value.contains("bind") || value.contains("bandage") || value.contains("dress") || value.contains("clean") || value.contains("tend") || value.contains("treat") || value.contains("see to") || value.contains("wash")) && !value.contains("woundwort") && (value.contains("wound") || value.contains("injury") || value.contains("bleeding") || value.contains("the cut") || value.contains("my cut") || value.contains("gash"))) return Intent.TREAT_WOUND; if ((value.contains("feed") || value.contains("stoke") || value.contains("add wood")) && value.contains("fire")) return Intent.FEED_FIRE; if ((value.contains("light")||value.contains("ignite")) && value.contains("fire")) return Intent.LIGHT_FIRE; if (value.contains("fire pit") || value.contains("firepit")) return Intent.BUILD_FIRE_PIT; if ((value.contains("fight")||value.contains("attack")||value.contains("strike")||value.contains("spear ")||value.contains("shoot")||value.contains("hurl")||value.contains("throw the")||value.contains("throw my")||word(value,"kill")||word(value,"hunt")||word(value,"stalk")) && namesQuarryToHunt(value)) return Intent.CONFRONT_WILDLIFE; if ((value.contains("weave") || value.contains("craft") || value.contains("make")) && value.contains("basket") && !value.contains("burden") && !value.contains("pack") && !value.contains("large") && !value.contains("big") && !value.contains("pannier") && !value.contains("carrying") && !value.contains("back basket") && !value.contains("shoulder") && !value.contains("lidded") && !value.contains("covered") && !value.contains("with a lid")) return Intent.CRAFT_BASKET; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("fiber")||value.contains("plant fibre"))) return Intent.GATHER_FIBER; if (!namesFreshWoodRatherThanDeadWood(value) && (((value.contains("gather")||value.contains("collect")) && (value.contains("branch")||value.contains("stick")))
             // Act twelve, before a storm: "lay in more wood" is the same act as gathering it, and reached nothing.
             || ((value.contains("lay in")||value.contains("stock up")||value.contains("bring in")) && (value.contains("wood")||value.contains("fuel")||value.contains("firewood"))))) return Intent.GATHER_BRANCHES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("berry")||value.contains("berries"))) return Intent.GATHER_BERRIES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("stone")||value.contains("rock"))) return Intent.GATHER_STONE; if (word(value,"eat")||value.contains("consume")) return Intent.EAT; if (value.contains("drink") && !MAKING_SOMETHING.matcher(value).find()) return Intent.DRINK; if (Direction.from(value) != null && (value.contains("walk") || value.contains("travel") || value.contains("go ") || value.contains("move"))) return Intent.MOVE; if (value.contains("observe") || value.contains("look") || value.contains("inspect") || value.contains("survey") || value.contains("scout") || value.contains("scan") || value.contains("explore") || value.contains("examine") || value.contains("study the") || value.contains("take in")) return Intent.OBSERVE; if ((value.contains("sleep") && (!(value.contains("platform") || value.contains("sleeping bench") || value.contains("sleeping mat") || value.contains("sleeping pad")) || value.contains("sleep on") || value.contains("sleep in") || value.contains("sleep upon") || value.contains("sleep atop"))) || word(value,"nap") || value.contains("lie down to sleep") || value.contains("lie down") || value.contains("lay down to") || value.contains("bed down") || value.contains("go to sleep") || value.contains("go to bed")) return Intent.SLEEP; if (restingHere(value) || value.contains("wait") || value.contains("sit down") || value.contains("sit for a") || value.contains("take the weight off")) return Intent.REST; if (value.contains("where am i") || value.contains("what is this place") || value.contains("what place is this") || value.contains("where do i stand")) return Intent.OBSERVE; if ((value.contains("write") || value.contains("inscribe") || value.contains("jot")
             // A NOTE IS A WRITING (#37). Measured: `make a note of this place` and `note down what I found`
@@ -8521,7 +8577,8 @@ public class ChronicleActionService {
 
     private static final java.util.Set<String> ASKING_WORDS = java.util.Set.of(
         "the", "a", "an", "my", "mine", "our", "your", "their", "his", "her", "its", "this", "that", "these",
-        "those", "some", "any", "one", "just", "only", "and", "or", "then", "with", "using", "wielding");
+        "those", "some", "any", "one", "just", "only", "and", "or", "then", "with", "using", "wielding",
+        "equipped", "held", "carried", "wielded", "readied");
 
     /** "a Primitive spear", "an Obsidian knife". */
     static String withArticle(String name) {

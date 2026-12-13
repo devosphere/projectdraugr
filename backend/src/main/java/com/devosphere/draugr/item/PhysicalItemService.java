@@ -5629,7 +5629,11 @@ public class PhysicalItemService {
         "settle", "sling", "stow", "leave", "set", "lay", "get", "give", "me", "i", "want", "would", "like",
         // The mending verbs (#966): "sharpen sword" puts the verb straight in front of the head noun, and a verb
         // is not a qualifier that names some other sword.
-        "mend", "repair", "fix", "sharpen", "hone", "whet", "strop", "reinforce", "rebind");
+        "mend", "repair", "fix", "sharpen", "hone", "whet", "strop", "reinforce", "rebind",
+        // WHERE A THING IS, NOT WHICH THING IT IS (#1151). `hunt an ibex with my equipped spear` named the spear
+        // in the hand, and "equipped" in front of the head noun read as a qualifier belonging to some other
+        // spear, so the one the Chronicle was holding was refused. These words say how a thing is being held.
+        "equipped", "held", "carried", "wielded", "readied");
 
     /**
      * Said as a whole word, in either number - {@code take off my shoes} must find a Left everyday shoe.
