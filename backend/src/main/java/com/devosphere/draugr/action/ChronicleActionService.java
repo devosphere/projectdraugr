@@ -1429,8 +1429,25 @@ public class ChronicleActionService {
             if(r==FireService.LightResult.LIT){perception="An ember catches in the tinder. You feed it into the fuel and a flame steadies within the ring of stone.";} else {outcome="FAILED"; perception=switch(r){ case NO_PIT -> "You crouch over the bare ground, but there is no ring of stone here to hold a fire."; case NO_KIT -> missingKitRead(mp); case NO_TINDER -> "You spin the spindle until a wisp of smoke curls up, but the ember finds nothing fine enough to catch, and dies against the board."; case NO_FUEL -> "A small ember glows in the tinder and then fades, with nothing dry set ready to build it into a fire."; case NO_CATCH -> "You work the spindle and coax a thread of smoke, but the ember never quite takes, and the tinder blackens to nothing in your hands."; default -> "The attempt leaves the air unchanged."; };} }
         else if (intent == Intent.FEED_FIRE) {
             int wanted = howManyAsked(text, 8);
-            int fed = fire.feed(chronicle.id(), chronicle.location(), resolvedAt, wanted);
-            if (fed == 0) { outcome="FAILED"; perception="You handle the branch near the cold stones, then take it back."; }
+            // THE FUEL NAMED IS THE FUEL SPENT (#1206). Grass, said, is grass; anything else is the dry wood it
+            // always was. Asking for grass never spends a branch kept back for the night.
+            String lowerFeed = text.toLowerCase(Locale.ROOT);
+            boolean grass = word(lowerFeed, "grass") || lowerFeed.contains("grass bundle") || word(lowerFeed, "hay");
+            FireService.Fed given = fire.feedWith(chronicle.id(), chronicle.location(), resolvedAt, wanted,
+                grass ? "dry_grass_bundle" : "dry_branch");
+            int fed = given.count();
+            if (given.blocker() == FireService.FeedBlocker.NO_FIRE) { outcome="FAILED";
+                perception = "There is no fire burning here to feed" + (grass ? " the grass to" : "")
+                    + ". The pit is cold, and whatever you put on it would only lie there; it has to be lit first."; }
+            else if (given.blocker() == FireService.FeedBlocker.NO_FUEL) { outcome="FAILED";
+                perception = grass ? "You have no dry grass to put on the fire."
+                    : items.hasAtLeast(chronicle.id(), "dry_grass_bundle", 1)
+                        ? "You have no dry wood to put on the fire. You do carry dry grass, but it flares and is gone in minutes; say grass if you mean it."
+                        : "You have no dry wood to put on the fire."; }
+            else if (grass) perception = (fed == 1 ? "You push the bundle of dry grass into the fire. It"
+                    : "You push " + fed + " bundles of dry grass into the fire one after another. They")
+                + " flare up bright and are gone in moments: a few minutes more of fire, not an hour."
+                + (fed < wanted ? " That was all the dry grass you had, short of the " + wanted + " you meant to put on." : "");
             else if (fed == 1 && wanted == 1) perception="You settle another dry branch into the coals and watch the fire deepen.";
             else if (fed == wanted) perception="You settle " + fed + " dry branches into the coals one after another, and the fire deepens and takes them.";
             // SAY WHEN FEWER WENT ON THAN WERE ASKED FOR (#992). Silence here is how a player comes to think
