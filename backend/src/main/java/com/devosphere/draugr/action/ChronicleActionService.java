@@ -1055,7 +1055,7 @@ public class ChronicleActionService {
         else if (intent == Intent.CHECK_TRAP) {
             WildlifeEncounterService.EncounterResult r = nothingOfYoursIsSetHere(chronicle.location())
                 ? wildlife.lookIntoTheWeir(chronicle.location(),resolvedAt) : null;
-            if (r == null) r = wildlife.checkTrap(chronicle.id(),chronicle.location(),actionId,resolvedAt);
+            if (r == null) r = wildlife.checkTrap(chronicle.id(),chronicle.location(),actionId,resolvedAt,text);
             outcome=r.outcome(); perception=r.narration();
         }
         else if (intent == Intent.TAME) { WildlifeEncounterService.EncounterResult r=wildlife.tame(chronicle.id(),chronicle.location(),actionId,resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }

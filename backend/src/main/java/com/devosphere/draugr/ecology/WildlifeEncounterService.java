@@ -2348,15 +2348,32 @@ public class WildlifeEncounterService {
      */
     @Transactional
     public EncounterResult checkTrap(UUID chronicle, UUID chunk, UUID action, Instant at) {
-        java.util.Map<String,Object> trap = jdbc.query(
+        return checkTrap(chronicle, chunk, action, at, null);
+    }
+
+    /**
+     * CHECK WHAT WAS ASKED, NOT THE OLDEST SET (#1161). Chronicle 60 had three snares standing at its camp and said
+     * "Check all the snares." This selected {@code ORDER BY set_at LIMIT 1} and never read the sentence, so the
+     * oldest set was looked at, said "Nothing has come to it yet", and the two newer sets, four hours out, were
+     * never settled at all — and every check after that found the same old set first.
+     *
+     * <p>The sentence now chooses, through {@link #whichSets}: the whole line here for "all", "every", "each" or a
+     * plural; a set of the KIND named; the newest, the oldest, or the other one; and otherwise one set — a catch
+     * nobody has seen yet before anything else, then the one looked at least lately, so no old empty
+     * set can stand in front of the others for good. Each set is settled exactly as one always was
+     * ({@link #lookAtOneSet}), keyed on the trap and the hour, so looking along the line twice rolls nothing twice.
+     */
+    @Transactional
+    public EncounterResult checkTrap(UUID chronicle, UUID chunk, UUID action, Instant at, String text) {
+        java.util.List<java.util.Map<String,Object>> standing = jdbc.query(
             // POTENCY IS A NUMBER AND IT WAS ONLY EVER AN ORDER BY (#1026). bait_profile prices every bait it
             // lists — game meat 25, fish 20, fowl 18, berries 15 — and the only thing any code did with that
             // column was sort by it to pick the strongest. What a bait is WORTH is now what it is worth.
             "SELECT object_id,trap_kind,set_at,baited_with,built_from,holding_species, " +
             " (SELECT bp.potency FROM bait_profile bp WHERE bp.item_key=placed_trap.baited_with) AS bait_potency " +
-            "FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at LIMIT 1 FOR UPDATE",
-            rs -> {
-                if (!rs.next()) return null;
+            " , checked_at, held_since " +
+            "FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at, object_id FOR UPDATE",
+            (rs, row) -> {
                 java.util.Map<String,Object> m = new java.util.HashMap<>();
                 m.put("id", rs.getObject(1, UUID.class)); m.put("kind", rs.getString(2)); m.put("set_at", rs.getTimestamp(3).toInstant());
                 // COLUMN FOUR, WHICH NOTHING READ (#1026). baited_with was selected here and stepped over —
@@ -2368,16 +2385,13 @@ public class WildlifeEncounterService {
                 m.put("held", rs.getString(6));
                 int potency = rs.getInt(7);
                 m.put("potency", rs.wasNull() ? 0 : potency);
+                Timestamp checked = rs.getTimestamp(8);
+                m.put("checked_at", checked == null ? null : checked.toInstant());
+                Timestamp heldSince = rs.getTimestamp(9);
+                m.put("held_since", heldSince == null ? null : heldSince.toInstant());
                 return m;
             }, chunk);
-        // A SET ALREADY HOLDING SOMETHING IS LOOKED AT, NOT RE-ROLLED (#1026). The catch is written down, so a
-        // second look sees the same animal the first did. Re-drawing here would narrate a different species (or
-        // an empty trap) while the record still held the first one — the look and the world disagreeing.
-        if (trap != null && trap.get("held") != null) {
-            jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trap.get("id"));
-            return new EncounterResult("PARTIAL", theTrapIsHolding((String) trap.get("kind"), (String) trap.get("held"), (String) trap.get("whole")));
-        }
-        if (trap == null) {
+        if (standing.isEmpty()) {
             // "Nothing standing here" is TRUE OF HERE and was being offered as the whole answer, to a trapper
             // whose line might be spread over half a valley. If anything of theirs stands anywhere else, say so
             // — walking to the wrong chunk and being told you have no traps is the kind of answer that makes a
@@ -2388,10 +2402,111 @@ public class WildlifeEncounterService {
                 : "There is nothing of yours standing here to check — but " + (elsewhere == 1 ? "one set of yours stands" : elsewhere + " sets of yours stand")
                   + " on other ground. Ask after your trap line to be told where.");
         }
+        String v = text == null ? "" : text.toLowerCase(java.util.Locale.ROOT);
+        String kindAsked = kindNamedIn(v);
+        java.util.List<java.util.Map<String,Object>> ofThatKind = kindAsked == null ? standing
+            : standing.stream().filter(t -> kindAsked.equals(t.get("kind"))).toList();
+        if (ofThatKind.isEmpty())
+            return new EncounterResult("FAILED", "You have no " + kindName(kindAsked) + " standing here. What stands here of yours is "
+                + inAList(standing.stream().map(t -> "a " + kindName((String) t.get("kind"))).distinct().toList()) + ".");
+        java.util.List<java.util.Map<String,Object>> chosen = whichSets(v, ofThatKind);
+        if (chosen.size() == 1) return lookAtOneSet(chosen.get(0), chunk, at);
+        StringBuilder said = new StringBuilder("You go along all " + chosen.size() + " of your sets here, oldest first.");
+        for (int i = 0; i < chosen.size(); i++) {
+            java.util.Map<String,Object> t = chosen.get(i);
+            said.append(i == 0 ? " First, the " : i == chosen.size() - 1 ? " Last, the " : " Then the ")
+                .append(kindName((String) t.get("kind"))).append(" set ").append(howLongAgo((Instant) t.get("set_at"), at)).append(". ")
+                .append(lookAtOneSet(t, chunk, at).narration());
+        }
+        return new EncounterResult("PARTIAL", said.toString());
+    }
+
+    private static final java.util.regex.Pattern THE_WHOLE_LINE = java.util.regex.Pattern.compile(
+        "\\b(?:all|every|each|both)\\b|\\b(?:snares|traps|sets|deadfalls|pits|nets|cages)\\b");
+    private static final java.util.regex.Pattern THE_NEWEST = java.util.regex.Pattern.compile("\\b(?:newest|latest|newer|most recent|last one|one i (?:just )?set last)\\b");
+    private static final java.util.regex.Pattern THE_OLDEST = java.util.regex.Pattern.compile("\\b(?:oldest|older|first one|earliest)\\b");
+    private static final java.util.regex.Pattern THE_OTHER = java.util.regex.Pattern.compile("\\b(?:other|another|next)\\b");
+
+    /**
+     * Which of the sets standing here a sentence means (#1161). Pure over the sentence and the rows, which arrive
+     * oldest first: the whole line, the newest, the oldest, the other one, or by default one set — a catch not
+     * yet seen before anything else, then the one looked at least lately, then the oldest.
+     */
+    static java.util.List<java.util.Map<String,Object>> whichSets(String v, java.util.List<java.util.Map<String,Object>> sets) {
+        if (sets.size() <= 1) return sets;
+        if (THE_WHOLE_LINE.matcher(v).find()) return sets;
+        if (THE_NEWEST.matcher(v).find()) return java.util.List.of(sets.get(sets.size() - 1));
+        if (THE_OLDEST.matcher(v).find()) return java.util.List.of(sets.get(0));
+        java.util.Comparator<java.util.Map<String,Object>> lookedAtLeastLately = java.util.Comparator.comparing(
+            (java.util.Map<String,Object> t) -> (Instant) t.get("checked_at"), java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()));
+        java.util.List<java.util.Map<String,Object>> pool = sets;
+        if (THE_OTHER.matcher(v).find()) {
+            // "the other one" is any but the one last looked at, which is what the speaker has just seen.
+            java.util.Map<String,Object> lastSeen = sets.stream().filter(t -> t.get("checked_at") != null)
+                .max(java.util.Comparator.comparing(t -> (Instant) t.get("checked_at"))).orElse(null);
+            if (lastSeen != null) pool = sets.stream().filter(t -> t != lastSeen).toList();
+        }
+        return java.util.List.of(pool.stream().sorted(java.util.Comparator
+            .comparing((java.util.Map<String,Object> t) -> !aCatchNotYetSeen(t))
+            .thenComparing(lookedAtLeastLately)).findFirst().orElse(sets.get(0)));
+    }
+
+    /** A set holding something nobody has looked at since it was caught: that is news, and comes first (#1161). */
+    private static boolean aCatchNotYetSeen(java.util.Map<String,Object> t) {
+        Instant held = (Instant) t.get("held_since"), seen = (Instant) t.get("checked_at");
+        return t.get("held") != null && (seen == null || held == null || seen.isBefore(held));
+    }
+
+    /** The trap_kind a sentence names, or null (#1161). The longer names are asked first: a bird net is a net. */
+    static String kindNamedIn(String v) {
+        if (v == null) return null;
+        if (v.contains("bird net")) return "BIRD_NET";
+        if (v.matches("(?s).*\\b(?:fish|crayfish|eel|funnel|basket) traps?\\b.*")) return "FISH_TRAP";
+        if (v.matches("(?s).*\\bcage(?: traps?)?s?\\b.*")) return "CAGE";
+        if (v.matches("(?s).*\\bdeadfalls?\\b.*")) return "DEADFALL";
+        if (v.matches("(?s).*\\bpits?(?: traps?)?\\b.*")) return "PIT";
+        if (v.matches("(?s).*\\bsnares?\\b.*")) return "SNARE";
+        if (v.matches("(?s).*\\bnets?\\b.*")) return "NET";
+        return null;
+    }
+
+    static String inAList(java.util.List<String> names) {
+        if (names.size() <= 1) return names.isEmpty() ? "" : names.get(0);
+        return String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.get(names.size() - 1);
+    }
+
+    static String kindName(String kind) {
+        return kind == null ? "trap" : switch (kind) {
+            case "DEADFALL" -> "deadfall"; case "PIT" -> "pit trap"; case "FISH_TRAP" -> "fish trap";
+            case "CAGE" -> "cage trap"; case "NET" -> "net"; case "BIRD_NET" -> "bird net"; default -> "snare";
+        };
+    }
+
+    static String howLongAgo(Instant setAt, Instant at) {
+        long h = Duration.between(setAt, at).toHours();
+        if (h < 1) return "within the hour";
+        if (h == 1) return "an hour ago";
+        if (h < 48) return h + " hours ago";
+        return (h / 24) + " days ago";
+    }
+
+    /** One set, looked at and settled as a set always was (#1026); the choosing is {@link #checkTrap}'s (#1161). */
+    private EncounterResult lookAtOneSet(java.util.Map<String,Object> trap, UUID chunk, Instant at) {
+        // A SET ALREADY HOLDING SOMETHING IS LOOKED AT, NOT RE-ROLLED (#1026). The catch is written down, so a
+        // second look sees the same animal the first did. Re-drawing here would narrate a different species (or
+        // an empty trap) while the record still held the first one — the look and the world disagreeing.
+        if (trap != null && trap.get("held") != null) {
+            jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trap.get("id"));
+            return new EncounterResult("PARTIAL", theTrapIsHolding((String) trap.get("kind"), (String) trap.get("held"), (String) trap.get("whole")));
+        }
         Instant setAt = (Instant) trap.get("set_at");
         UUID trapId = (UUID) trap.get("id");
         long hoursOut = Duration.between(setAt, at).toHours();
-        if (hoursOut < 2) return new EncounterResult("PARTIAL","The trap stands as you left it. Not enough time has passed for anything to have found it.");
+        if (hoursOut < 2) {
+            // Looked at, so marked as looked at (#1161): the default choice goes to the set seen least lately.
+            jdbc.update("UPDATE placed_trap SET checked_at=? WHERE object_id=?", Timestamp.from(at), trapId);
+            return new EncounterResult("PARTIAL","The trap stands as you left it. Not enough time has passed for anything to have found it.");
+        }
 
         String kind = (String) trap.get("kind");
         // THE MEDIUM THE SET WORKS IN (#1026). A staked NET takes from the water where there is water to
