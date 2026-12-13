@@ -5506,4 +5506,22 @@ class IntentClassificationRegressionTest {
         assertNull(ChronicleActionService.aRestOpensTheSentence("lay down the spear"), "putting it down");
         assertNull(ChronicleActionService.aRestOpensTheSentence(null));
     }
+
+    // #1171: a fever is not a wound. The live sentence reached nothing and the AI reader, offered no act for a
+    // sickness, named TREAT_WOUND; it is claimed deterministically now, so AI on or off gives the same act.
+    @Test void aFeverIsNotAWound() throws Exception {
+        assertEquals("TREAT_ILLNESS", classify("treat my fever using any suitable medicinal supplies available in camp"));
+        for (String s : new String[]{"treat my fever", "treat my illness", "ease my fever", "bring my fever down",
+                                     "tend my sickness", "treat the fever with willow bark", "nurse myself through the fever",
+                                     "break the fever", "soothe my chills"})
+            assertEquals("TREAT_ILLNESS", classify(s), s);
+        // A wound is still the dressing's, even beside a fever, and the bare wound requests are unchanged.
+        assertEquals("TREAT_WOUND", classify("treat my wound"));
+        assertEquals("TREAT_WOUND", classify("treat my cut"));
+        assertEquals("TREAT_WOUND", classify("treat my fever and bind my wound"));
+        // A beast's sickness is the keeper's, a question about a fever is a reading, and drinking is drinking.
+        assertEquals("TEND_ANIMAL", classify("treat the sick goat"));
+        assertNotEquals("TREAT_ILLNESS", classify("do i have a fever"));
+        assertEquals("DRINK", classify("drink the herbal infusion for my fever"));
+    }
 }
