@@ -7804,19 +7804,32 @@ public class PhysicalItemService {
             "WITH RECURSIVE reach(id) AS (" +
             "SELECT id FROM world_object WHERE lifecycle_state='ACTIVE' AND (current_owner_id=? OR (current_owner_id IS NULL AND current_location_id=?)) " +
             "UNION ALL SELECT ic.item_id FROM item_containment ic JOIN reach r ON r.id=ic.container_id JOIN world_object n ON n.id=ic.item_id WHERE n.lifecycle_state='ACTIVE') " +
-            "SELECT w.id, w.display_name, i.item_key FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
+            "SELECT w.id, w.display_name, i.item_key, (SELECT c.container_id FROM item_containment c WHERE c.item_id=w.id) AS held_in " +
+            "FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
             "WHERE w.lifecycle_state='ACTIVE' AND (" +
             "  (w.current_owner_id IS NULL AND w.current_location_id=?) " +                                  // on the ground here
             "  OR w.id IN (SELECT c.item_id FROM item_containment c WHERE c.container_id IN (SELECT id FROM reach))) " + // in a reachable store
             "ORDER BY length(w.display_name) DESC",
             chronicle, location, location);
         if (cands.isEmpty()) return new String[]{"FAILED", "There is nothing here on the ground or in your stores to pick up."};
+        // THE BASKET IS WHERE, NOT WHAT (#1159). Live: "Take the dry branch from the woven basket" was refused
+        // with "You cannot carry the woven basket": the longest name anywhere in the sentence won, and the source
+        // outranks the thing. The thing taken is named before "from"; the place it is taken from, after it.
+        Said parts = whatAndWhere(lower);
+        String fromWhere = parts.from() != null ? parts.from() : parts.into();
+        UUID source = fromWhere == null ? null : containerNamedIn(chronicle, location, fromWhere);
+        String sourceName = source == null ? null : jdbc.queryForObject("SELECT lower(display_name) FROM world_object WHERE id=?", String.class, source);
+        if (source != null)
+            cands = cands.stream().filter(c -> source.equals(c.get("held_in"))).toList();
         java.util.Map<String,Object> match = cands.stream()
-            .filter(c -> lower.contains(((String)c.get("display_name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
+            .filter(c -> parts.what().contains(((String)c.get("display_name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
+        if (match == null && source != null)
+            return new String[]{"FAILED", "You look in the " + sourceName + ", but there is nothing by that name in it to take out."};
         if (match == null) return new String[]{"FAILED", "You look about, but nothing here by that name lies within reach to take up."};
         String key = (String) match.get("item_key"); String shown = (String) match.get("display_name");
         String name = shown.toLowerCase(java.util.Locale.ROOT);
-        java.util.List<UUID> same = cands.stream()
+        java.util.List<java.util.Map<String,Object>> named = cands;
+        java.util.List<UUID> same = named.stream()
             .filter(c -> key.equals(c.get("item_key")) && shown.equals(c.get("display_name")))
             .map(c -> (UUID) c.get("id")).toList();
         int taken = 0; String shut = null; boolean full = false;
@@ -7880,23 +7893,30 @@ public class PhysicalItemService {
             "SELECT w.id, w.display_name FROM reachable r JOIN world_object w ON w.id=r.id JOIN container_properties cp ON cp.object_id=w.id ORDER BY length(w.display_name) DESC",
             (rs,row) -> java.util.Map.of("id", rs.getObject(1,UUID.class), "name", rs.getString(2)), chronicle, location);
         if (containers.isEmpty()) return new String[]{"FAILED", "You have no container within reach to store anything in."};
+        // WHERE IT GOES IS SAID AFTER "IN" (#1159). Read from the whole sentence, "store the basket in the backpack"
+        // could pick the basket as its own destination; the destination is the phrase after in/into, when there is one.
+        Said parts = whatAndWhere(lower);
+        String whereTo = parts.into() != null ? parts.into() : lower;
         java.util.Map<String,Object> container = containers.stream()
-            .filter(c -> sentenceNamesContainer(lower, (String) c.get("name"))).findFirst()
+            .filter(c -> sentenceNamesContainer(whereTo, (String) c.get("name"))).findFirst()
             .orElse(containers.size() == 1 ? containers.get(0) : null);
         if (container == null) return new String[]{"FAILED", "You cannot tell which container you mean — name the one to store it in."};
         UUID containerId = (UUID) container.get("id"); String containerName = ((String) container.get("name")).toLowerCase(java.util.Locale.ROOT);
         String access = jdbc.queryForObject("SELECT access_state FROM container_properties WHERE object_id=?", String.class, containerId);
         if (!"OPEN".equals(access)) return new String[]{"FAILED", "The " + containerName + " is " + access.toLowerCase(java.util.Locale.ROOT) + " — open it before you can put anything in it."};
+        UUID storeSource = parts.from() == null ? null : containerNamedIn(chronicle, location, parts.from());
         // Prefer a loosely-carried item over one already nested in some container: an item that is
         // already contained would collide on the item_containment primary key (one home per item), and
         // "put the stone in the sack" plainly means the stone in hand, not one buried in another basket.
         java.util.List<java.util.Map<String,Object>> stock = jdbc.query(REACHABLE_CTE +
             "SELECT w.id, w.display_name, i.item_key FROM reachable r JOIN world_object w ON w.id=r.id JOIN item_instance i ON i.object_id=w.id " +
             "WHERE w.id<>? AND w.id NOT IN (SELECT item_id FROM item_containment WHERE container_id=?) " +
+            "  AND (?::uuid IS NULL OR w.id IN (SELECT item_id FROM item_containment WHERE container_id=?::uuid)) " +
             "ORDER BY (w.id IN (SELECT item_id FROM item_containment)) ASC, length(w.display_name) DESC",
-            (rs,row) -> java.util.Map.of("id", rs.getObject(1,UUID.class), "name", rs.getString(2), "key", rs.getString(3)), chronicle, location, containerId, containerId);
+            (rs,row) -> java.util.Map.of("id", rs.getObject(1,UUID.class), "name", rs.getString(2), "key", rs.getString(3)),
+            chronicle, location, containerId, containerId, storeSource, storeSource);
         java.util.Map<String,Object> item = stock.stream()
-            .filter(c -> lower.contains(((String)c.get("name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
+            .filter(c -> parts.what().contains(((String)c.get("name")).toLowerCase(java.util.Locale.ROOT))).findFirst().orElse(null);
         if (item == null) return new String[]{"FAILED", "You have nothing by that name within reach to put in the " + containerName + "."};
         String shown = (String) item.get("name"), key = (String) item.get("key");
         String itemName = shown.toLowerCase(java.util.Locale.ROOT);
@@ -8037,11 +8057,48 @@ public class PhysicalItemService {
      * longer, more specific name is tried first and a sentence naming it in full still wins.
      */
     private static boolean sentenceNamesContainer(String lower, String displayName) {
+        return sentenceNamesContainerAt(lower, displayName);
+    }
+
+    private static boolean sentenceNamesContainerAt(String lower, String displayName) {
         String name = displayName.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains(name)) return true;
         String[] words = name.split("\\s+");
         String head = words[words.length - 1];
         return head.length() >= 3 && com.devosphere.draugr.narration.Words.word(lower, head);
+    }
+
+    /** A sentence taken apart into what it is about, where from, and where to (#1159). Null for a part not said. */
+    public record Said(String what, String from, String into) { }
+
+    private static final java.util.regex.Pattern FROM_MARK = java.util.regex.Pattern.compile("\\b(?:from|out of)\\s+");
+    private static final java.util.regex.Pattern INTO_MARK = java.util.regex.Pattern.compile("\\b(?:into|inside|in)\\s+");
+
+    /**
+     * WHAT, FROM WHERE, AND INTO WHAT (#1159). Pure. "take the dry branch from the woven basket" is about the dry
+     * branch, from the woven basket; "store four dry branches in the woven basket" is about four dry branches,
+     * into the woven basket. The thing is named before the first of "from", "out of", "into", "inside" or "in";
+     * each place runs from its own word to the other's, or to the end.
+     */
+    public static Said whatAndWhere(String lower) {
+        String s = lower == null ? "" : lower;
+        java.util.regex.Matcher f = FROM_MARK.matcher(s), i = INTO_MARK.matcher(s);
+        int fAt = f.find() ? f.start() : -1, fEnd = fAt < 0 ? -1 : f.end();
+        int iAt = i.find() ? i.start() : -1, iEnd = iAt < 0 ? -1 : i.end();
+        int cut = fAt < 0 ? iAt : iAt < 0 ? fAt : Math.min(fAt, iAt);
+        String what = cut < 0 ? s : s.substring(0, cut);
+        String from = fAt < 0 ? null : s.substring(fEnd, iAt > fAt ? iAt : s.length()).trim();
+        String into = iAt < 0 ? null : s.substring(iEnd, fAt > iAt ? fAt : s.length()).trim();
+        return new Said(what, from == null || from.isEmpty() ? null : from, into == null || into.isEmpty() ? null : into);
+    }
+
+    /** The reachable container a phrase names, the longer name tried first, or null (#1159). */
+    private UUID containerNamedIn(UUID chronicle, UUID location, String phrase) {
+        java.util.List<java.util.Map<String,Object>> containers = jdbc.query(REACHABLE_CTE +
+            "SELECT w.id, w.display_name FROM reachable r JOIN world_object w ON w.id=r.id JOIN container_properties cp ON cp.object_id=w.id ORDER BY length(w.display_name) DESC",
+            (rs,row) -> java.util.Map.of("id", rs.getObject(1,UUID.class), "name", rs.getString(2)), chronicle, location);
+        return containers.stream().filter(c -> sentenceNamesContainer(phrase, (String) c.get("name")))
+            .map(c -> (UUID) c.get("id")).findFirst().orElse(null);
     }
 
     /**
