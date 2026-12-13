@@ -398,7 +398,8 @@ public class ConstructionService {
         if (items.diggingTool(chronicle) == null)
             return new String[]{"FAILED", "A latrine wants a pit dug, and your bare hands will not break this ground deep enough."};
         String screen = null; for (String s : LATRINE_SCREEN) if (items.hasAtLeast(chronicle, s, 2)) { screen = s; break; }
-        if (screen == null) return new String[]{"FAILED", "You can dig the pit, but have nothing to screen it with; it would stand open to anyone passing."};
+        if (screen == null) return new String[]{"FAILED", "You can dig the pit, but have nothing to screen it with; it would stand open to anyone passing. "
+            + items.sayTheBill(chronicle, "a camp latrine", STRUCTURE_BILLS.get("LATRINE"), null)[1]};
         for (int i = 0; i < 2; i++) items.consumeOne(chronicle, screen, at);
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Camp latrine',?)", id, location);
@@ -444,6 +445,69 @@ public class ConstructionService {
 
     /** Wall infill for a tool shed, best first — the same withies a wattle fence is woven from. */
     private static final String[] SHED_WALL = {"hazel_rod", "willow_branch"};
+
+    // ---- WHAT EACH CAMP STRUCTURE TAKES (#1152). Each builder above checks its bill in its own code; these are
+    // the same lines, built from the same constant lists, so a question about a latrine is answered from what
+    // digging one actually wants. Kept beside the constants they read: a change to a builder's counts must be
+    // made here too, because nothing but this comment ties the two together.
+    private static PhysicalItemService.Need ofAny(int n, String... keys) { return PhysicalItemService.Need.of(n, keys); }
+    private static final PhysicalItemService.Need BLADE = PhysicalItemService.Need.tool("CUTTING");
+    private static String[] firstOf(String[][] pairs) { String[] k = new String[pairs.length]; for (int i = 0; i < pairs.length; i++) k[i] = pairs[i][0]; return k; }
+
+    /** {kind, how it is said, the words that name it}. Tested longest-first in the order listed. */
+    static final String[][] STRUCTURE_NAMES = {
+        {"TOOL_SHED", "a tool shed", "tool shed|toolshed|tool-shed|tool store|tool hut|storage shed|store shed|storage hut"},
+        {"STORAGE_AREA", "a raised store", "storage area|store area|storage pen|storehouse|store house|resource store|supply store|storage platform"},
+        {"FUEL_RACK", "a fuel rack", "fuel rack|wood rack|firewood rack|log rack|kindling rack|woodshed|wood shelter"},
+        {"SMOKE_VENT", "a smoke-vent", "smoke vent|smoke hole|smokehole|smoke-hole|smoke-vent|roof vent"},
+        {"LATRINE", "a camp latrine", "latrine|privy|cesspit|cess pit|refuse pit|waste pit|rubbish pit|toilet pit"},
+        {"LOOKOUT", "a lookout", "lookout|look-out|watch post|watchtower|watch tower|watch platform|watch stand"},
+        {"CAMP_ALARM", "a camp alarm", "camp alarm|alarm line|trip line|trip-line|tripwire|trip wire|warning line|noise line"},
+        {"PEN", "a stock pen", "pen|pens|paddock|corral|animal enclosure|livestock enclosure"},
+        {"FENCE", "a perimeter fence", "fence|fences|palisade|stockade"}};
+
+    static final java.util.Map<String, List<List<PhysicalItemService.Need>>> STRUCTURE_BILLS = java.util.Map.of(
+        "CAMP_ALARM", List.of(List.of(ofAny(1, ALARM_LINE), ofAny(1, firstOf(ALARM_CLATTER)))),
+        // Wattle first, as buildFence tries it; a piled brush wall when there are no withies or no blade.
+        "FENCE", List.of(List.of(ofAny(4, WATTLE_WITHY), BLADE), List.of(ofAny(4, "dry_branch"), ofAny(1, BRUSH_BIND))),
+        "PEN", List.of(List.of(ofAny(8, "dry_branch"), ofAny(2, BRUSH_BIND))),
+        "LOOKOUT", List.of(List.of(ofAny(4, LOOKOUT_POLE), BLADE, ofAny(1, BRUSH_BIND))),
+        "FUEL_RACK", List.of(List.of(ofAny(3, LOOKOUT_POLE), BLADE, ofAny(2, RACK_COVER), ofAny(1, BRUSH_BIND))),
+        "LATRINE", List.of(List.of(PhysicalItemService.Need.tool("DIG"), ofAny(2, LATRINE_SCREEN))),
+        "SMOKE_VENT", List.of(List.of(BLADE, ofAny(1, "clay_lump"))),
+        "TOOL_SHED", List.of(List.of(ofAny(4, LOOKOUT_POLE), BLADE, ofAny(4, SHED_WALL), ofAny(2, RACK_COVER), ofAny(2, BRUSH_BIND))),
+        "STORAGE_AREA", List.of(List.of(ofAny(4, LOOKOUT_POLE), BLADE, ofAny(2, RACK_COVER), ofAny(2, BRUSH_BIND))));
+
+    /** The kind of camp structure a sentence names, as whole words, or null. */
+    public static String structureNamedIn(String text) {
+        String v = " " + (text == null ? "" : text.toLowerCase(java.util.Locale.ROOT)).replaceAll("[^a-z-]+", " ").trim() + " ";
+        for (String[] s : STRUCTURE_NAMES)
+            for (String name : s[2].split("\\|"))
+                if (v.contains(" " + name + " ")) return s[0];
+        return null;
+    }
+
+    /**
+     * WHAT A CAMP STRUCTURE TAKES, asked rather than built (#1152). Live: `What materials do I need for a latrine
+     * screen?` dug at a latrine for forty minutes and answered only that there was nothing to screen it with,
+     * naming neither the choices nor the count. Null when the sentence names no structure of these.
+     */
+    @Transactional(readOnly = true)
+    public String[] whatItTakes(UUID chronicle, UUID location, String text) {
+        String kind = structureNamedIn(text);
+        if (kind == null) return null;
+        String name = null;
+        for (String[] s : STRUCTURE_NAMES) if (s[0].equals(kind)) name = s[1];
+        String also = null;
+        if (kind.equals("SMOKE_VENT")) {
+            boolean enclosed = location != null && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+                "WHERE w.current_location_id=? AND " + Shelters.ENCLOSING + " " +
+                "AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE')", Boolean.class, location));
+            also = "It is cut through the roof of an enclosing shelter, " + (enclosed ? "and one stands here." : "and none stands here yet.");
+        }
+        return items.sayTheBill(chronicle, name, STRUCTURE_BILLS.get(kind), also);
+    }
 
     /**
      * Raise (or re-roof) a camp tool shed here (#207 heritage TOOL_SHED, "reduces preparation time and loss"): a

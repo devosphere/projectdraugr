@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Regression cover for intent classification, driven by defects found in live E2E.
@@ -5359,5 +5360,49 @@ class IntentClassificationRegressionTest {
             "my bronze spear", "Primitive spear", "primitive_spear"), "and the qualifier guard still holds");
         // And a refusal echoes the thing, not where it was said to be: "a bronze spear", not "an equipped bronze spear".
         assertEquals("bronze spear", ChronicleActionService.whatWasAskedFor("my equipped bronze spear", "spear"));
+    }
+
+    /**
+     * ASKING WHAT A PIECE OF WORK TAKES IS NOT DOING IT (#1152). The two live sentences built, or tried to,
+     * and charged 35 and 40 minutes for a question. Every requirement shape, about a trap, a camp structure or a
+     * catalogue work, is a reading now.
+     */
+    @Test void askingWhatAPieceOfWorkTakesIsNotDoingIt() throws Exception {
+        assertEquals("JUDGE_MAKING", classify("What materials am I missing to set a small-game snare?"));
+        assertEquals("JUDGE_MAKING", classify("What materials do I need for a latrine screen?"));
+        assertEquals("JUDGE_MAKING", classify("what do I need to set a deadfall"));
+        assertEquals("JUDGE_MAKING", classify("what am I missing for a snare"));
+        assertEquals("JUDGE_MAKING", classify("what are the requirements for a fuel rack"));
+        assertEquals("JUDGE_MAKING", classify("what does a pit trap need"));
+        assertEquals("JUDGE_MAKING", classify("what tools do I need to build a lookout"));
+        assertEquals("JUDGE_MAKING", classify("what do I need to dig a latrine"));
+        assertEquals("JUDGE_MAKING", classify("how can I set a snare"));
+        assertEquals("JUDGE_MAKING", classify("how do I build a latrine"));
+        assertEquals("JUDGE_MAKING", classify("what do I need for a basket"), "the catalogue's own question is unchanged");
+
+        // THE ASYMMETRY: the orders are still orders, and the neighbours keep their questions.
+        assertEquals("SET_TRAP", classify("set a snare"));
+        assertEquals("SET_TRAP", classify("set a small-game snare on the run"));
+        assertEquals("BUILD_LATRINE", classify("dig a latrine"));
+        assertEquals("BUILD_LATRINE", classify("screen the latrine"));
+        assertEquals("CHECK_TRAP", classify("is the snare still set"));
+        assertEquals("JUDGE_TOOLS", classify("what tools do I need"));
+        assertEquals("SENSE_BODY", classify("what do i need"), "the bare question is the body's");
+        assertNotEquals("JUDGE_MAKING", classify("how can I make my way north"), "a how-to names no work");
+        assertNotEquals("JUDGE_MAKING", classify("how do I dig for water"));
+    }
+
+    @Test void theShapeOfARequirementQuestion() {
+        assertTrue(ChronicleActionService.askingWhatAWorkTakes("what materials am i missing to set a small-game snare"));
+        assertTrue(ChronicleActionService.askingWhatAWorkTakes("what materials do i need for a latrine screen"));
+        assertTrue(ChronicleActionService.askingWhatAWorkTakes("how can i build a tool shed"));
+        assertFalse(ChronicleActionService.askingWhatAWorkTakes("set a snare with what fibre i have"));
+        assertFalse(ChronicleActionService.askingWhatAWorkTakes("what materials do i need"), "no work named");
+        assertFalse(ChronicleActionService.askingWhatAWorkTakes("how do i make my way to the river"));
+        assertFalse(ChronicleActionService.askingWhatAWorkTakes(null));
+        assertEquals("LATRINE", com.devosphere.draugr.construction.ConstructionService.structureNamedIn("a latrine screen"));
+        assertEquals("FUEL_RACK", com.devosphere.draugr.construction.ConstructionService.structureNamedIn("raise a fuel rack"));
+        assertEquals("PEN", com.devosphere.draugr.construction.ConstructionService.structureNamedIn("what does a pen take"));
+        assertNull(com.devosphere.draugr.construction.ConstructionService.structureNamedIn("open the pack"), "whole words: no pen in open");
     }
 }

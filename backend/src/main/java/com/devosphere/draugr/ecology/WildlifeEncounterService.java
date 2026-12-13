@@ -1942,24 +1942,99 @@ public class WildlifeEncounterService {
      * chronicle sets it, goes away, and learns later what walked into it.
      */
     @Transactional
+    /**
+     * Which kind of trap a sentence names. EVERY MEDIUM, NOT TWO (#1026). A net was not a settable trap at all:
+     * "net" matched nothing here, so `set the fishing net across the shallows` fell to the SNARE default and
+     * tried to build a snare out of snare materials. And nothing could be set for birds on the wing, because no
+     * kind existed for the air.
+     *
+     * <p>BIRD_NET is tested before NET, because "set a bird net" contains both words and the air is the more
+     * specific claim. FISH_TRAP keeps its place above NET so a named fish trap is still a fish trap. One reader
+     * since #1152, because asking what a trap takes must name the same kind that setting one would build.
+     */
+    static String trapKindIn(String v) {
+        return v.contains("deadfall") || v.contains("falling") ? "DEADFALL"
+             : v.contains("pit") ? "PIT"
+             : v.contains("fish") || v.contains("weir") ? "FISH_TRAP"
+             : v.contains("cage") || v.contains("box") ? "CAGE"
+             : (v.contains("bird net") || v.contains("mist net") || v.contains("fowl net")
+                || ((v.contains("net") || v.contains("line")) && (v.contains("bird") || v.contains("fowl")
+                    || v.contains("flyway") || v.contains("overhead") || v.contains("in the air")))) ? "BIRD_NET"
+             // Whole word: "net" sits inside NETTLE, and a Chronicle setting a snare with nettle cord
+             // must not find they have staked a net out instead.
+             : com.devosphere.draugr.narration.Words.names(v, "net") || v.contains(" nets") ? "NET" : "SNARE";
+    }
+
+    private static PhysicalItemService.Need one(String key) { return PhysicalItemService.Need.of(1, key); }
+    private static PhysicalItemService.Need two(String key) { return PhysicalItemService.Need.of(2, key); }
+
+    /**
+     * WHAT EACH TRAP IS BUILT FROM (#93, #1026; one table since #1152). Each kind's ways, in the order they are
+     * tried; the first whose every line is in reach is spent. This was a switch of hasAtLeast/spend pairs, and
+     * a refusal that said only "you do not have what a trap of that kind needs", so a player who asked what a
+     * snare takes could not be told. The setting and the telling read this one table.
+     */
+    static final java.util.Map<String, java.util.List<java.util.List<PhysicalItemService.Need>>> TRAP_BILLS = java.util.Map.of(
+        // Raw stone + branch, OR a pre-made weight stone paired with a carved trigger (#93 deadfall components).
+        "DEADFALL", java.util.List.of(
+            java.util.List.of(one("field_stone"), one("dry_branch")),
+            java.util.List.of(one("deadfall_weight_stone"), one("deadfall_trigger")),
+            java.util.List.of(one("deadfall_weight_stone"), one("figure_four_trigger"))),
+        // Two hazel rods woven on the spot, OR a pre-made cage frame carried in (#93 cage component).
+        "FISH_TRAP", java.util.List.of(java.util.List.of(two("hazel_rod")), java.util.List.of(one("cage_trap_frame"))),
+        "CAGE", java.util.List.of(java.util.List.of(two("hazel_rod")), java.util.List.of(one("cage_trap_frame"))),
+        "PIT", java.util.List.of(java.util.List.of(two("dry_branch"))),
+        // A NET SET AND LEFT (#1026): any of the three real nets, SPENT INTO the set, so lifting one gives it back.
+        "NET", java.util.List.of(java.util.List.of(one("fishing_net")), java.util.List.of(one("landing_net")),
+                                 java.util.List.of(one("weir_net_panel"))),
+        "BIRD_NET", java.util.List.of(java.util.List.of(one("fishing_net")), java.util.List.of(one("landing_net")),
+                                      java.util.List.of(one("weir_net_panel"))),
+        // Two lengths of fibre, OR a pre-made running loop, OR a wire cord paired with a trigger (#93 snare components).
+        "SNARE", java.util.List.of(
+            java.util.List.of(two("plant_fiber")),
+            java.util.List.of(one("snare_loop")),
+            java.util.List.of(one("snare_wire_fibre"), one("snare_trigger_stick"))));
+
+    static final java.util.Map<String, String> TRAP_NAMES = java.util.Map.of(
+        "DEADFALL", "a deadfall", "FISH_TRAP", "a fish trap", "CAGE", "a cage trap", "PIT", "a pit trap",
+        "NET", "a set net", "BIRD_NET", "a bird net", "SNARE", "a snare");
+
+    /** Build a trap from the first of its ways whose every line is in reach. False, spending nothing, if none is. */
+    private boolean buildFromTheBill(UUID chronicle, String kind, Instant at, java.util.List<String> spent) {
+        for (java.util.List<PhysicalItemService.Need> way : TRAP_BILLS.get(kind)) {
+            boolean all = true;
+            for (PhysicalItemService.Need n : way) if (!items.hasAtLeast(chronicle, n.anyOf().get(0), n.count())) { all = false; break; }
+            if (!all) continue;
+            for (PhysicalItemService.Need n : way)
+                for (int i = 0; i < n.count(); i++) if (!spend(chronicle, n.anyOf().get(0), at, spent)) return false;
+            return true;
+        }
+        return false;
+    }
+
+    /** Whether a sentence names a trap at all: the words a question about one would use. */
+    private static final java.util.regex.Pattern NAMES_A_TRAP =
+        java.util.regex.Pattern.compile("\\b(?:traps?|snares?|deadfalls?|bird nets?|mist nets?|set nets?)\\b");
+
+    /**
+     * WHAT A TRAP TAKES, asked rather than attempted (#1152). Live: `What materials am I missing to set a
+     * small-game snare?` set about building one, failed for want of fibre, charged thirty-five minutes and named
+     * nothing missing. Null when the sentence names no trap, so the caller can ask the other bills.
+     */
+    @Transactional(readOnly = true)
+    public String[] whatATrapTakes(UUID chronicle, UUID chunk, String text) {
+        String v = text == null ? "" : text.toLowerCase(java.util.Locale.ROOT);
+        if (!NAMES_A_TRAP.matcher(v).find()) return null;
+        String kind = trapKindIn(v);
+        String also = null;
+        if (kind.equals("FISH_TRAP")) also = "A trap you have already made can be set as it is. It wants water that holds fish"
+            + (aquaticSpeciesAt(chunk).isEmpty() ? ", and there is none here." : ", and there is some here.");
+        return items.sayTheBill(chronicle, TRAP_NAMES.get(kind), TRAP_BILLS.get(kind), also);
+    }
+
     public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText) {
         String v = actionText.toLowerCase(java.util.Locale.ROOT);
-        // EVERY MEDIUM, NOT TWO (#1026). A net was not a settable trap at all: "net" matched nothing here, so
-        // `set the fishing net across the shallows` fell to the SNARE default and tried to build a snare out of
-        // snare materials. And nothing could be set for birds on the wing, because no kind existed for the air.
-        //
-        // BIRD_NET is tested before NET, because "set a bird net" contains both words and the air is the more
-        // specific claim. FISH_TRAP keeps its place above NET so a named fish trap is still a fish trap.
-        String kind = v.contains("deadfall") || v.contains("falling") ? "DEADFALL"
-                    : v.contains("pit") ? "PIT"
-                    : v.contains("fish") || v.contains("weir") ? "FISH_TRAP"
-                    : v.contains("cage") || v.contains("box") ? "CAGE"
-                    : (v.contains("bird net") || v.contains("mist net") || v.contains("fowl net")
-                       || ((v.contains("net") || v.contains("line")) && (v.contains("bird") || v.contains("fowl")
-                           || v.contains("flyway") || v.contains("overhead") || v.contains("in the air")))) ? "BIRD_NET"
-                    // Whole word: "net" sits inside NETTLE, and a Chronicle setting a snare with nettle cord
-                    // must not find they have staked a net out instead.
-                    : com.devosphere.draugr.narration.Words.names(v, "net") || v.contains(" nets") ? "NET" : "SNARE";
+        String kind = trapKindIn(v);
         // What this set actually cost, recorded so the lift can return it (#37, V418). Filled by `spend`,
         // which consumes and remembers in one step — the branches below short-circuit, so whichever recipe
         // succeeds is the only one that writes here.
@@ -1987,35 +2062,9 @@ public class WildlifeEncounterService {
             else if (!building) for (String key : WHOLE_WATER_TRAPS) if (items.hasAtLeast(chronicle, key, 1)) { whole = key; break; }
         }
         // Every trap costs real material to build.
-        boolean built = whole != null ? spend(chronicle, whole, at, spent) : switch (kind) {
-            // Raw stone + branch, OR a pre-made weight stone paired with a carved trigger (#93 deadfall components).
-            case "DEADFALL" -> (items.hasAtLeast(chronicle,"field_stone",1) && items.hasAtLeast(chronicle,"dry_branch",1)
-                    && spend(chronicle,"field_stone",at,spent) && spend(chronicle,"dry_branch",at,spent))
-                || (items.hasAtLeast(chronicle,"deadfall_weight_stone",1) && items.hasAtLeast(chronicle,"deadfall_trigger",1)
-                    && spend(chronicle,"deadfall_weight_stone",at,spent) && spend(chronicle,"deadfall_trigger",at,spent))
-                || (items.hasAtLeast(chronicle,"deadfall_weight_stone",1) && items.hasAtLeast(chronicle,"figure_four_trigger",1)
-                    && spend(chronicle,"deadfall_weight_stone",at,spent) && spend(chronicle,"figure_four_trigger",at,spent));
-            // Two hazel rods woven on the spot, OR a pre-made cage frame carried in (#93 cage component).
-            case "FISH_TRAP", "CAGE" -> (items.hasAtLeast(chronicle,"hazel_rod",2)
-                    && spend(chronicle,"hazel_rod",at,spent) && spend(chronicle,"hazel_rod",at,spent))
-                || (items.hasAtLeast(chronicle,"cage_trap_frame",1) && spend(chronicle,"cage_trap_frame",at,spent));
-            case "PIT" -> items.hasAtLeast(chronicle,"dry_branch",2)
-                && spend(chronicle,"dry_branch",at,spent) && spend(chronicle,"dry_branch",at,spent);
-            // A NET SET AND LEFT (#1026). A net staked across a run or a shallows is a trap and was not one:
-            // the only thing the world did with a fishing net was read it as carried gear for an active FISH.
-            // Any of the three real nets will do — a drag net, a hoop net, or a woven weir panel staked out —
-            // and the net is SPENT INTO the set, which is why lifting one gives it back whole.
-            case "NET", "BIRD_NET" -> (items.hasAtLeast(chronicle,"fishing_net",1) && spend(chronicle,"fishing_net",at,spent))
-                || (items.hasAtLeast(chronicle,"landing_net",1) && spend(chronicle,"landing_net",at,spent))
-                || (items.hasAtLeast(chronicle,"weir_net_panel",1) && spend(chronicle,"weir_net_panel",at,spent));
-            // Two lengths of fibre, OR a pre-made running loop, OR a wire cord paired with a trigger (#93 snare components).
-            default -> (items.hasAtLeast(chronicle,"plant_fiber",2)
-                    && spend(chronicle,"plant_fiber",at,spent) && spend(chronicle,"plant_fiber",at,spent))
-                || (items.hasAtLeast(chronicle,"snare_loop",1) && spend(chronicle,"snare_loop",at,spent))
-                || (items.hasAtLeast(chronicle,"snare_wire_fibre",1) && items.hasAtLeast(chronicle,"snare_trigger_stick",1)
-                    && spend(chronicle,"snare_wire_fibre",at,spent) && spend(chronicle,"snare_trigger_stick",at,spent));
-        };
-        if (!built) return new EncounterResult("FAILED","You work at it for a while, but you do not have what a trap of that kind needs.");
+        boolean built = whole != null ? spend(chronicle, whole, at, spent) : buildFromTheBill(chronicle, kind, at, spent);
+        if (!built) return new EncounterResult("FAILED", "You work at it for a while, but you do not have what "
+            + TRAP_NAMES.get(kind) + " needs. " + items.sayTheBill(chronicle, TRAP_NAMES.get(kind), TRAP_BILLS.get(kind), null)[1]);
 
         // Bait it too, if the chronicle carries something and says so.
         String bait = null;

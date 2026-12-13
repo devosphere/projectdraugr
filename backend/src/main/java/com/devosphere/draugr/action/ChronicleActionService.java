@@ -986,7 +986,12 @@ public class ChronicleActionService {
         else if (intent == Intent.SCARE_BIRDS) { String[] r = items.scareBirdsFromCrop(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_CROSSING) { String[] r = judgeCrossing(chronicle, text); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_LIGHT) { String[] r = judgeLight(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
-        else if (intent == Intent.JUDGE_MAKING) { String[] r = items.judgeMaking(chronicle.id(), chronicle.location(), text); outcome = r[0]; perception = r[1]; }
+        else if (intent == Intent.JUDGE_MAKING) {
+            // THE BILLS THAT LIVE IN CODE ARE ASKED FIRST (#1152). A trap and a camp structure are named plainly in a
+            // question and are not in material_process, so the catalogue reading below cannot find them.
+            String[] r = wildlife.whatATrapTakes(chronicle.id(), chronicle.location(), text);
+            if (r == null) r = construction.whatItTakes(chronicle.id(), chronicle.location(), text);
+            if (r == null) r = items.judgeMaking(chronicle.id(), chronicle.location(), text); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_CLOTHING) { String[] r = judgeClothing(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_PLACE) { String[] r = judgePlace(chronicle); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.JUDGE_CAMP_GROUND) { String[] r = judgeCampGround(chronicle, resolvedAt); outcome = r[0]; perception = r[1]; }
@@ -3807,6 +3812,19 @@ public class ChronicleActionService {
         if(aHuntOpensTheSentence(value) && namesQuarryToHunt(value) && !items.keepsSuchABeast(value)
            && !value.contains("tame") && !value.contains("befriend") && !value.contains("domesticate"))
             return Intent.CONFRONT_WILDLIFE;
+        // ASKING WHAT A PIECE OF WORK TAKES IS NOT DOING IT (#1152). Live, Chronicle 60:
+        //
+        //   What materials am I missing to set a small-game snare?   -> SET_TRAP / FAILED, 35 minutes
+        //   What materials do I need for a latrine screen?           -> BUILD_LATRINE / FAILED, 40 minutes
+        //
+        // Both built, or tried to: the trap rule reads "set" + "snare" and the latrine rule reads "latrine" +
+        // "screen", and neither can tell a question from an order. The trap rule has carried question guards since
+        // #37, each added for the phrasing that had just failed, and this one was missing; the latrine rule had
+        // none. So the question is settled here, once and ahead of every building rule, by its SHAPE: a
+        // requirement question (what do I need / what am I missing / what materials / what are the requirements)
+        // about a named piece of work. JUDGE_MAKING then reads the bill against what is in reach and changes
+        // nothing.
+        if(askingWhatAWorkTakes(value)) return Intent.JUDGE_MAKING;
         if((value.contains("craft")||value.contains("make"))&&value.contains("spear")&&!namedOnlyAsTheToolUsed(value,"spear")) return Intent.CRAFT_SPEAR;
         // DRILLING WITH A WEAPON (#965). Deliberately a VERB-first rule and deliberately above the craft
         // rules, because "practise with my stone knife" is not a request to make one. A weapon word is not
@@ -6948,6 +6966,40 @@ public class ChronicleActionService {
             // "something"/"anything" are the generic words, and confrontWhateverIsHere has always existed to answer
             // them. See WildlifeEncounterService.namesWildQuarry for why MONSTRUM is excluded.
             ||word(value,"something")||word(value,"anything")||wildlife.namesWildQuarry(value);
+    }
+
+    /** The verbs a piece of work is begun with, for "what do I need to ___". */
+    private static final String MAKING_VERBS =
+        "make|build|set|craft|construct|raise|dig|weave|lay|put up|sew|carve|knap|lash|rig|string|forge|smelt|tan|brew";
+    /**
+     * The shapes of a requirement question (#1152). Each needs a requirement word AND something after it that
+     * names the work: "for", "to" with a making verb, or a materials/requirements noun. The bare "what do I need"
+     * is the body's question and is left to it.
+     */
+    private static final Pattern A_REQUIREMENT_QUESTION = Pattern.compile(
+        "\\bwhat (?:materials?|things|items|supplies|stuff|else|parts|tools?)\\b.{0,40}\\b(?:need|needed|require|required|missing|lack|lacking|short of)\\b.{0,12}\\b(?:for|to)\\b"
+        + "|\\bwhat (?:am i|are we|is) (?:missing|lacking|short of|needed|required)\\b.{0,12}\\b(?:for|to)\\b"
+        + "|\\bwhat (?:do|would|will|should) (?:i|we|you|one) (?:need|require|want)\\b.{0,6}\\b(?:for|to (?:" + MAKING_VERBS + "))\\b"
+        + "|\\bwhat (?:does|would|will) (?:a|an|the|it|my|one)\\b.{0,40}\\b(?:need|require)\\b"
+        + "|\\bwhat (?:is|are) (?:the )?(?:requirements?|materials?|bill|ingredients|components) (?:for|of|to)\\b");
+
+    /**
+     * HOW-TO, about a thing whose bill can be said (#1152). `how can I set a snare` SET a snare. In this world the
+     * work is done by saying it, so what a player asking how needs is what it takes. Held to the traps and camp
+     * structures, whose rules would otherwise build: `how can I make my way north` and `how do I dig for water`
+     * are not asking for a bill, and a how-to about a catalogue work is left where it was.
+     */
+    private static final Pattern A_HOW_TO = Pattern.compile(
+        "^(?:how (?:can|could|do|would|should|might) (?:i|we|one|you) (?:go about )?(?:" + MAKING_VERBS + ")\\b)");
+    private static final Pattern NAMES_A_TRAP = Pattern.compile("\\b(?:traps?|snares?|deadfalls?)\\b");
+
+    /** Whether the sentence asks what a piece of work takes, rather than asking for the work (#1152). Pure. */
+    static boolean askingWhatAWorkTakes(String value) {
+        if (value == null) return false;
+        String v = value.toLowerCase(Locale.ROOT).replace('\u2019', '\'');
+        return A_REQUIREMENT_QUESTION.matcher(v).find()
+            || (A_HOW_TO.matcher(v).find()
+                && (NAMES_A_TRAP.matcher(v).find() || com.devosphere.draugr.construction.ConstructionService.structureNamedIn(v) != null));
     }
 
     private static final Pattern ENTRY_AFTER_A_WORD = Pattern.compile("(?is)\\b(?:about|that)\\s+(.+)$");
