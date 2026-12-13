@@ -58,6 +58,12 @@ class WhatWasNamedIsAnsweredIntegrationTest {
     void aChronicle() {
         if (worldGenesis.current() == null) { worldGenesis.generate(WorldGenesisService.GenesisRequest.mvpDefault()); ecology.seed(); }
         me = chronicles.awaken().id();
+        // JUNE, MID-MORNING (reference: clock-dependent tests). Several of these acts are close work, refused in
+        // the dark; the shared clock starts at the real date and runs on with every act, so an unpinned run that
+        // reached dusk was refused for the light and not for what this test measures. Pinned per test.
+        java.sql.Timestamp morning = java.sql.Timestamp.from(java.time.Instant.parse("2031-06-10T09:00:00Z"));
+        jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", morning);
+        jdbc.update("UPDATE chronicle_physiology SET last_metabolic_update=? WHERE chronicle_id=?", morning, me);
     }
 
     @Test
