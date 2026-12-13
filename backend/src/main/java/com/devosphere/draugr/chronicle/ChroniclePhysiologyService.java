@@ -933,6 +933,17 @@ public class ChroniclePhysiologyService {
     }
 
     /**
+     * HOW MUCH OF A DAY AT REST THIS MANY KILOCALORIES KEEP THIS BODY (#1164). Pure, and built only from the tick's
+     * own figures -- what the gut takes up at this nutrition, basal upkeep, and the fever's cost at this illness --
+     * so a look at food can never again say a day costs something the body does not spend. Cold and work are not
+     * in it: they are spent on top, and the look-over says "at rest".
+     */
+    public static double daysOfLivingIn(double kcal, int nutrition, int illness) {
+        double takenUp = kcal * assimilationWorth(nutrition) / KCAL_PER_RESERVE_POINT;
+        return takenUp / (24.0 * (BASAL_POINTS_PER_HOUR + feverPointsPerHour(illness)));
+    }
+
+    /**
      * How much of what the stomach releases the body takes up, at this nutrition: a poorly nourished gut takes up
      * less of what passes through it. Bounded well away from zero so a poorly fed body still gets something from
      * what it eats. Pure; lifted out of the tick unchanged so the calibration can be asserted (#1162).
