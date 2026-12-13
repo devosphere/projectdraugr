@@ -647,6 +647,10 @@ public class ChronicleActionService {
         WeaponAsked weaponAsked = intent == Intent.CONFRONT_WILDLIFE ? theWeaponTheHunterNamed(chronicle, text)
                                                                      : WeaponAsked.NOTHING_NAMED;
         if (weaponAsked.refused()) minutes = 1;
+        // AND GROUND THAT CANNOT BE BROKEN, SAID BEFORE THE SPAN (#1175): no tool or no workable ground is known now,
+        // so the refusal costs a moment, not the hours the sentence asked for.
+        if (intent == Intent.TILL_GROUND && localZone == null && items.tillageRefusedBeforeItBegins(chronicle.id(), chronicle.location()))
+            minutes = 1;
         // THREE SNARES ARE THREE SNARES (#1166). `set 3 small-game snares` built one, spent one bill and said
         // nothing of the other two. The count is read here, ahead of the clock, because the span is: each set is
         // a set's work, so the act takes as many sets' time as will actually be built from what is in reach -- not
@@ -5090,13 +5094,15 @@ public class ChronicleActionService {
         // clause into it displaced the `earth sheltered` exclusion so that "work on the earth sheltered hut" became
         // breaking ground — which the routing regression caught at once, and which no reader would have. The same
         // lesson the repair rule taught an hour earlier: a condition this long is got right in pieces.
-        boolean breakingGround = value.contains("break")||value.contains("turn")||value.contains("work")
-            ||value.contains("prepare")||value.contains("hoe");
-        boolean someGroundToBreak = value.contains("ground")||value.contains("soil")||value.contains("seedbed")
-            ||value.contains("seed bed")||word(value,"earth")||value.contains("field")
+        // WHOLE WORDS (#1175). These were substrings, so "windbreak" was breaking and "the bedding" was a bed:
+        // "Sleep for two hours on the bedding in the sun behind the windbreak" was tillage, refused for want of a
+        // digging stick, and charged the two hours of the sleep. "sit on the bedding behind the windbreak", "turn
+        // the bedding" and "prepare a fire in the background" were tillage the same way.
+        boolean breakingGround = BREAKING_VERB.matcher(value).find();
+        boolean someGroundToBreak = GROUND_TO_BREAK.matcher(value).find()
             // The plot and the bed are what a person calls the ground they are breaking: "hoe the plot" and
             // "dig the bed over" reached nothing while "hoe the ground" worked.
-            ||value.contains("the plot")||value.contains("the bed");
+            ||word(value,"earth");
         // "dig the bed over" and "make a seedbed". "dig" is kept out of the GATHERING verbs because "dig a root
         // cellar" names a real root — but beside a bed or a plot it is plainly tillage, and so is making one.
         boolean diggingABed = (value.contains("dig")||value.contains("make"))
@@ -7524,6 +7530,11 @@ public class ChronicleActionService {
     static final java.util.regex.Pattern SALVAGE_VERB = java.util.regex.Pattern.compile("\\b(reclaim|reclaims|reclaiming|salvage|salvages|salvaging)\\b");
     /** "tear it down", "take this apart": the split verb, with a pronoun only, so "pull the branch down" is never a demolition. */
     static final java.util.regex.Pattern A_PRONOUN_TAKEN_APART = java.util.regex.Pattern.compile("\\b(take|tear|pull) (it|this|that) (apart|down)\\b");
+
+    private static final java.util.regex.Pattern BREAKING_VERB = java.util.regex.Pattern.compile(
+        "\\b(break|breaking|turn|turning|work|working|prepare|preparing|hoe|hoeing)\\b");
+    private static final java.util.regex.Pattern GROUND_TO_BREAK = java.util.regex.Pattern.compile(
+        "\\b(ground|soil|seedbed|seed bed|field|fields|the plot|the bed)\\b");
 
     private static boolean saysOfSelf(String value, String conditions) {
         String s = value.strip().toLowerCase(Locale.ROOT).replaceAll("[.!?]+$", "").replaceAll("\\s+", " ");

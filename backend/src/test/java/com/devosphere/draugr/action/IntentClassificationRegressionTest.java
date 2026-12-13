@@ -5546,4 +5546,20 @@ class IntentClassificationRegressionTest {
             assertEquals("BOIL_WATER", classify(s), s);
         assertNotEquals("BOIL_WATER", classify("pour out the boiled water"));
     }
+
+    // #1175: "windbreak" is not breaking and "the bedding" is not a bed. The live sleep was tillage, and so was sitting.
+    @Test void aWindbreakIsNotBreakingGround() throws Exception {
+        assertEquals("SLEEP", classify("sleep for two hours on the bedding in the sun behind the windbreak."));
+        assertEquals("SLEEP", classify("sleep for 2 hours on the bedding behind the windbreak"));
+        assertEquals("SLEEP", classify("sleep on the bedding"));
+        assertEquals("SLEEP", classify("sleep behind the windbreak"));
+        for (String s : new String[]{"spread fresh grass on the bedding behind the windbreak", "work more brush into the windbreak by the bedding",
+                                     "turn the bedding behind the windbreak", "prepare the bedding behind the windbreak for the night",
+                                     "stack wood in the background of the camp and prepare a fire", "sit on the bedding behind the windbreak"})
+            assertNotEquals("TILL_GROUND", classify(s), s);
+        // Real tillage, behind a windbreak or not, is still tillage.
+        for (String s : new String[]{"break the ground", "turn the soil", "work the field", "prepare the plot", "hoe the bed",
+                                     "break up the ground behind the windbreak", "till the bed", "break the ground for a garden bed"})
+            assertEquals("TILL_GROUND", classify(s), s);
+    }
 }
