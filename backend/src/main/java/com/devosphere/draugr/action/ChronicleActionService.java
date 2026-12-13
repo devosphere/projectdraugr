@@ -10297,21 +10297,31 @@ public class ChronicleActionService {
      * place, none of it is made yet" while a sound hut, a latrine and a fire pit stood in plain sight — a
      * stocktake that counts nothing is the one sentence a stocktake must never get wrong.
      */
+    /** The screens that turn some weather and are not a roof (#1174). */
+    private static final java.util.Set<String> PARTIAL_COVER = java.util.Set.of("WINDBREAK", "RAIN_COVER", "SUNSHADE");
+
     private String campStocktake(UUID location, UUID chronicleId) {
         java.util.List<String> sound = new java.util.ArrayList<>(), inheritedSound = new java.util.ArrayList<>(),
-                               unknownSound = new java.util.ArrayList<>();
+                               unknownSound = new java.util.ArrayList<>(), partial = new java.util.ArrayList<>();
+        boolean[] roofed = {false};
         jdbc.query(
             // Parenthesised, not comma'd: in a joined list "drying rack, coming apart, well, weathered, and the
             // latrine" reads as five things rather than three.
-            "SELECT lower(ck.display_name) || CASE WHEN cp.integrity_percent < "
+            // A STRUCTURE THE CATALOGUE HAS NO ROW FOR STILL STANDS (#1174). This was an inner join on construction_kind,
+            // and the windbreak, rain cover, sunshade and stone ring had no row, so a windbreak built the moment before
+            // was dropped and the ground reported as empty. V527 gives them rows; the LEFT JOIN, named by the object's
+            // own name when there is none, keeps the next missing kind from vanishing the same way.
+            "SELECT lower(COALESCE(ck.display_name, w.display_name)) || CASE WHEN cp.integrity_percent < "
             + com.devosphere.draugr.construction.ConstructionService.COMING_APART_BELOW + " THEN ' (coming apart)' " +
             "       WHEN cp.integrity_percent < 70 THEN ' (weathered)' ELSE '' END, " +
-            "       cp.built_by AS builder " +
+            "       cp.built_by AS builder, COALESCE(ck.is_shelter, false) AS roofed, cp.project_kind AS kind " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
-            "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
+            "LEFT JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state='COMPLETED' AND cp.integrity_percent>0 AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.integrity_percent, ck.display_name",
+            "ORDER BY cp.integrity_percent, COALESCE(ck.display_name, w.display_name)",
             rs -> {
+                if (rs.getBoolean("roofed")) roofed[0] = true;
+                if (PARTIAL_COVER.contains(rs.getString("kind"))) partial.add(rs.getString(1));
                 switch (com.devosphere.draugr.chronicle.WhoseWork.of(rs.getObject("builder", UUID.class), chronicleId)) {
                     case MINE -> sound.add(rs.getString(1));
                     case ANOTHERS -> inheritedSound.add(rs.getString(1));
@@ -10322,12 +10332,12 @@ public class ChronicleActionService {
         java.util.List<String> started = new java.util.ArrayList<>(), inheritedStarted = new java.util.ArrayList<>(),
                                unknownStarted = new java.util.ArrayList<>();
         jdbc.query(
-            "SELECT lower(ck.display_name) || ' (' || cp.progress_percent || ' in the hundred)', " +
+            "SELECT lower(COALESCE(ck.display_name, w.display_name)) || ' (' || cp.progress_percent || ' in the hundred)', " +
             "       cp.built_by AS builder " +
             "FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
-            "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
+            "LEFT JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE w.current_location_id=? AND cp.state <> 'COMPLETED' AND w.lifecycle_state='ACTIVE' " +
-            "ORDER BY cp.progress_percent DESC, ck.display_name",
+            "ORDER BY cp.progress_percent DESC, COALESCE(ck.display_name, w.display_name)",
             rs -> {
                 switch (com.devosphere.draugr.chronicle.WhoseWork.of(rs.getObject("builder", UUID.class), chronicleId)) {
                     case MINE -> started.add(rs.getString(1));
@@ -10357,12 +10367,12 @@ public class ChronicleActionService {
         // in general. The ACTIVE-at-zero case is the moment after it fails and before the tick clears it.
         java.util.List<String> ruins = new java.util.ArrayList<>();
         jdbc.query(
-            "SELECT lower(ck.display_name) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
-            "JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
+            "SELECT lower(COALESCE(ck.display_name, w.display_name)) FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+            "LEFT JOIN construction_kind ck ON ck.project_kind=cp.project_kind " +
             "WHERE COALESCE(w.current_location_id, w.destroyed_location_id)=? " +
             "  AND (w.destroyed_cause='CONSTRUCTION_COLLAPSED' " +
             "       OR (w.lifecycle_state='ACTIVE' AND cp.state='COMPLETED' AND cp.integrity_percent<=0)) " +
-            "ORDER BY ck.display_name LIMIT 6",
+            "ORDER BY 1 LIMIT 6",
             rs -> { ruins.add(rs.getString(1)); }, location);
 
         if (sound.isEmpty() && started.isEmpty() && inheritedSound.isEmpty() && inheritedStarted.isEmpty()
@@ -10382,6 +10392,11 @@ public class ChronicleActionService {
         if (!unknownSound.isEmpty()) s.append("Standing here with nothing to say who raised ")
             .append(unknownSound.size() == 1 ? "it" : "them").append(": ").append(joinAnd(unknownSound)).append(". ");
         if (!unknownStarted.isEmpty()) s.append("And part-built, with nothing to say by whom: ").append(joinAnd(unknownStarted)).append(". ");
+        // A SCREEN IS NOT A ROOF (#1174): a windbreak turns the wind and a rain cover the worst of a shower, and neither
+        // is somewhere to be under cover. Said when nothing standing here is.
+        if (!partial.isEmpty() && !roofed[0])
+            s.append(joinAnd(partial).substring(0, 1).toUpperCase(java.util.Locale.ROOT)).append(joinAnd(partial).substring(1))
+             .append(partial.size() == 1 ? " gives" : " give").append(" some cover from the weather, but none of it is a roof: there is nowhere here to get under. ");
         if (!ruins.isEmpty()) s.append(ruins.size() == 1 ? "There is a ruin on this ground too: " : "There are ruins on this ground too: ")
             .append(joinAnd(ruins)).append(", come down and good for nothing but what can be stripped out of ")
             .append(ruins.size() == 1 ? "it" : "them").append(". ");
