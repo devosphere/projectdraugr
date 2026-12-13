@@ -78,6 +78,30 @@ public class ChronicleActionService {
         "\\b(?:put|set|lay)\\b(?:(?!\\b(?:on|in|into|under|over|through)\\b).){1,30}?\\bdown\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
 
+    // WHAT WAS NAMED IS WHAT IS ANSWERED (#1125, slice 2). Three sentences from the owner's play log were each
+    // answered about something they did not name, because a single word in them reached a rule first:
+    //
+    //   "Leave my primitive spear inside the hut"   -> the hut ASSEMBLY ("fit more than one thing you could build")
+    //   "... into a watertight drinking vessel"      -> DRINK ("there is no water here fit to drink")
+    //   "examine my wounds"                          -> a survey of the GROUND
+    //
+    // A hut is not a container (it has no container_properties) and its floor is this tile, so leaving a thing
+    // inside one is leaving it HERE -- with the hut asked after, so the sentence is refused where none stands.
+    // A "drinking vessel" is a noun: the word drink in it is the vessel's purpose, not an act. And the
+    // Chronicle's own wounds are its body, which is SENSE_BODY's and already answers `check my wounds`.
+    static final java.util.regex.Pattern LEFT_IN_A_SHELTER = java.util.regex.Pattern.compile(
+        "\\b(?:leave|put|set|lay|place|stow|store|keep)\\b.{1,40}?\\b(?:in|inside|into|within)\\s+(?:the|my|our)\\s+"
+      + "(?:[a-z-]+\\s+)?(hut|shelter|lean-to|lean to|tent|lodge|cabin)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+    static final java.util.regex.Pattern DRINKING_AS_A_NOUN = java.util.regex.Pattern.compile(
+        "\\bdrinking[- ](?:vessel|cup|bowl|horn|gourd|pot|jar|jug|flask)s?\\b");
+    static final java.util.regex.Pattern EXAMINING_ONES_WOUNDS = java.util.regex.Pattern.compile(
+        "\\b(?:examine|inspect|look at|look over)\\s+my\\s+(?:own\\s+)?(?:[a-z]+\\s+)?"
+      + "(?:wound|wounds|injury|injuries|cut|cuts|gash|gashes|bite|bites|burn|burns|bruise|bruises|scrape|scrapes)\\b");
+    /** The finished dwellings a Chronicle can leave a thing inside -- not the animal houses. */
+    private static final String DWELLINGS = "'TARP_SHELTER','LEAN_TO','DEBRIS_HUT','BARK_SHELTER','HIDE_TENT','REED_HUT',"
+        + "'LOG_SHELTER','HIDE_LODGE','BARK_CABIN','LEANING_BRANCH_SHELTER','PIT_HOUSE','SNOW_SHELTER','SHADE_SHELTER',"
+        + "'WATTLE_AND_DAUB_HUT','EARTH_SHELTERED_HUT','LOG_CABIN'";
+
     private static final Pattern DOCUMENT_EDIT = Pattern.compile("(?is)^\\s*(append|replace|write)\\s+(?:to\\s+)?(?:document|journal|map)\\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\s*:\\s*(.+)$");
     // Captures the name a chronicle gives a place: "...as the Sleeping Area",
     // "name this Wolf Kingdom", "call this place the Drinking Area".
@@ -4085,6 +4109,7 @@ public class ChronicleActionService {
             || containerSaid(value, "jar") || containerSaid(value, "vessel");
         // STORE (#67 store/pack): put/stow/cache/stockpile something into a container, or the container-less
         // storage verbs that imply the settlement's store ("put it away", "cache the meat", "stockpile the wood").
+        if(LEFT_IN_A_SHELTER.matcher(value).find()) return Intent.DROP;
         if((value.contains(" in ")||value.contains(" into ")||value.contains(" inside "))&&(value.contains("put")||value.contains("place")||value.contains("store")||value.contains("stow")||value.contains("stash")||value.contains("load")||value.contains("pack")||value.contains("drop"))&&containerNoun) return Intent.STORE;
         // AND IF IT IS NOT GOING INTO SOMETHING, IT IS BEING PUT DOWN (#1002/#1011). This sits here, right
         // after STORE, because an inventory operation is governed by its verb and not by what the object is
@@ -6431,6 +6456,7 @@ public class ChronicleActionService {
             ||value.contains("assess")||value.contains("take stock of"))
            && (value.contains("my body")||value.contains("myself")||value.contains("my own body")
                ||value.contains("my condition")||value.contains("my state"))) return Intent.SENSE_BODY;
+        if(EXAMINING_ONES_WOUNDS.matcher(value).find()) return Intent.SENSE_BODY;
         if(value.contains("identify")||(value.contains("what is this")&&!value.contains("place called"))||value.contains("what kind of")||value.contains("what sort of")||value.contains("tell apart")||value.contains("distinguish")) return Intent.EXAMINE;
         if((value.contains("inspect")||value.contains("examine"))&&(value.contains(" this ")||value.contains(" that ")||value.contains(" my ")||value.contains(" these ")||value.contains(" those "))) return Intent.EXAMINE;
         if((value.contains("inspect")||value.contains("examine"))&&!examineScenery&&(value.contains(" the ")||value.contains(" a ")||value.contains(" an ")||value.contains(" its ")||value.contains(" his ")||value.contains(" her ")||value.contains(" their "))) return Intent.EXAMINE;
@@ -8555,7 +8581,9 @@ public class ChronicleActionService {
             // V396 gave the fire a table of what it turns into what, so the other raw foods it can now cook are
             // reachable by the sentence a person would use. A fish was the sharpest case: every preservation
             // process would take it and nothing would simply cook it.
-            || value.contains("fish") || value.contains("fowl") || word(value, "bird"))) return Intent.COOK_MEAT;
+            || value.contains("fish") || value.contains("fowl") || word(value, "bird")
+            // And a worm (#1125): V529 gave the fire a row for an earthworm, which is what a forager roasts.
+            || value.contains("earthworm") || word(value, "worm") || word(value, "worms"))) return Intent.COOK_MEAT;
         // AND COOKING WHAT YOU HAPPEN TO HAVE (#37/#99). The rule wants a cooking verb AND a named food, and
         // `cook what I have` names none — it is the sentence of somebody sitting down at a fire with a pack.
         // The handler already picks from what is carried, so the words were the only thing missing.
@@ -8576,7 +8604,7 @@ public class ChronicleActionService {
             // here is dead, the harvest says so, which is a better answer than no answer.
             || namesTheYieldItself(value)) return Intent.HARVEST_CARCASS; if ((value.contains("bind") || value.contains("bandage") || value.contains("dress") || value.contains("clean") || value.contains("tend") || value.contains("treat") || value.contains("see to") || value.contains("wash")) && !value.contains("woundwort") && (value.contains("wound") || value.contains("injury") || value.contains("bleeding") || value.contains("the cut") || value.contains("my cut") || value.contains("gash"))) return Intent.TREAT_WOUND; if ((value.contains("feed") || value.contains("stoke") || value.contains("add wood")) && value.contains("fire")) return Intent.FEED_FIRE; if ((value.contains("light")||value.contains("ignite")) && value.contains("fire")) return Intent.LIGHT_FIRE; if (value.contains("fire pit") || value.contains("firepit")) return Intent.BUILD_FIRE_PIT; if ((value.contains("fight")||value.contains("attack")||value.contains("strike")||value.contains("spear ")||value.contains("shoot")||value.contains("hurl")||value.contains("throw the")||value.contains("throw my")||word(value,"kill")||word(value,"hunt")||word(value,"stalk")) && namesQuarryToHunt(value)) return Intent.CONFRONT_WILDLIFE; if ((value.contains("weave") || value.contains("craft") || value.contains("make")) && value.contains("basket") && !value.contains("burden") && !value.contains("pack") && !value.contains("large") && !value.contains("big") && !value.contains("pannier") && !value.contains("carrying") && !value.contains("back basket") && !value.contains("shoulder") && !value.contains("lidded") && !value.contains("covered") && !value.contains("with a lid")) return Intent.CRAFT_BASKET; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("fiber")||value.contains("plant fibre"))) return Intent.GATHER_FIBER; if (!namesFreshWoodRatherThanDeadWood(value) && (((value.contains("gather")||value.contains("collect")) && (value.contains("branch")||value.contains("stick")))
             // Act twelve, before a storm: "lay in more wood" is the same act as gathering it, and reached nothing.
-            || ((value.contains("lay in")||value.contains("stock up")||value.contains("bring in")) && (value.contains("wood")||value.contains("fuel")||value.contains("firewood"))))) return Intent.GATHER_BRANCHES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("berry")||value.contains("berries"))) return Intent.GATHER_BERRIES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("stone")||value.contains("rock"))) return Intent.GATHER_STONE; if (word(value,"eat")||value.contains("consume")) return Intent.EAT; if (value.contains("drink") && !MAKING_SOMETHING.matcher(value).find()) return Intent.DRINK; if (Direction.from(value) != null && (value.contains("walk") || value.contains("travel") || value.contains("go ") || value.contains("move"))) return Intent.MOVE; if (value.contains("observe") || value.contains("look") || value.contains("inspect") || value.contains("survey") || value.contains("scout") || value.contains("scan") || value.contains("explore") || value.contains("examine") || value.contains("study the") || value.contains("take in")) return Intent.OBSERVE; if ((value.contains("sleep") && (!(value.contains("platform") || value.contains("sleeping bench") || value.contains("sleeping mat") || value.contains("sleeping pad")) || value.contains("sleep on") || value.contains("sleep in") || value.contains("sleep upon") || value.contains("sleep atop"))) || word(value,"nap") || value.contains("lie down to sleep") || value.contains("lie down") || value.contains("lay down to") || value.contains("bed down") || value.contains("go to sleep") || value.contains("go to bed")) return Intent.SLEEP; if (restingHere(value) || value.contains("wait") || value.contains("sit down") || value.contains("sit for a") || value.contains("take the weight off")) return Intent.REST; if (value.contains("where am i") || value.contains("what is this place") || value.contains("what place is this") || value.contains("where do i stand")) return Intent.OBSERVE; if ((value.contains("write") || value.contains("inscribe") || value.contains("jot")
+            || ((value.contains("lay in")||value.contains("stock up")||value.contains("bring in")) && (value.contains("wood")||value.contains("fuel")||value.contains("firewood"))))) return Intent.GATHER_BRANCHES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("berry")||value.contains("berries"))) return Intent.GATHER_BERRIES; if (!consumptionGovernsOverGathering(value) && (value.contains("gather")||value.contains("collect")) && (value.contains("stone")||value.contains("rock"))) return Intent.GATHER_STONE; if (word(value,"eat")||value.contains("consume")) return Intent.EAT; if (DRINKING_AS_A_NOUN.matcher(value).replaceAll("vessel").contains("drink") && !MAKING_SOMETHING.matcher(value).find()) return Intent.DRINK; if (Direction.from(value) != null && (value.contains("walk") || value.contains("travel") || value.contains("go ") || value.contains("move"))) return Intent.MOVE; if (value.contains("observe") || value.contains("look") || value.contains("inspect") || value.contains("survey") || value.contains("scout") || value.contains("scan") || value.contains("explore") || value.contains("examine") || value.contains("study the") || value.contains("take in")) return Intent.OBSERVE; if ((value.contains("sleep") && (!(value.contains("platform") || value.contains("sleeping bench") || value.contains("sleeping mat") || value.contains("sleeping pad")) || value.contains("sleep on") || value.contains("sleep in") || value.contains("sleep upon") || value.contains("sleep atop"))) || word(value,"nap") || value.contains("lie down to sleep") || value.contains("lie down") || value.contains("lay down to") || value.contains("bed down") || value.contains("go to sleep") || value.contains("go to bed")) return Intent.SLEEP; if (restingHere(value) || value.contains("wait") || value.contains("sit down") || value.contains("sit for a") || value.contains("take the weight off")) return Intent.REST; if (value.contains("where am i") || value.contains("what is this place") || value.contains("what place is this") || value.contains("where do i stand")) return Intent.OBSERVE; if ((value.contains("write") || value.contains("inscribe") || value.contains("jot")
             // A NOTE IS A WRITING (#37). Measured: `make a note of this place` and `note down what I found`
             // reached nothing at all, while `write this down` worked — the rule knew three verbs for it and not
             // the plainest one a person uses. Held to the noting PHRASES rather than the bare word "note",
@@ -9331,9 +9359,28 @@ public class ChronicleActionService {
         // rather than by a refusal.
         java.util.List<java.util.Map<String,Object>> named = rowsNamedIn(carried, lower);
         if (named.isEmpty()) return new String[]{"FAILED","You are not carrying anything by that name."};
+        // LEFT INSIDE A SHELTER (#1125): the hut's floor is this tile, so the thing is set down here -- but only
+        // where a finished shelter of that kind stands, or the sentence would describe a hut that is not there.
+        java.util.regex.Matcher inside = LEFT_IN_A_SHELTER.matcher(lower);
+        String shelter = null;
+        if (inside.find()) {
+            String said = inside.group(1).toLowerCase(Locale.ROOT);
+            String kind = said.replace('-', '_').replace(' ', '_').toUpperCase(Locale.ROOT);
+            shelter = jdbc.query("SELECT lower(replace(cp.project_kind,'_',' ')) FROM construction_project cp "
+                + " JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND w.lifecycle_state='ACTIVE' "
+                + "   AND cp.state='COMPLETED' AND cp.project_kind IN (" + DWELLINGS + ") "
+                + "   AND (?='SHELTER' OR cp.project_kind LIKE '%' || ? || '%') ORDER BY length(cp.project_kind) LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null, chronicle.location(), kind, kind);
+            if (shelter == null) return new String[]{"FAILED", "No finished " + said + " stands here to leave anything inside. "
+                + "Your things stay with you."};
+        }
         int asked = howManyAsked(text, named.size());
         for (int i = 0; i < asked; i++) items.drop((UUID) named.get(i).get("id"), chronicle.location(), at);
         String what = (String) named.get(0).get("display_name");
+        if (shelter != null) return new String[]{"SUCCEEDED", asked == 1
+            ? "You leave the " + what.toLowerCase(Locale.ROOT) + " inside the " + shelter + "."
+            : "You leave " + asked + " " + com.devosphere.draugr.item.PhysicalItemService.pluralOf(what.toLowerCase(Locale.ROOT))
+              + " inside the " + shelter + "."};
         if (asked == 1) return new String[]{"SUCCEEDED","You set the "+what+" down and leave it where it lies."};
         String many = "You set " + asked + " " + com.devosphere.draugr.item.PhysicalItemService.pluralOf(what)
             + " down and leave them where they lie.";
