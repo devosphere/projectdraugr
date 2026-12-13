@@ -599,9 +599,21 @@ public class ConstructionService {
      * Fails grounded with no bedding stuff to hand; refreshes an existing bed here rather than stacking a second.
      */
     @Transactional
-    public String[] makeBed(UUID chronicle, UUID location, Instant at) {
+    public String[] makeBed(UUID chronicle, UUID location, Instant at) { return makeBed(chronicle, location, at, null); }
+
+    /**
+     * Make or freshen the bed, laying over it any hides or pelts the sentence names (#1169). Chronicle 60 asked to
+     * "line my sleeping place" with its fox pelts and an animal hide, "keeping the fur between my body and the cold
+     * ground". A hide is not plant stock, and is not used up by being lain on: it is taken out of the pack and laid on
+     * the bed, where it stays and can be taken up again. A bed of hides alone is a bed. Nothing named and not carried
+     * is pretended.
+     */
+    @Transactional
+    public String[] makeBed(UUID chronicle, UUID location, Instant at, String text) {
+        java.util.List<java.util.Map<String, Object>> hides = hidesNamedIn(chronicle, text);
         String used = null, label = null;
         for (String[] b : BEDDING) if (items.hasAtLeast(chronicle, b[0], 1)) { used = b[0]; label = b[1]; break; }
+        if (used == null && !hides.isEmpty()) return aBedOfHides(chronicle, location, at, hides);
         if (used == null) return new String[]{"FAILED", "You cast about for something soft and dry to lie on, but you have nothing to make a bed of — no grass, reed, straw, or fibre to hand."};
         UUID existing = jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id WHERE w.current_location_id=? AND cp.project_kind='GROUND_BED' AND cp.state='COMPLETED' AND w.lifecycle_state='ACTIVE' LIMIT 1 FOR UPDATE", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, location);
         if (!items.consumeOne(chronicle, used, at)) throw new IllegalStateException("Reachable bedding material changed during the action.");
@@ -609,13 +621,67 @@ public class ConstructionService {
         if (existing != null) {
             jdbc.update("UPDATE construction_project SET integrity_percent=100,last_structural_update=? WHERE object_id=?", ts, existing);
             jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'BEDDING_REFRESHED',jsonb_build_object('material',?))", existing, ts, used);
-            return new String[]{"SUCCEEDED", "You work fresh " + label + " into the bedding, and the bed lies dry and springing again."};
+            return new String[]{"SUCCEEDED", "You work fresh " + label + " into the bedding, and the bed lies dry and springing again."
+                + laidOver(location, at, hides)};
         }
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Bedding pallet',?)", id, location);
         jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'GROUND_BED','COMPLETED',100,?,?)", id, ts, chronicle);
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','GROUND_BED','material',?))", id, ts, used);
-        return new String[]{"SUCCEEDED", "You gather " + label + " into a thick, dry pallet and lay it out — a place to sleep up off the bare cold ground."};
+        return new String[]{"SUCCEEDED", "You gather " + label + " into a thick, dry pallet and lay it out — a place to sleep up off the bare cold ground."
+            + laidOver(location, at, hides)};
+    }
+
+    /** The hides and pelts the sentence names that the Chronicle carries, every one of each kind named (#1169). */
+    private java.util.List<java.util.Map<String, Object>> hidesNamedIn(UUID chronicle, String text) {
+        if (text == null) return java.util.List.of();
+        String v = text.toLowerCase(java.util.Locale.ROOT);
+        java.util.List<java.util.Map<String, Object>> carried = jdbc.queryForList(
+            "SELECT w.id, ii.item_key, d.display_name FROM item_instance ii JOIN world_object w ON w.id=ii.object_id " +
+            "  JOIN item_definition d ON d.item_key=ii.item_key " +
+            " WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND ii.item_key ~ '(pelt|hide)$' ORDER BY ii.item_key, w.id", chronicle);
+        // The one naming reader (howWellNamed): a kind said in full ("fox pelts", "animal hide") is taken before the
+        // family word ("the hides"), so naming two kinds does not sweep up a third; the family word alone means all.
+        java.util.List<java.util.Map<String, Object>> named = new java.util.ArrayList<>(), family = new java.util.ArrayList<>();
+        for (java.util.Map<String, Object> h : carried) {
+            int how = PhysicalItemService.howWellNamed(v, (String) h.get("display_name"), (String) h.get("item_key"));
+            if (how >= 2) named.add(h); else if (how == 1) family.add(h);
+        }
+        if (!named.isEmpty()) return named;
+        if (!family.isEmpty()) return family;
+        return v.matches("(?s).*\\b(?:furs|skins)\\b.*") ? carried : named;
+    }
+
+    /** Lay each hide on the bed: out of the pack, on the ground here, still itself (#1169). Said, or "". */
+    private String laidOver(UUID location, Instant at, java.util.List<java.util.Map<String, Object>> hides) {
+        if (hides.isEmpty()) return "";
+        java.util.Map<String, Integer> laid = new java.util.LinkedHashMap<>();
+        for (java.util.Map<String, Object> h : hides)
+            if (items.drop((UUID) h.get("id"), location, at))
+                laid.merge(((String) h.get("display_name")).toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
+        if (laid.isEmpty()) return "";
+        java.util.List<String> said = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String, Integer> e : laid.entrySet())
+            said.add(e.getValue() == 1 ? "the " + e.getKey() : "the " + e.getValue() + " " + PhysicalItemService.pluralOf(e.getKey()));
+        String list = said.size() == 1 ? said.get(0) : String.join(", ", said.subList(0, said.size() - 1)) + " and " + said.get(said.size() - 1);
+        return " Over it you lay " + list + ", fur and flesh side as they will lie best, so there is hide between you and the "
+            + "ground. They stay with the bed, and are yours to take up again.";
+    }
+
+    /** A bed of hides alone, with no plant stock to hand (#1169): a bed all the same. */
+    private String[] aBedOfHides(UUID chronicle, UUID location, Instant at, java.util.List<java.util.Map<String, Object>> hides) {
+        Timestamp ts = Timestamp.from(at);
+        UUID existing = jdbc.query("SELECT cp.object_id FROM construction_project cp JOIN world_object w ON w.id=cp.object_id " +
+            "WHERE w.current_location_id=? AND cp.project_kind='GROUND_BED' AND cp.state='COMPLETED' AND w.lifecycle_state='ACTIVE' LIMIT 1",
+            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, location);
+        if (existing == null) {
+            existing = UUID.randomUUID();
+            jdbc.update("INSERT INTO world_object (id,object_type,display_name,current_location_id) VALUES (?,'CONSTRUCTION','Bedding pallet',?)", existing, location);
+            jdbc.update("INSERT INTO construction_project (object_id,project_kind,state,progress_percent,completed_at,built_by) VALUES (?,'GROUND_BED','COMPLETED',100,?,?)", existing, ts, chronicle);
+            jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'CONSTRUCTED',jsonb_build_object('projectKind','GROUND_BED','material','hides'))", existing, ts);
+            return new String[]{"SUCCEEDED", "You have no grass or reed to hand, so the hides are the bed." + laidOver(location, at, hides)};
+        }
+        return new String[]{"SUCCEEDED", "The bed is already laid here." + laidOver(location, at, hides)};
     }
 
     /** Brush/reed/grass a windbreak can be raised from by hand — all bare-hand stock (#195). */

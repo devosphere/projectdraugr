@@ -1295,7 +1295,7 @@ public class ChronicleActionService {
         else if (intent == Intent.COOL_BODY) { if(shelterInReach(chronicle.location())||waterInReach(chronicle.location())){physiology.coolOff(chronicle.id());perception="You get out of the sun and let the heat bleed off you until your head clears a little.";}else{outcome="FAILED";perception="You look for shade or water to cool in, but there is none here — the heat has nowhere to go.";} }
         else if (intent == Intent.SHELTER_BODY) { if(shelterInReach(chronicle.location())){physiology.shelterFromWeather(chronicle.id());perception="You duck under the shelter and out of the weather, and the worst of it stops reaching you.";}else{outcome="FAILED";perception="You look for cover, but there is none built here — nothing stands between you and the weather.";} }
         else if (intent == Intent.STRETCH) { physiology.stretch(chronicle.id()); perception="You stretch and work the stiffness out of your limbs, and stand a little easier for it."; }
-        else if (intent == Intent.MAKE_BED) { String[] r = construction.makeBed(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
+        else if (intent == Intent.MAKE_BED) { String[] r = construction.makeBed(chronicle.id(), chronicle.location(), resolvedAt, text); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.MAINTAIN_CAMP) { String[] r = construction.maintainCamp(chronicle.id(), chronicle.location(), resolvedAt, text); outcome = r[0]; perception = r[1]; if ("SUCCEEDED".equals(outcome)) physiology.settleCamp(chronicle.id()); }
         else if (intent == Intent.PLACE_WINDBREAK) { String[] r = construction.placeWindbreak(chronicle.id(), chronicle.location(), resolvedAt); outcome = r[0]; perception = r[1]; }
         else if (intent == Intent.PLACE_COVER) { String[] r = construction.placeCover(chronicle.id(), chronicle.location(), resolvedAt, coverKindOf(text.toLowerCase(Locale.ROOT))); outcome = r[0]; perception = r[1]; }
@@ -3838,6 +3838,13 @@ public class ChronicleActionService {
         // that OPENS the sentence is the act; "beside the banked fire" is where it happens.
         String opensWithRest = aRestOpensTheSentence(value);
         if ("SLEEP".equals(opensWithRest)) return Intent.SLEEP;
+        // A SLEEPING PLACE IS A PLACE, NOT AN ORDER TO SLEEP (#1169). Live, Chronicle 60, ill and in the cold:
+        //   Use the fox pelts and animal hide to line my sleeping place inside the debris hut ...
+        //       -> SLEEP / SUCCEEDED, 480 minutes; the banked fire ran out 1h40 short and the body went hypothermic.
+        // Nothing above claimed the sentence, so it fell to the bottom, where the word "sleeping" is a sleep. Work on
+        // the bed -- lining, padding, insulating, preparing, mending it -- is making the bed. A sentence that OPENS
+        // with sleep or rest was settled on the line above, so "sleep in my sleeping place" is still a sleep.
+        if (opensWithRest == null && workingOnASleepingPlace(value)) return Intent.MAKE_BED;
         // "rest by the fire" stays WARM_BODY (act ten, #37): the warming rule below claims sit/stand/stay/rest "by",
         // "at" or "near the fire", and that settlement is kept. Only the rest it never claimed is decided here.
         if ("REST".equals(opensWithRest)
@@ -8023,6 +8030,18 @@ public class ChronicleActionService {
     }
 
     /** EMPTYING A SET (#1026): taking the held catch out, as distinct from looking at it or lifting it. */
+    private static final java.util.regex.Pattern A_SLEEPING_PLACE = java.util.regex.Pattern.compile(
+        "\\bsleeping\\s+(?:place|spot|area|corner|nook|hollow|pallet|mat|quarters)s?\\b|\\bbedrolls?\\b"
+      + "|\\bmy\\s+(?:own\\s+)?(?:bed|beds|bedding)\\b");
+    private static final java.util.regex.Pattern WORK_ON_A_BED = java.util.regex.Pattern.compile(
+        "\\b(?:line|lines|lining|insulate|insulates|insulating|pad|pads|padding|prepare|prepares|preparing|ready|"
+      + "repair|mend|fix|freshen|refresh|make|lay|spread|strew|stuff|soften|improve|rebuild|arrange|layer)\\b");
+
+    /** Whether a sentence is work ON a sleeping place, as against sleeping in one (#1169). Pure. */
+    static boolean workingOnASleepingPlace(String value) {
+        return value != null && A_SLEEPING_PLACE.matcher(value).find() && WORK_ON_A_BED.matcher(value).find();
+    }
+
     static boolean emptyingASet(String value) {
         return EMPTY_THE_SET.matcher(value).find()
             || (TAKE_THE_CATCH.matcher(value).find() && NAMES_A_SET.matcher(value).find());
