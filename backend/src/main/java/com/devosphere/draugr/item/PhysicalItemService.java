@@ -5055,6 +5055,17 @@ public class PhysicalItemService {
 
     @Transactional
     public String[] harvestCrop(UUID chronicle, UUID location, Instant at) {
+        return harvestCrop(chronicle, location, at, lost -> lost);
+    }
+
+    /**
+     *  handling how many of the heads a late stand would lose are actually lost in THESE hands (#1133). The
+     *        shattering is the stand's; how much of it is lost as it is cut is the reaper's. A practised reaper cuts
+     *        a brittle stand into a cloth and handles the heads gently, so keeps some of what a novice would scatter.
+     *        It can only reduce the loss -- never past the full stand, never below the brittle remnant.
+     */
+    @Transactional
+    public String[] harvestCrop(UUID chronicle, UUID location, Instant at, java.util.function.IntUnaryOperator handling) {
         java.util.Map<String,Object> crop = jdbc.query(
             "SELECT id, sown_at, maturity_days, tilled, grazed, (weeded_at IS NOT NULL) AS weeded, (watered_at IS NOT NULL) AS watered, birds_scared_at FROM crop_stand WHERE chunk_id=? AND harvested=false ORDER BY sown_at LIMIT 1 FOR UPDATE",
             rs -> {
@@ -5110,6 +5121,11 @@ public class PhysicalItemService {
         boolean kept = scared != null && !scared.isBefore(ripe) && java.time.Duration.between(scared, at).toDays() <= BIRDS_STAY_OFF_DAYS;
         boolean shattering = daysLate > CROP_FULL_YIELD_DAYS + (kept ? BIRDS_STAY_OFF_DAYS : 0);
         int heads = shattering ? Math.max(2, base / 2) : base;
+        if (shattering && heads < base) {
+            int wouldLose = base - heads;
+            int lost = Math.max(0, Math.min(wouldLose, handling.applyAsInt(wouldLose)));
+            heads = base - lost;
+        }
         // The harvest takes from the soil — the field's fertility falls, to be won back only by fallow rest.
         depleteFertility(location, at);
         for (int i = 0; i < heads; i++) createCarriedItem(chronicle, "wild_grain_head", "Wild grain head", at, "HARVESTED_CROP");

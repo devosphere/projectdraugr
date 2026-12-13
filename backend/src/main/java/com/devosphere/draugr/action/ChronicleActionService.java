@@ -1032,7 +1032,7 @@ public class ChronicleActionService {
         else if (intent == Intent.COPPICE) { String[] r=items.coppice(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TILL_GROUND) { String[] r=items.tillGround(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.SOW) { String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.HARVEST_CROP) { String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
+        else if (intent == Intent.HARVEST_CROP) { final Intent reaping=intent; final UUID reapedBy=actionId; String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt,lost->handledLoss(chronicle.id(),reaping,reapedBy,lost)); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location(), chronicle.id());
         else if (intent == Intent.READ_THE_SKY) perception = skyReading(chronicle.location(), resolvedAt);
         else if (intent == Intent.WHICH_WAY) perception = whichWay(chronicle.location(), text, resolvedAt, ladenness, strengthLeft);
@@ -11263,6 +11263,23 @@ public class ChronicleActionService {
     }
     /** The size of an ordinary find, against which a practised eye's share is measured (#1133). */
     static final int ORDINARY_FIND = 2;
+    /**
+     * HOW MUCH OF AN AVOIDABLE LOSS IS LOST IN THESE HANDS (#1133 slice 3, V533). The loss is the world's -- a late
+     * stand shattering -- and only its handling is the worker's: the profile's WASTE bound says what share a master
+     * still loses (farming: 0.60). Rounded by the action's draw, read before this act's practice is credited, and
+     * recorded as a WASTE receipt. A skill whose WASTE is not wired loses exactly what a novice would.
+     */
+    private int handledLoss(UUID chronicle, Intent intent, UUID actionId, int wouldLose) {
+        String skill = skills.disciplineOf(intent.name(), null, null);
+        com.devosphere.draugr.skill.SkillPerformanceService.Effect hands = skill == null ? null
+            : performance.wiredFor(chronicle, skill, com.devosphere.draugr.skill.SkillPerformanceService.Metric.WASTE).orElse(null);
+        if (hands == null) return wouldLose;
+        double expected = hands.avoidableLoss(wouldLose);
+        performance.record(actionId, chronicle, hands, com.devosphere.draugr.skill.SkillPerformanceService.Metric.WASTE,
+            wouldLose, expected, intent.name() + ": avoidable loss in handling");
+        return com.devosphere.draugr.skill.SkillCurve.wholeUnits(expected, actionId, "WASTE");
+    }
+
     private int gatherBonus(String text, UUID chronicle) {
         double spec = SuccessModel.specificity(text, GATHER_SIGNALS);
         double fam = capability.familiarity(chronicle, "LOAD");
