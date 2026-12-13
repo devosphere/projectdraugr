@@ -517,7 +517,7 @@ public class WildlifeEncounterService {
     @Transactional
     public HarvestResult harvest(UUID chronicle, UUID chunk, UUID action, Instant at) {
         Carcass carcass=jdbc.query("SELECT wc.object_id,wc.species_key,wc.remaining_meat_units,wc.hide_available FROM wildlife_carcass wc JOIN world_object w ON w.id=wc.object_id WHERE w.current_location_id=? AND w.lifecycle_state='ACTIVE' ORDER BY wc.died_at LIMIT 1 FOR UPDATE",rs->rs.next()?new Carcass(rs.getObject(1,UUID.class),rs.getString(2),rs.getInt(3),rs.getBoolean(4)):null,chunk);
-        if(carcass==null)return new HarvestResult("FAILED","You search the ground carefully, then leave it as you found it.");
+        if(carcass==null)return new HarvestResult("FAILED", nothingToButcherHere(chronicle, chunk, at));
         // What a creature is decides what its body is (#110). A PEOPLE or SOVEREIGN being's remains are protected by
         // its cognition profile: not meat, not a hide, not a drop table. Nothing is taken and the body is left as it lies,
         // which is itself a thing the world will remember once #114 gives the living a memory of it.
@@ -2288,10 +2288,10 @@ public class WildlifeEncounterService {
         // a_sprung_trap_holds_nothing rightly refuses. Nobody takes up a snare and leaves the hare in the run:
         // the catch comes out first, exactly as emptying would give it, and then the set comes up.
         String held = (String) trap.get("held");
-        if (held != null) takeTheCatch(chronicle, chunk, (String) trap.get("kind"), held, at);
+        String dressed = held == null ? null : takeTheCatch(chronicle, chunk, (String) trap.get("kind"), held, at);
         EncounterResult lifted = liftTheSet(chronicle, at, trap);
         return held == null ? lifted
-            : new EncounterResult(lifted.outcome(), "You take the " + display(held) + " out of it first. " + lifted.narration());
+            : new EncounterResult(lifted.outcome(), "You take the " + display(held) + " out of it first." + dressed + " " + lifted.narration());
     }
 
     private EncounterResult liftTheSet(UUID chronicle, Instant at, java.util.Map<String,Object> trap) {
@@ -2483,12 +2483,72 @@ public class WildlifeEncounterService {
         return new EncounterResult("PARTIAL", theTrapIsHolding(kind, caught, wholeTrap));
     }
 
-    /** The catch, out of the set and into the pack — the one place a held catch becomes carried goods, for emptying and for lifting alike. */
-    private void takeTheCatch(UUID chronicle, UUID chunk, String kind, String caught, Instant at) {
+    /**
+     * The catch, out of the set and into the pack — the one place a held catch becomes carried goods, for emptying
+     * and for lifting alike. Returns the sentence that SAYS so, leading space included (#1155).
+     *
+     * <p>A catch is DRESSED AT THE SET, and the narration has to say it. Chronicle 60 emptied a snare holding a
+     * wolverine and was told only "You take the wolverine out of the set", while its meat and pelt went silently
+     * into the pack. So it went looking for the animal to butcher, twice, and lost twenty minutes being told it had
+     * searched the ground. The other honest answer, handing back a whole carcass to butcher, is not open here: a
+     * wildlife_carcass needs the population it came from (V23, NOT NULL) and a trap's catch is drawn from the
+     * catalogue, not a herd, so it would mean inventing a herd for every snare. Dressing a small catch where it
+     * lies is also what a trapper does.
+     *
+     * <p>And a toxic catch is not food (#V173), as harvesting a carcass already knew: the trap path handed over
+     * raw meat from a newt the carcass path would have refused. A body protected by its cognition profile (#110)
+     * is not taken apart at all.
+     */
+    private String takeTheCatch(UUID chronicle, UUID chunk, String kind, String caught, Instant at) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM cognition_profile WHERE species_key=? AND remains_protected)", Boolean.class, caught)))
+            return " Your hands stop over it. This was someone, and nothing of it is yours to take; you leave the body by the set.";
         boolean water = "FISH_TRAP".equals(kind) || "NET".equals(kind) && !aquaticSpeciesAt(chunk).isEmpty();
-        takeSpeciesDrops(chronicle, caught, at);
-        if (water) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); }
-        else { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); }
+        boolean toxic = isToxicSpecies(caught);
+        java.util.LinkedHashMap<String,Integer> took = new java.util.LinkedHashMap<>();
+        if (!toxic && water) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); took.merge("raw fish", 1, Integer::sum); }
+        else if (!toxic) { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); took.merge("raw game meat", 1, Integer::sum); }
+        takeSpeciesDrops(chronicle, caught, at, null, took);
+        return whatTheCatchGave(water, toxic, took);
+    }
+
+    /** The dressing of a catch, said with what actually went into the pack (#1155). Pure. */
+    static String whatTheCatchGave(boolean water, boolean toxic, java.util.Map<String,Integer> took) {
+        java.util.List<String> said = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<String,Integer> e : took.entrySet())
+            said.add(e.getValue() == 1 ? e.getKey() : e.getValue() + " " + PhysicalItemService.pluralOf(e.getKey()));
+        String list = said.isEmpty() ? null : said.size() == 1 ? said.get(0)
+            : String.join(", ", said.subList(0, said.size() - 1)) + " and " + said.get(said.size() - 1);
+        if (toxic)
+            return list == null
+                ? " You know its flesh for toxic and leave it with the rest of it. Nothing of this one is food, or worth carrying."
+                : " You know its flesh for toxic and leave it, and keep only what is not flesh: " + list + ". Nothing of this one is food.";
+        if (water)
+            return " You kill it and stow it: " + list + " goes into your pack. It wants cleaning and cooking before it is a meal.";
+        return " You dress it out where it lies, so what goes into your pack is what it gave: " + list
+            + ". There is no carcass left to butcher; the meat wants cooking.";
+    }
+
+    /**
+     * Why there is nothing to butcher, rather than a search of the ground (#1155). The usual reason a Chronicle
+     * reaches for a carcass that is not there is that its own trap's catch was dressed when it was taken out, so
+     * that is said by name when it is so.
+     */
+    private String nothingToButcherHere(UUID chronicle, UUID chunk, Instant at) {
+        java.util.Map<String,Object> last = jdbc.query(
+            "SELECT caught_species, trap_kind FROM placed_trap WHERE chunk_id=? AND set_by=? AND sprung " +
+            "  AND caught_species IS NOT NULL AND checked_at <= ?::timestamptz AND checked_at > ?::timestamptz - INTERVAL '1 day' " +
+            "ORDER BY checked_at DESC LIMIT 1",
+            rs -> {
+                if (!rs.next()) return null;
+                java.util.Map<String,Object> m = new java.util.HashMap<>();
+                m.put("species", rs.getString(1)); m.put("kind", rs.getString(2));
+                return m;
+            }, chunk, chronicle, Timestamp.from(at), Timestamp.from(at));
+        if (last == null) return "There is no carcass here to butcher.";
+        String set = String.valueOf(last.get("kind")).toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+        return "There is no carcass here to butcher. The " + display((String) last.get("species")) + " you took from your "
+            + set + " was dressed as you took it out, and what it gave is already in your pack.";
     }
 
     /** What a Chronicle sees when they come up on a trap that has caught something and not yet emptied it. */
@@ -2550,7 +2610,7 @@ public class WildlifeEncounterService {
         if (taken == 0) return new EncounterResult("FAILED",
             "You reach for it and there is nothing there — the set is already empty.");
 
-        takeTheCatch(chronicle, chunk, kind, caught, at);
+        String dressed = takeTheCatch(chronicle, chunk, kind, caught, at);
         // A PIT IS DUG GROUND, NOT SPENT MATERIALS (#1026). Every set was destroyed on being emptied, which
         // is right for a snare — its cord is used up and its sapling sprung — and wrong for a hole. You climb
         // down, lift the animal out, and the hole is still a hole. #1026 asks for reusable sets to be
@@ -2565,16 +2625,16 @@ public class WildlifeEncounterService {
         String lain = hours >= 2 ? " It has lain there " + hours + " hours." : "";
         if (theGroundKeepsIt)
             return new EncounterResult("SUCCEEDED","You get down into the pit, lift the " + display(caught)
-                + " out and climb back up with it." + lain + " The hole is still a hole: the cover is spoiled "
+                + " out and climb back up with it." + lain + dressed + " The hole is still a hole: the cover is spoiled "
                 + "and whatever bait was in it is gone, but the digging stands, and it will take another once "
                 + "it is set over again.");
         if (wholeTrap != null) {
             String name = key2name(wholeTrap);
             items.createCarriedItem(chronicle, wholeTrap, name, at, "RECOVERED_FROM_TRAP");
             return new EncounterResult("SUCCEEDED","You haul the " + name.toLowerCase(java.util.Locale.ROOT)
-                + " up and shake the " + display(caught) + " out of it, and take the trap back whole to set again." + lain);
+                + " up and shake the " + display(caught) + " out of it, and take the trap back whole to set again." + lain + dressed);
         }
-        return new EncounterResult("SUCCEEDED","You take the " + display(caught) + " out of the set." + lain
+        return new EncounterResult("SUCCEEDED","You take the " + display(caught) + " out of the set." + lain + dressed
             + " What you built it from is spent, and the ground is bare again.");
     }
 
@@ -2886,6 +2946,11 @@ public class WildlifeEncounterService {
 
     /** As above, but counts only the items of {@code countingKey} that came away (every item when null). */
     private int takeSpeciesDrops(UUID chronicle, String species, Instant at, String countingKey) {
+        return takeSpeciesDrops(chronicle, species, at, countingKey, null);
+    }
+
+    /** As above, and tallies what came away by its spoken name into {@code took}, when given (#1155). */
+    private int takeSpeciesDrops(UUID chronicle, String species, Instant at, String countingKey, java.util.Map<String,Integer> took) {
         java.util.List<java.util.Map<String,Object>> drops = jdbc.queryForList("SELECT item_key,yield_min,yield_max,rarity FROM wildlife_drop WHERE species_key=? AND in_season(available_months) ORDER BY rarity DESC", species); // an egg only in the nesting season (#161, V323)
         int taken = 0;
         for (java.util.Map<String,Object> d : drops) {
@@ -2894,6 +2959,7 @@ public class WildlifeEncounterService {
             int lo = ((Number)d.get("yield_min")).intValue(), hi = ((Number)d.get("yield_max")).intValue();
             int want = lo + (hi > lo ? (int)(Math.random()*(hi-lo+1)) : 0);
             String name = jdbc.queryForObject("SELECT display_name FROM item_definition WHERE item_key=?", String.class, itemKey);
+            if (took != null && want > 0) took.merge(name.toLowerCase(java.util.Locale.ROOT), want, Integer::sum);
             for (int i = 0; i < want; i++) { UUID got = items.createCarriedItem(chronicle, itemKey, name, at, "HARVESTED_FROM_CARCASS"); food.registerTaking(got, itemKey, at); if (countingKey == null || countingKey.equals(itemKey)) taken++; }
         }
         return taken;
