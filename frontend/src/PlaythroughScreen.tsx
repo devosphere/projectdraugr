@@ -3,6 +3,7 @@ import { latestOnly, sceneToFadeFrom } from './backdrops/latestScene';
 import { loadScene } from './backdrops/backdropLoader';
 import { CENTRED_POSITION } from './backdrops/cropFraming';
 import { playerWords, setAsideLine, setAsideSteps } from './playerWords';
+import { howItIsCarried, torsoRows } from './equipment';
 
 const previewBody = [
   ['Health', 'Healthy'], ['Condition', 'Unsteady'], ['Hunger', 'Satisfied'], ['Thirst', 'Hydrated'],
@@ -53,12 +54,13 @@ function seasonAt(instant: string) {
 }
 
 function EquipmentHierarchy({ prototype, equipped }: { prototype: boolean; equipped?: ItemState['equipped'] }) {
+  const torso = torsoRows(equipped);
   const attached = (position: string, fallback = 'Empty') => prototype ? fallback : equipped?.filter(item => item.bodyPosition === position).map(item => item.displayName).join(', ') || 'Empty';
   const group = (title: string, entries: [string, string][]) => <section className="equipment-group" key={title}><h3>{title}</h3>{entries.map(([slot,value]) => <div className="equipment-slot" key={slot}><span>{slot}</span><strong>{value}</strong></div>)}</section>;
   return <div className="equipment-hierarchy">{[
     group('Head', [['Upper head', attached('HEAD')], ['Mid head', 'Empty'], ['Lower head', attached('FACE')]]),
     group('Neck & Shoulders', [['Neck', attached('NECK')], ['Left shoulder', attached('SHOULDER_LEFT')], ['Right shoulder', attached('SHOULDER_RIGHT')]]),
-    group('Upper Body', [['Inner layer', prototype ? 'Linen shirt' : attached('TORSO')], ['Body layer', 'Empty'], ['Outer layer', 'Empty'], ['Protective layer', 'Empty'], ['Back equipment', prototype ? 'Woven basket' : attached('BACK')]]),
+    group('Upper Body', [['Inner layer', prototype ? 'Linen shirt' : torso.inner], ['Body layer', prototype ? 'Empty' : torso.body], ['Outer layer', prototype ? 'Empty' : torso.outer], ['Protective layer', prototype ? 'Empty' : torso.protective], ['Back equipment', prototype ? 'Woven basket' : attached('BACK')]]),
     group('Arms', [
       ['Left arm · protection', attached('ARM_LEFT')],
       ['Left elbow · protection', attached('ELBOW_LEFT')],
@@ -437,7 +439,7 @@ export function PlaythroughScreen({ apiUrl, onReturnToMainMenu }: { apiUrl?: str
       <header><button aria-label="Back to menu" onClick={() => setPanel('none')}>←</button></header>
       <section className="menu-detail">
         {panel==='equipment' && <><h2>Equipment</h2><EquipmentHierarchy prototype={prototypeMode} equipped={items?.equipped} /></>}
-        {panel==='load' && <><h2>Load</h2>{prototypeMode ? <><div className="record"><strong>Carried load</strong><span>6.3 kg / 25 kg sustained carry</span><span>4.8 L / 18 L direct bulk</span><span>Heaviest object · 1.2 kg / 40 kg lift</span></div><div className="record"><strong>Woven basket</strong><span>0.9 kg empty + 4.2 kg contents</span><span>Contains · plant fiber bundles, field stones</span></div></> : items?.load && <><div className="record"><strong>Carried load</strong><span>{(items.load.massGrams / 1000).toFixed(1)} kg / {(items.load.sustainedMassCapacityGrams / 1000).toFixed(1)} kg sustained carry</span><span>{(items.load.bulkMl / 1000).toFixed(1)} L / {(items.load.directBulkCapacityMl / 1000).toFixed(1)} L direct bulk</span><span>Heaviest object · {(items.load.heaviestObjectGrams / 1000).toFixed(1)} kg / {(items.load.maximumSingleLiftGrams / 1000).toFixed(1)} kg lift</span></div>{items.carried.map(item => <div className="record" key={item.id}><strong>{item.displayName}</strong><span>{item.containerId ? 'Stored inside a carried container' : 'Carried directly'}</span></div>)}</>}</>}
+        {panel==='load' && <><h2>Load</h2>{prototypeMode ? <><div className="record"><strong>Carried load</strong><span>6.3 kg / 25 kg sustained carry</span><span>4.8 L / 18 L direct bulk</span><span>Heaviest object · 1.2 kg / 40 kg lift</span></div><div className="record"><strong>Woven basket</strong><span>0.9 kg empty + 4.2 kg contents</span><span>Contains · plant fiber bundles, field stones</span></div></> : items?.load && <><div className="record"><strong>Carried load</strong><span>{(items.load.massGrams / 1000).toFixed(1)} kg / {(items.load.sustainedMassCapacityGrams / 1000).toFixed(1)} kg sustained carry</span><span>{(items.load.bulkMl / 1000).toFixed(1)} L / {(items.load.directBulkCapacityMl / 1000).toFixed(1)} L direct bulk</span><span>Heaviest object · {(items.load.heaviestObjectGrams / 1000).toFixed(1)} kg / {(items.load.maximumSingleLiftGrams / 1000).toFixed(1)} kg lift</span></div>{items.carried.map(item => <div className="record" key={item.id}><strong>{item.displayName}</strong><span>{howItIsCarried(item, items.equipped)}</span></div>)}</>}</>}
         {panel==='storage' && <><h2>Storage</h2>{prototypeMode ? <div className="record"><strong>Woven basket</strong><span>5.4 kg / 12 kg internal mass</span><span>4.2 L / 18 L internal volume</span><span>Contents · plant fiber bundles, field stones, clay lump</span></div> : items?.containers.map(container => <div className="record" key={container.id}><strong>{container.displayName}</strong><span>{(container.usedMassGrams / 1000).toFixed(1)} kg / {(container.maxMassGrams / 1000).toFixed(1)} kg internal mass</span><span>{(container.usedVolumeMl / 1000).toFixed(1)} L / {(container.maxVolumeMl / 1000).toFixed(1)} L internal volume</span></div>)}</>}
         {panel==='chronicle' && <><h2>Chronicle</h2><p>Arrival · first day</p><p>Current place · uncharted forest</p><p>Every life leaves a mark.</p></>}
         {panel==='crafting' && <><h2>Crafting</h2>{prototypeMode ? <><div className="record"><strong>Woven basket</strong><span>Known through practice</span><span>Current materials · plant fiber bundles</span></div><div className="record"><strong>Primitive fire</strong><span>Established method</span></div></> : discoveries?.discoveries.filter(item => item.key==='WOVEN_BASKET').map(item => <div className="record" key={item.key}><strong>{item.name}</strong><span>Known through practice</span></div>)}<p className="perception-note">Reference only. Declare all attempts in the Action Composer.</p></>}

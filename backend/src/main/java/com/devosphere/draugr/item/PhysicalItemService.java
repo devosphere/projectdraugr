@@ -8323,6 +8323,9 @@ public class PhysicalItemService {
                " WHERE ti.condition_state <> 'BROKEN' AND tw.current_owner_id=c.chronicle_id AND tw.lifecycle_state='ACTIVE'), 0)";
     }
 
+    /** The layers a garment is WORN in, as against held or hung (#1170): these take no direct bulk. */
+    static final String WORN_LAYERS_SQL = "'UNDER','INNER','CLOTHING','OUTER','PROTECTION'";
+
     private LoadState loadState(UUID chronicle) {
         // A carrying aid (pole/yoke/harness/pack frame) worn or held adds its bonus to sustained mass / bulk
         // capacity while equipped (#57 carry_aid_bonus). The single-object lift limit is unchanged — an aid
@@ -8338,7 +8341,14 @@ public class PhysicalItemService {
             "LEAST(COALESCE((SELECT SUM(ds.haul_bonus_grams * (100 - GREATEST(wb.draft_fatigue, wb.draft_hunger, wb.draft_thirst) * (200 - wb.draft_conditioning) / 200) / 100) FROM wildlife_bond wb JOIN wildlife_population wp ON wp.id=wb.population_id JOIN draft_species ds ON ds.species_key=wp.species_key WHERE wb.chronicle_id=c.chronicle_id AND wb.bond_stage='TAMED'),0), " + bestBed("max_mass_grams") + "), " +
             "LEAST(COALESCE((SELECT SUM(ds.bulk_bonus_ml * (100 - GREATEST(wb.draft_fatigue, wb.draft_hunger, wb.draft_thirst) * (200 - wb.draft_conditioning) / 200) / 100)    FROM wildlife_bond wb JOIN wildlife_population wp ON wp.id=wb.population_id JOIN draft_species ds ON ds.species_key=wp.species_key WHERE wb.chronicle_id=c.chronicle_id AND wb.bond_stage='TAMED'),0), " + bestBed("max_volume_ml") + ") " +
             "FROM chronicle_carry_capacity c LEFT JOIN chronicle_capability_adaptation a ON a.chronicle_id=c.chronicle_id WHERE c.chronicle_id=?",rs->rs.next()?new Capacity((int)(rs.getInt(1)*(1+rs.getDouble(4)*.12*rs.getDouble(5)))+rs.getInt(6)+rs.getInt(8),rs.getInt(2)+rs.getInt(7)+rs.getInt(9),(int)(rs.getInt(3)*(1+rs.getDouble(4)*.08*rs.getDouble(5)))):new Capacity(0,0,0),chronicle);
-        Load load=jdbc.query("WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON ic.container_id=c.id) SELECT COALESCE(SUM(object_mass_grams(i.object_id)),0),COALESCE(SUM(object_volume_ml(i.object_id)),0),COALESCE(MAX(object_mass_grams(i.object_id)),0) FROM carried JOIN item_instance i ON i.object_id=carried.id",rs->rs.next()?new Load(rs.getInt(1),rs.getInt(2),rs.getInt(3)):new Load(0,0,0),chronicle);
+        // A COAT ON YOUR BACK IS NOT IN YOUR ARMS (#1170). Every owned object's volume was charged to DIRECT bulk --
+        // what the hands and a bundle can hold -- so a hide coat, once worn, still filled the arms it was meant to
+        // free: Chronicle 60 wore one and the next wood trip could take only two branches. A garment WORN (any of the
+        // clothing layers) takes no direct bulk; its weight is still carried, so its mass still counts. Held things
+        // (CARRIED), things hung from a belt (ATTACHED) and everything inside a worn container are unchanged.
+        Load load=jdbc.query("WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON ic.container_id=c.id) SELECT COALESCE(SUM(object_mass_grams(i.object_id)),0),"
+            + "COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM equipment_attachment e WHERE e.item_id=i.object_id AND e.layer IN (" + WORN_LAYERS_SQL + ")) THEN 0 ELSE object_volume_ml(i.object_id) END),0),"
+            + "COALESCE(MAX(object_mass_grams(i.object_id)),0) FROM carried JOIN item_instance i ON i.object_id=carried.id",rs->rs.next()?new Load(rs.getInt(1),rs.getInt(2),rs.getInt(3)):new Load(0,0,0),chronicle);
         return new LoadState(load.mass(),load.volume(),load.largest(),cap.mass(),cap.volume(),cap.singleLift());
     }
     private List<ContainerView> containers(UUID chronicle) {
