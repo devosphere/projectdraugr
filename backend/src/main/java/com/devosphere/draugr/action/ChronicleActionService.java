@@ -647,6 +647,13 @@ public class ChronicleActionService {
         WeaponAsked weaponAsked = intent == Intent.CONFRONT_WILDLIFE ? theWeaponTheHunterNamed(chronicle, text)
                                                                      : WeaponAsked.NOTHING_NAMED;
         if (weaponAsked.refused()) minutes = 1;
+        // THREE SNARES ARE THREE SNARES (#1166). `set 3 small-game snares` built one, spent one bill and said
+        // nothing of the other two. The count is read here, ahead of the clock, because the span is: each set is
+        // a set's work, so the act takes as many sets' time as will actually be built from what is in reach -- not
+        // the three asked for when there is fibre for two, and not one when there is fibre for three.
+        int setsAsked = intent == Intent.SET_TRAP ? Math.max(1, statedCountOf(text, MOST_SETS_AT_ONCE, TRAP_WORDS)) : 1;
+        if (setsAsked > 1 && localZone == null)
+            minutes = minutes * Math.max(1, wildlife.setsThatCanBeBuilt(chronicle.id(), text, setsAsked));
         // F2 — capture the body and the sky as they stood before the tick runs, so
         // the frame can report what the passage of time changed, not just the state
         // it left behind. A chronicle who lies down hungry and wakes starving must
@@ -1014,7 +1021,7 @@ public class ChronicleActionService {
         else if (intent == Intent.GATHER_MINERAL) { String[] r=items.gatherMineral(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.CRAFT_GARMENT) { String[] r=items.craftGarment(chronicle.id(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.LURE) { WildlifeEncounterService.EncounterResult r=wildlife.lure(chronicle.id(),chronicle.location(),resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
-        else if (intent == Intent.SET_TRAP) { WildlifeEncounterService.EncounterResult r=wildlife.setTrap(chronicle.id(),chronicle.location(),resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
+        else if (intent == Intent.SET_TRAP) { WildlifeEncounterService.EncounterResult r=wildlife.setTrap(chronicle.id(),chronicle.location(),resolvedAt,text,setsAsked); outcome=r.outcome(); perception=r.narration(); }
         // TAKING A TRAP UP IS NOT CHECKING IT (#37, V418). `take up the snare` answered "The trap stands as you
         // left it" — the player asked to REMOVE it and was told it was still standing. Split here rather than by
         // a new intent, because the two share every word of their subject and differ only in the verb: checking
@@ -10849,6 +10856,11 @@ public class ChronicleActionService {
      *
      * @param nounStems a regex alternation of word starts naming the thing, e.g. {@code "stone|rock"}
      */
+    /** The words a set is counted in (#1166). Word starts, so plurals come free. */
+    static final String TRAP_WORDS = "snare|trap|deadfall|pit|cage|net|set\\b|sets\\b";
+    /** A sentence may set a line of traps at once, not an unbounded one (#1166): a request is not a licence. */
+    static final int MOST_SETS_AT_ONCE = 12;
+
     static int statedCountOf(String text, int cap, String nounStems) {
         if (text == null) return 0;
         java.util.regex.Matcher m = java.util.regex.Pattern
