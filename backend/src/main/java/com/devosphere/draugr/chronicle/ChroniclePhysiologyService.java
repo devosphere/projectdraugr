@@ -333,7 +333,7 @@ public class ChroniclePhysiologyService {
             // Nutrition decides how much good the food does: a poorly nourished gut takes up less of what
             // passes through it. Bounded well away from zero so a poorly fed body still gets something
             // from what it eats -- it has to, or it could never climb out.
-            double worth = 0.55 + 0.45 * (nutrition / 100.0);
+            double worth = assimilationWorth(nutrition);
             // KCAL_PER_RESERVE_POINT is the whole bridge between the catalogue's real numbers and the
             // body's store. See its javadoc for why 110 leaves the staple diet worth what it was.
             double gained = kcalReleased / (double) KCAL_PER_RESERVE_POINT * worth;
@@ -368,7 +368,7 @@ public class ChroniclePhysiologyService {
             // five-minute steps that any slicing of the same elapsed time visits identically. It costs
             // arithmetic over a closed form, not a query. See chillAlong.
             double chill = warmth.chillPoints();
-            double fever = illness > 35 ? hours * 0.45 : 0;
+            double fever = hours * feverPointsPerHour(illness);
             double spent = basal + chill + fever;
 
             // ONE AUTHORITATIVE BALANCE, FRACTION INCLUDED (#1049).
@@ -900,6 +900,46 @@ public class ChroniclePhysiologyService {
      * inadequate intake is untouched — nothing coming in still spends 7.8 points a span and still kills.
      */
     static final double BASAL_POINTS_PER_HOUR = 0.65;
+
+    /** Below this an illness is not yet a fever the body pays for. Unchanged from the line the old step stood on. */
+    static final int FEVER_THRESHOLD = 35;
+
+    /**
+     * WHAT A FEVER COSTS AT ITS WORST, in reserve points an hour on top of basal (#1162): <b>0.30 = 33 kcal/hour,
+     * +46% on the 71.5 of basal</b>.
+     *
+     * <p>It was a flat 0.45 (49.5 kcal/hour, +69%) the instant illness passed 35, and Chronicle 60 measured what
+     * that does. Sheltered, by a banked fire, asleep five hours on a full stomach of cooked meat at nutrition 66:
+     * 606 kcal left the stomach, 0.847 of it was taken up, about 99 kcal/hour, against 71.5 basal plus 49.5 of
+     * fever, 121 kcal/hour before any cold. The ordinary food of the early game could not cover a fever at rest,
+     * so the store stayed at nothing; and because a body mends only with something in store
+     * ({@link #isFedEnoughToMend}), the sickness that caused the deficit could not heal either. Illness went from
+     * 68 to 69 in the most careful recovery the game allows. That is a trap, not a cost.
+     *
+     * <p><b>Graded, not stepped.</b> A fever raises resting expenditure by roughly ten to thirteen per cent for each
+     * degree of temperature, and severe systemic illness by around twenty to fifty per cent. So the cost now rises
+     * with the illness from nothing at {@link #FEVER_THRESHOLD} to this at 100, rather than jumping to its full
+     * size at 36. At the live 68 it is 0.15 points (16.8 kcal/hour, +23%); the same full stomach then covers it with
+     * about 11 kcal/hour to spare, and the body can rebuild slowly. A grave fever, around 90 and up, still outruns
+     * that diet; it needs richer food, or the illness brought down first. Fullness is still not reserve: what is
+     * spent is unchanged except for the fever, and the stomach releases food no faster than it did.
+     */
+    static final double FEVER_POINTS_PER_HOUR_AT_WORST = 0.30;
+
+    /** A fever's hourly cost in reserve points at this illness (#1162). Pure. */
+    static double feverPointsPerHour(int illness) {
+        if (illness <= FEVER_THRESHOLD) return 0;
+        return FEVER_POINTS_PER_HOUR_AT_WORST * Math.min(1.0, (illness - FEVER_THRESHOLD) / (double) (100 - FEVER_THRESHOLD));
+    }
+
+    /**
+     * How much of what the stomach releases the body takes up, at this nutrition: a poorly nourished gut takes up
+     * less of what passes through it. Bounded well away from zero so a poorly fed body still gets something from
+     * what it eats. Pure; lifted out of the tick unchanged so the calibration can be asserted (#1162).
+     */
+    static double assimilationWorth(int nutrition) {
+        return 0.55 + 0.45 * (nutrition / 100.0);
+    }
 
     /**
      * THE GRACE BEFORE A SHORTFALL BECOMES AN INJURY, in reserve points (#1049).
