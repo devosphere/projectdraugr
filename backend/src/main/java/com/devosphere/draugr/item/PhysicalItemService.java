@@ -4799,6 +4799,16 @@ public class PhysicalItemService {
      * grassland patch so a sowing takes better root — tilled ground a later sowing draws on for a fuller stand. It
      * wants open, workable ground and a tool to break it; it holds for a few days before the sod closes over.
      */
+    /**
+     * Whether tillage will be refused before a stroke is struck (#1175): no workable ground here, or nothing to break it
+     * with. Asked BEFORE the clock runs, from the same two readers tillGround asks, so a refusal costs a moment rather
+     * than the hours that were asked for: Chronicle 1 lost two hours of a requested sleep to "breaking ground wants a
+     * tool". Read-only.
+     */
+    public boolean tillageRefusedBeforeItBegins(UUID chronicle, UUID location) {
+        return !isArable(location) || diggingTool(chronicle) == null;
+    }
+
     @Transactional
     public String[] tillGround(UUID chronicle, UUID location, Instant at) {
         if (!isArable(location))
