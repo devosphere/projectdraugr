@@ -48,6 +48,8 @@ ON CONFLICT DO NOTHING;
 --    sentence could reach was the one whose keyword was a word in its purpose clause.
 --    Mass: one unfired vessel (1400 g) gives one clay lump (1200 g); the rest is the water the drying
 --    already took and the scraps that stay on the hands. Under the Auditor's 1.05x gate.
+--    NOT "reclaim the clay": #1173 gave those words to taking a structure apart (they name a hut's daub), and
+--    ReclaimedClayKeepsTheHutIntegrationTest holds them there.
 INSERT INTO material_process (process_key, display_name, output_item_key, output_min, output_max, tool_class,
        requires_fire, requires_water, duration_minutes, domain_key, category_key, keywords, narration,
        review_state, reviewed_at)
@@ -55,7 +57,7 @@ VALUES ('reclaim_unfired_clay', 'Knead an unfired pot back into clay', 'clay_lum
         FALSE, TRUE, 20, 'items', 'PROCESS',
         'knead it back into clay,knead it back into a clay lump,back into a clay lump,back into a workable clay lump,'
      || 'knead the pot back into clay,rework the unfired pot,rework the unfired clay,soften the unfired pot,'
-     || 'soften the unfired clay pot,soften the unfired clay,reclaim the clay,slake the pot back to clay,'
+     || 'soften the unfired clay pot,soften the unfired clay,slake the pot back to clay,'
      || 'break the pot back down to clay,knead the unfired vessel',
         'You wet the unfired pot until it slumps, then fold and knead it on a flat stone until the walls are '
      || 'gone and it is a single workable lump again.',

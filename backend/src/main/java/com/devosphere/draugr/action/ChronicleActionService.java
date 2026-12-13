@@ -87,10 +87,12 @@ public class ChronicleActionService {
     //
     // A hut is not a container (it has no container_properties) and its floor is this tile, so leaving a thing
     // inside one is leaving it HERE -- with the hut asked after, so the sentence is refused where none stands.
+    // The verb must take a definite object ("leave MY spear", "put THE pot"): "lay down inside the hut" is rest,
+    // "set a snare" is trapping, and a clause boundary ends the search.
     // A "drinking vessel" is a noun: the word drink in it is the vessel's purpose, not an act. And the
     // Chronicle's own wounds are its body, which is SENSE_BODY's and already answers `check my wounds`.
     static final java.util.regex.Pattern LEFT_IN_A_SHELTER = java.util.regex.Pattern.compile(
-        "\\b(?:leave|put|set|lay|place|stow|store|keep)\\b.{1,40}?\\b(?:in|inside|into|within)\\s+(?:the|my|our)\\s+"
+        "\\b(?:leave|put|place|stow|store|lay)\\s+(?:my|the|this|that|these|those|our|some|all|both)\\s+[^;,.]{1,40}?\\b(?:in|inside|into|within)\\s+(?:the|my|our)\\s+"
       + "(?:[a-z-]+\\s+)?(hut|shelter|lean-to|lean to|tent|lodge|cabin)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
     static final java.util.regex.Pattern DRINKING_AS_A_NOUN = java.util.regex.Pattern.compile(
         "\\bdrinking[- ](?:vessel|cup|bowl|horn|gourd|pot|jar|jug|flask)s?\\b");

@@ -5580,6 +5580,9 @@ class IntentClassificationRegressionTest {
         assertEquals("DROP", classify("leave the clay pot inside the shelter"));
         assertEquals("DROP", classify("store the furs in my lean-to"));
         assertEquals("STORE", classify("put the meat in the pot"));
+        for (String s : new String[]{"set a snare inside the shelter", "keep warm inside the hut",
+                                     "rest for two hours inside the hut beside the banked fire", "sleep in the lean-to"})
+            assertNotEquals("DROP", classify(s), s);
         // A drinking vessel is a noun; drinking from one is still drinking.
         assertNotEquals("DRINK", classify("Bake the pot I am carrying in the hot coals, heating it gradually until the clay is hardened into a watertight drinking vessel."));
         assertNotEquals("DRINK", classify("fire the clay into a drinking cup"));
