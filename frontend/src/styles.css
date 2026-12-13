@@ -18,7 +18,14 @@ body { margin: 0; min-height: 100vh; display: grid; place-items: center; backgro
 .action-composer .action-count { color: #93a18d; text-align: right; }
 
 /* Narration and intent share a single dock so neither can overlap the other. */
-.playthrough-bottom { position: absolute; inset: auto 0 0; display: grid; gap: .75rem; padding: 0 max(1.4rem, calc((100vw - 70rem) / 2)) .85rem; }
+.playthrough-bottom { position: absolute; inset: auto 0 0; display: grid; gap: .75rem; padding: 0 max(1.4rem, calc((100vw - 70rem) / 2)) .85rem; pointer-events: none; }
+/* #1203: the dock is full-width and, with the timeline at its tallest, reaches to within 19px of the top of a 1280x800
+   window. Coming after the header in the DOM, its EMPTY grid space lay over the hamburger and took every click on it,
+   while the keyboard (focus does not hit-test) still worked. The dock itself now takes no pointer; what is in it does,
+   so the narration still scrolls and the composer still types. The header controls also stand above the dock, and
+   below the open menu (z-index 12), for the narrow layout where the narration column itself is full-width. */
+.playthrough-bottom > * { pointer-events: auto; }
+.header-controls { position: relative; z-index: 4; }
 /* Narrator and composer share one centred column, aligned to each other (same
    width). The column widens as far as it can while leaving a ~35px gap to the left
    Body panel: centred means symmetric margins, so 29rem off the viewport keeps ~14.5rem
