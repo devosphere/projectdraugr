@@ -2621,10 +2621,57 @@ public class WildlifeEncounterService {
         boolean water = "FISH_TRAP".equals(kind) || "NET".equals(kind) && !aquaticSpeciesAt(chunk).isEmpty();
         boolean toxic = isToxicSpecies(caught);
         java.util.LinkedHashMap<String,Integer> took = new java.util.LinkedHashMap<>();
-        if (!toxic && water) { UUID fish = items.createCarriedItem(chronicle,"raw_fish","Raw fish",at,"TAKEN_FROM_TRAP"); food.registerRaw(fish,at); took.merge("raw fish", 1, Integer::sum); }
-        else if (!toxic) { UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_TRAP"); food.registerRaw(meat,at); took.merge("raw game meat", 1, Integer::sum); }
+        String portion = toxic ? null : portionFromATrap(caught, water);
+        if (portion != null) {
+            String name = key2name(portion);
+            UUID meat = items.createCarriedItem(chronicle, portion, name, at, "TAKEN_FROM_TRAP"); food.registerRaw(meat, at);
+            took.merge(name.toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
+        }
         takeSpeciesDrops(chronicle, caught, at, null, took);
+        if (took.isEmpty() && !toxic) return tooLittleToDress(caught);
         return whatTheCatchGave(water, toxic, took);
+    }
+
+    /**
+     * WHAT FLESH A TRAPPED CATCH GIVES, BY WHAT IT IS (#1168). Every catch that was not a fish became one portion of
+     * raw game meat -- 650 g, the meal a hare gives -- so a cricket in a pit and an orb weaver in a snare each fed a
+     * Chronicle like a rabbit. And a wood pigeon gave raw game meat AND, through its own drops, raw fowl: two meals
+     * from one bird. Read from the species instead:
+     * <ul>
+     *   <li>a species whose own drops already include a food is fed by those, and no portion is added on top;</li>
+     *   <li>an invertebrate is no portion of meat at all, and neither is anything TINY: a vole or a minnow has a
+     *       mouthful on it, not a 650 g portion, and the catalogue holds nothing smaller to give honestly;</li>
+     *   <li>a bird gives fowl, a fish gives fish, and anything else of a size to dress gives game meat.</li>
+     * </ul>
+     * Null when the catch is no portion. Larger catches still give one portion each, as before.
+     */
+    private String portionFromATrap(String caught, boolean water) {
+        java.util.Map<String,Object> s = jdbc.query(
+            "SELECT kingdom_class, size_tier, EXISTS(SELECT 1 FROM wildlife_drop d JOIN item_definition i ON i.item_key=d.item_key " +
+            "        WHERE d.species_key=ws.species_key AND i.category='FOOD') FROM wildlife_species ws WHERE species_key=?",
+            rs -> rs.next() ? java.util.Map.of("k", String.valueOf(rs.getString(1)), "s", String.valueOf(rs.getString(2)), "f", rs.getBoolean(3)) : null,
+            caught);
+        if (s == null) return water ? "raw_fish" : "raw_game_meat";
+        return portionFor((String) s.get("k"), (String) s.get("s"), (Boolean) s.get("f"), water);
+    }
+
+    static final java.util.Set<String> INVERTEBRATES = java.util.Set.of("INSECTA", "ARACHNIDA", "ANNELIDA", "GASTROPODA", "BIVALVIA");
+
+    /** The portion a trapped catch of this kind and size gives, or null for none (#1168). Pure. */
+    static String portionFor(String kingdom, String size, boolean itsDropsFeed, boolean water) {
+        if (itsDropsFeed || INVERTEBRATES.contains(kingdom) || "TINY".equals(size)) return null;
+        if ("AVES".equals(kingdom)) return "raw_fowl_meat";
+        if ("PISCES".equals(kingdom) || water) return "raw_fish";
+        return "raw_game_meat";
+    }
+
+    /** Said of a catch with nothing on it to dress (#1168). */
+    private String tooLittleToDress(String caught) {
+        String kingdom = jdbc.query("SELECT kingdom_class FROM wildlife_species WHERE species_key=?", rs -> rs.next() ? rs.getString(1) : null, caught);
+        return INVERTEBRATES.contains(kingdom)
+            ? " It is a " + display(caught) + ", small enough to close a hand on: there is nothing on it to dress, and no meal "
+              + "in it worth the carrying. You tip it out and let it go."
+            : " There is too little on a " + display(caught) + " to dress for the pot: a mouthful, not a meal. You leave it.";
     }
 
     /** The dressing of a catch, said with what actually went into the pack (#1155). Pure. */
@@ -3427,7 +3474,12 @@ public class WildlifeEncounterService {
         // A toxic catch (#V173) is left in the cord — its flesh is poison, not food.
         if (isToxicSpecies(caught))
             return new EncounterResult("SUCCEEDED","The snare has held — a "+display(caught)+" hangs in the cord, but you know it for toxic and leave the flesh where it is. No food from this one.");
-        UUID meat = items.createCarriedItem(chronicle,"raw_game_meat","Raw game meat",at,"TAKEN_FROM_SNARE"); food.registerRaw(meat,at);
+        // WHAT IT GIVES IS WHAT IT IS (#1168): the same reader the set traps use, so a spider in this snare is no
+        // portion of game meat either, and a bird is fowl rather than game meat on top of its own drops.
+        String portion = portionFromATrap(caught, false);
+        if (portion == null)
+            return new EncounterResult("SUCCEEDED","The snare has held. A "+display(caught)+" is caught in the cord."+tooLittleToDress(caught));
+        UUID meat = items.createCarriedItem(chronicle,portion,key2name(portion),at,"TAKEN_FROM_SNARE"); food.registerRaw(meat,at);
         return new EncounterResult("SUCCEEDED","The snare has held. A "+display(caught)+" hangs in the cord, long still by the time you reach it."+(got>0?"":""));
     }
 

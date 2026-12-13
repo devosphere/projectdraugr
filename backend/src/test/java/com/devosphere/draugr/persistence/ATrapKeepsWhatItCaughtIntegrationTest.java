@@ -95,7 +95,7 @@ class ATrapKeepsWhatItCaughtIntegrationTest {
     private int carriedFood(UUID chronicle) {
         return jdbc.queryForObject(
             "SELECT count(*) FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
-            " WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND i.item_key IN ('raw_game_meat','raw_fish')",
+            " WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND i.item_key IN (SELECT item_key FROM item_definition WHERE category='FOOD')",
             Integer.class, chronicle);
     }
 
@@ -163,6 +163,12 @@ class ATrapKeepsWhatItCaughtIntegrationTest {
             UUID trap = aSet(chronicle, "SNARE", hours);
             wildlife.checkTrap(chronicle, chunk, UUID.randomUUID(), NOON);
             if (holding(trap) == null) continue;
+            // WHAT IT IS DECIDES WHETHER IT FEEDS (#1168): a cricket or a vole in the cord is no portion of meat, so
+            // only a catch that gives food is expected to put some in the pack. The once-only checks below hold for all.
+            boolean feeds = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM wildlife_drop d JOIN item_definition i " +
+                "ON i.item_key=d.item_key WHERE d.species_key=ws.species_key AND i.category='FOOD') OR (ws.size_tier<>'TINY' " +
+                "AND ws.kingdom_class NOT IN ('INSECTA','ARACHNIDA','ANNELIDA','GASTROPODA','BIVALVIA') AND NOT ws.toxic) " +
+                "FROM wildlife_species ws WHERE ws.species_key=?", Boolean.class, holding(trap)));
 
             int beforeEmptying = carriedFood(chronicle);
             WildlifeEncounterService.EncounterResult took = wildlife.emptyTrap(chronicle, chunk, NOON);
@@ -171,7 +177,7 @@ class ATrapKeepsWhatItCaughtIntegrationTest {
             assertTrue(sprung(trap), "and the set has given up what it held");
 
             int after = carriedFood(chronicle);
-            assertTrue(after > beforeEmptying, "something was taken");
+            assertEquals(feeds, after > beforeEmptying, "food was taken exactly when the catch gives some");
 
             // THE RETRY. Four more attempts must find nothing and create nothing.
             for (int i = 0; i < 4; i++) {
