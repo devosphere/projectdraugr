@@ -25,6 +25,29 @@ class IntentClassificationRegressionTest {
      * reading too, never fishing. The trap that stands, the #37 question, the weir looks and the owner's bare
      * "look for fish" are all left where they were.
      */
+    /**
+     * #1169: a sleeping place is a place, not an order to sleep. Chronicle 60 asked to line its sleeping place with
+     * hides and slept eight hours instead, and the fire ran out under it. Work on the bed is making the bed; a
+     * sentence that opens with sleep or rest is still that.
+     */
+    @Test
+    void workOnASleepingPlaceIsNotASleep() throws Exception {
+        for (String s : new String[]{
+                "Use the fox pelts and animal hide to line my sleeping place inside the debris hut, keeping the fur between my body and the cold ground.",
+                "insulate my sleeping place with hides",
+                "prepare my sleeping place",
+                "pad the sleeping spot with grass",
+                "line my bed with the fox pelts",
+                "mend my bedroll"})
+            assertEquals("MAKE_BED", classify(s), s);
+        for (String s : new String[]{"sleep in my sleeping place", "go to sleep", "sleep for 2 hours",
+                "lie down in my sleeping place", "bed down for the night"})
+            assertEquals("SLEEP", classify(s), s);
+        assertEquals("REST", classify("rest in my sleeping place"));
+        assertEquals("TEND_ANIMAL", classify("lay fresh bedding for the goats"), "animal litter is not my bed");
+        assertEquals("TILL_GROUND", classify("prepare the bed"), "a garden bed is still tillage");
+    }
+
     @Test
     void aTrapThatCouldBeSetIsNotATrapThatIsSet() throws Exception {
         for (String p : new String[]{
