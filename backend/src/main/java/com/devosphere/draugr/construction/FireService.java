@@ -292,7 +292,10 @@ public class FireService {
         java.util.List<java.util.Map<String,Object>> pairs = jdbc.queryForList(
             "SELECT fc.raw_item_key, fc.cooked_item_key, fc.keywords, d.display_name FROM fire_cooking fc " +
             "JOIN item_definition d ON d.item_key=fc.cooked_item_key " +
-            "ORDER BY (fc.raw_item_key <> 'raw_game_meat'), fc.raw_item_key");
+            "JOIN item_definition r ON r.item_key=fc.raw_item_key " +
+            // A FOOD before a bait (#1125): `cook something` with a fish and a few worms cooks the fish. The worm is
+            // cooked when it is named, never as the fire's own guess at what was meant.
+            "ORDER BY (fc.raw_item_key <> 'raw_game_meat'), (r.category <> 'FOOD'), fc.raw_item_key");
         String said = actionText == null ? "" : actionText.toLowerCase(java.util.Locale.ROOT);
         java.util.Map<String,Object> chosen = null;
         // Named by the player: "cook the fish" must cook the fish and not whatever else is in the pack. The

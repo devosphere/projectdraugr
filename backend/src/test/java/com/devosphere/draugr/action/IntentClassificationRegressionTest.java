@@ -5571,4 +5571,29 @@ class IntentClassificationRegressionTest {
                                      "break up the ground behind the windbreak", "till the bed", "break the ground for a garden bed"})
             assertEquals("TILL_GROUND", classify(s), s);
     }
+
+    // #1125 slice 2: each sentence was answered about something it did not name.
+    @Test void whatWasNamedIsWhatIsAnswered() throws Exception {
+        // A hut's floor is this ground; a pot is a container, and the pot inside a hut is the pot set down there.
+        assertEquals("DROP", classify("Leave my primitive spear inside the hut"));
+        assertEquals("DROP", classify("put the spear in the debris hut"));
+        assertEquals("DROP", classify("leave the clay pot inside the shelter"));
+        assertEquals("DROP", classify("store the furs in my lean-to"));
+        assertEquals("STORE", classify("put the meat in the pot"));
+        for (String s : new String[]{"set a snare inside the shelter", "keep warm inside the hut",
+                                     "rest for two hours inside the hut beside the banked fire", "sleep in the lean-to"})
+            assertNotEquals("DROP", classify(s), s);
+        // A drinking vessel is a noun; drinking from one is still drinking.
+        assertNotEquals("DRINK", classify("Bake the pot I am carrying in the hot coals, heating it gradually until the clay is hardened into a watertight drinking vessel."));
+        assertNotEquals("DRINK", classify("fire the clay into a drinking cup"));
+        assertEquals("DRINK", classify("drink from my drinking cup"));
+        assertEquals("DRINK", classify("drink the water"));
+        // My wounds are my body; my knife is a thing.
+        for (String s : new String[]{"examine my wounds", "inspect my wound", "look at my cuts", "examine my leg wound"})
+            assertEquals("SENSE_BODY", classify(s), s);
+        assertEquals("EXAMINE", classify("examine my stone knife"));
+        // A worm is cooked when it is named.
+        assertEquals("COOK_MEAT", classify("roast the earthworms over the fire"));
+        assertEquals("COOK_MEAT", classify("cook the worms on the fire"));
+    }
 }
