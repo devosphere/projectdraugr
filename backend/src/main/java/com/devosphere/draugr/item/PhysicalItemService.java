@@ -3259,9 +3259,12 @@ public class PhysicalItemService {
                 Boolean.class, floraKey, wantedDrop));
             String asked = jdbc.queryForObject(
                 "SELECT lower(display_name) FROM item_definition WHERE item_key=?", String.class, wantedDrop);
-            String instead = jdbc.queryForObject(
-                "SELECT lower(i.display_name) FROM item_definition i WHERE i.item_key=? ", String.class,
-                drops.get(0).get("item_key"));
+            // WHAT IT CARRIES, IN THE ORDER IT WOULD BE TAKEN (#1153). This named drops.get(0), the drop that
+            // sorts first, which is the same mistake #37 took out of the gather below: a hazel in winter answered
+            // "What it carries now is shed birch bark". The data was wrong too (V521 moves that bark to the birch),
+            // but the first in alphabetical order is no answer to "what is on it" even when the data is right. So it
+            // names up to three, in the order the gather prefers them: the plant's own, then food, then the rest.
+            String instead = whatThePlantCarries(floraKey, drops);
             String plant = floraKey.replace("_", " ");
             return new String[]{"FAILED", thePlantHasItAtAll
                 ? "You look the " + plant + " over, but there is no " + asked + " on it at this season. What it "
@@ -7233,6 +7236,27 @@ public class PhysicalItemService {
 
         return new String[]{"FAILED", "You cast about for what that would take, and cannot bring the thing itself to mind "
             + "clearly enough to reckon it. Name the work or the stuff of it."};
+    }
+
+    /**
+     * What a plant carries now, said in the order a gather would take it (#1153): the drops that carry the
+     * plant's own name first, then food, then the rest by name. At most three, as "hazel rod, loose bark strip
+     * and dry twig".
+     */
+    private String whatThePlantCarries(String floraKey, java.util.List<java.util.Map<String,Object>> drops) {
+        String plantWord = floraKey.contains("_") ? floraKey.substring(0, floraKey.indexOf('_')) : floraKey;
+        java.util.List<String[]> ranked = new java.util.ArrayList<>();
+        for (java.util.Map<String,Object> d : drops) {
+            String key = (String) d.get("item_key");
+            java.util.Map<String,Object> row = jdbc.queryForMap(
+                "SELECT lower(display_name) AS name, category FROM item_definition WHERE item_key=?", key);
+            int rank = key.startsWith(plantWord) ? 0 : "FOOD".equals(row.get("category")) ? 1 : 2;
+            ranked.add(new String[]{Integer.toString(rank), key, (String) row.get("name")});
+        }
+        ranked.sort(java.util.Comparator.comparing((String[] a) -> a[0]).thenComparing(a -> a[1]));
+        java.util.List<String> said = new java.util.ArrayList<>();
+        for (int i = 0; i < ranked.size() && i < 3; i++) said.add(ranked.get(i)[2]);
+        return joinAnd(said);
     }
 
     /** The bill of one named piece of work, from BOTH input tables, against what is within reach (#37). */

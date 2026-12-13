@@ -5405,4 +5405,14 @@ class IntentClassificationRegressionTest {
         assertEquals("PEN", com.devosphere.draugr.construction.ConstructionService.structureNamedIn("what does a pen take"));
         assertNull(com.devosphere.draugr.construction.ConstructionService.structureNamedIn("open the pack"), "whole words: no pen in open");
     }
+
+    /** SHED BARK IS PICKED UP, NOT STRIPPED (#1153). Shed birch bark comes off a birch now (V521), and the bark rule
+     *  claimed every sentence with "bark" in it, so it could not be asked for by its own name. */
+    @Test void shedBarkIsGatheredAndLiveBarkIsStripped() throws Exception {
+        assertEquals("GATHER_PLANT", classify("gather shed birch bark"));
+        assertEquals("GATHER_PLANT", classify("collect the shed birch bark"));
+        assertEquals("STRIP_BARK", classify("gather birch bark"), "bark off the tree is still stripped");
+        assertEquals("STRIP_BARK", classify("gather willow bark"));
+        assertEquals("STRIP_BARK", classify("strip the bark"));
+    }
 }

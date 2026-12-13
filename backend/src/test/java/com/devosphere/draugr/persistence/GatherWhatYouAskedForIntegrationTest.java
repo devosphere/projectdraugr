@@ -256,4 +256,48 @@ class GatherWhatYouAskedForIntegrationTest {
         assertFalse(said.contains("birch"),
             () -> "and never the birch bark that happens to sort first: " + r.perception());
     }
+
+    /**
+     * A HAZEL IS NOT A BIRCH (#1153). Chronicle 60, winter, on Alpine Headwater: `gather hazelnuts` answered
+     * "there is no hazelnut on it at this season. What it carries now is shed birch bark". The seasonal refusal is
+     * right; the bark was not. V116 listed shed birch bark among the hazel's drops, and the refusal named whichever
+     * drop sorted first. The bark is the birch's now (V521), and the refusal names what the hazel does carry, in
+     * the order it would be gathered.
+     */
+    @Test
+    void aWinterHazelOffersItsOwnAndShedBirchBarkComesOffABirch() {
+        java.sql.Timestamp clockWas = jdbc.queryForObject("SELECT simulated_at FROM simulation_clock WHERE id=1", java.sql.Timestamp.class);
+        UUID chronicle = awaken();
+        try {
+            jdbc.update("UPDATE simulation_clock SET simulated_at=?",
+                java.sql.Timestamp.from(java.time.Instant.parse("2026-01-15T12:00:00Z")));
+            clearGrowth(chronicle);
+            jdbc.update("UPDATE world_chunk SET biome='HIGHLAND' WHERE id=?", where(chronicle));
+            plant(chronicle, "hazel", 4);
+
+            ChronicleActionService.ActionResult nuts = actions.resolve("gather hazelnuts");
+            String said = nuts.perception().toLowerCase(java.util.Locale.ROOT);
+            assertEquals("FAILED", nuts.outcome(), () -> "no hazelnut in winter: " + nuts.perception());
+            assertTrue(said.contains("no hazelnut on it at this season"), () -> "the season is the reason: " + nuts.perception());
+            assertFalse(said.contains("birch"), () -> "a hazel carries no birch bark: " + nuts.perception());
+            assertTrue(said.contains("what it carries now is hazel rod"),
+                () -> "and what it does carry is named, its own first: " + nuts.perception());
+
+            plant(chronicle, "birch", 3);
+            int bark = owned(chronicle, "birch_bark_shed");
+            ChronicleActionService.ActionResult shed = actions.resolve("gather shed birch bark");
+            assertEquals("SUCCEEDED", shed.outcome(), () -> "a birch stands here: " + shed.perception());
+            assertTrue(owned(chronicle, "birch_bark_shed") > bark, () -> "the bark comes off the birch: " + shed.perception());
+        } finally {
+            // This test moved the clock back to January, and putting it forward again would make the shared
+            // Chronicle live through the gap: the next test met it dead of thirst. So this Chronicle's life ends
+            // here, as the tests that own one end it, and the next awaken() gets a fresh one.
+            jdbc.update("DELETE FROM equipment_attachment WHERE chronicle_id=?", chronicle);
+            jdbc.update("UPDATE world_object SET current_owner_id=NULL, current_location_id=? "
+                + "WHERE current_owner_id=? AND lifecycle_state='ACTIVE'", where(chronicle), chronicle);
+            jdbc.update("UPDATE chronicle SET life_state='DEAD', died_at=(SELECT simulated_at FROM simulation_clock WHERE id=1), "
+                + "death_cause='Test: a life ended' WHERE id=? AND life_state='LIVING'", chronicle);
+            jdbc.update("UPDATE simulation_clock SET simulated_at=? WHERE id=1", clockWas);
+        }
+    }
 }
