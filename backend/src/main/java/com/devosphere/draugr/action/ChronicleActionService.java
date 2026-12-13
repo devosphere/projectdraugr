@@ -4444,6 +4444,11 @@ public class ChronicleActionService {
         // ground instead of putting bait in the set standing on it. A lure is bait left out to draw animals
         // toward a place; bait in a trap is the trap's own. Both are wanted and they are not the same act.
         if(RESETTING_A_SET.matcher(value).find()) return Intent.RESET_TRAP;
+        // A PIT TRAP IS DUG (#1165). Live: `dig a small-game pit trap` reached SNARE (the line below says "trap" and
+        // "small"), and a snare that had already held a wildcat was emptied in its place: meat, and no pit. "Dig"
+        // was the one verb the building rule did not know, and digging is how a pit is built. Only a pit: digging
+        // makes no snare or cage, and "dig" alone (roots, clay, a latrine, a bed) is someone else's.
+        if(diggingAPitTrap(value)) return Intent.SET_TRAP;
         if((value.contains("build")||value.contains("set")||value.contains("make")||value.contains("place")||value.contains("construct")||value.contains("lay"))&&(value.contains("deadfall")||value.contains("pit trap")||value.contains("fish trap")||value.contains("cage trap")||value.contains("box trap")||value.contains("snare")||(value.contains("trap")&&!value.contains("check")))) return Intent.SET_TRAP;
         if(value.contains("lure")||value.contains("bait the")||((value.contains("leave")||value.contains("put")||value.contains("place")||value.contains("set"))&&(value.contains("bait")||value.contains("draw them")||value.contains("draw it")))) return Intent.LURE;
         // Taming by offering food, and the one case where the same words are not taming at all (#106). A keeper
@@ -7986,7 +7991,17 @@ public class ChronicleActionService {
             "SELECT EXISTS(SELECT 1 FROM placed_trap WHERE chunk_id=? AND NOT sprung)", Boolean.class, location));
     }
 
-    /** EMPTYING A SET (#1026): taking the held catch out, as distinct from looking at it or lifting it. */
+    private static final java.util.regex.Pattern DIGGING = java.util.regex.Pattern.compile(
+        "\\b(?:dig|digs|digging|dug|excavate|excavates|excavating|sink|sinking)\\b");
+    private static final java.util.regex.Pattern A_PIT_FOR_CATCHING = java.util.regex.Pattern.compile(
+        "\\bpit\\s*traps?\\b|\\btrap(?:ping)?\\s+pits?\\b|\\bpitfalls?\\b|\\bgame\\s+pits?\\b"
+      + "|\\bpits?\\b[^.;]*\\b(?:to|for|and)\\s+(?:a\\s+)?(?:trap|catch|take)\\b");
+
+    /** Whether a sentence digs a pit to catch with (#1165). Pure. */
+    static boolean diggingAPitTrap(String value) {
+        return value != null && DIGGING.matcher(value).find() && A_PIT_FOR_CATCHING.matcher(value).find();
+    }
+
     private static final java.util.regex.Pattern A_TRAP_NOUN = java.util.regex.Pattern.compile(
         "\\b(?:snares?|traps?|deadfalls?|pits?|cages?|nets?|sets?|mesh|withies)\\b");
     private static final java.util.regex.Pattern LETTING_GO = java.util.regex.Pattern.compile(
@@ -8007,6 +8022,7 @@ public class ChronicleActionService {
         return !RELEASING_THE_SET_ITSELF.matcher(value.trim()).matches();
     }
 
+    /** EMPTYING A SET (#1026): taking the held catch out, as distinct from looking at it or lifting it. */
     static boolean emptyingASet(String value) {
         return EMPTY_THE_SET.matcher(value).find()
             || (TAKE_THE_CATCH.matcher(value).find() && NAMES_A_SET.matcher(value).find());
