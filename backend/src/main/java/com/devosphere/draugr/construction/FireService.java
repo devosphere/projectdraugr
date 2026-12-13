@@ -150,21 +150,42 @@ public class FireService {
 
     /** How many lengths went on, which may be fewer than were asked for (#992). */
     public int feed(UUID chronicle, UUID location, Instant now, int wanted) {
+        return feedWith(chronicle, location, now, wanted, "dry_branch").count();
+    }
+
+    /**
+     * WHAT THE FIRE WAS GIVEN, AND WHAT STOPPED IT (#1206). Feeding took no fuel from the sentence: it burned dry
+     * branches whatever was named, and every refusal was the same line about handling a branch -- so a Chronicle
+     * with only a grass bundle and a cold pit was told of a branch it never had. The fuel named is the fuel spent
+     * (asking for grass never spends a branch), and a refusal says which of the two it was.
+     *
+     * <p>Minutes per piece: a dry branch (350 g) keeps a fire 45 minutes, as it always has. A bundle of dry grass
+     * (60 g) flares and is gone: five minutes, which is what grass on a fire is for -- catching, not keeping.
+     */
+    public enum FeedBlocker { NONE, NO_FIRE, NO_FUEL }
+    public record Fed(int count, String fuelKey, FeedBlocker blocker) { }
+    public static final java.util.Map<String, Integer> MINUTES_PER_PIECE =
+        java.util.Map.of("dry_branch", 45, "dry_grass_bundle", 5);
+
+    @Transactional
+    public Fed feedWith(UUID chronicle, UUID location, Instant now, int wanted, String fuelKey) {
+        Integer perPiece = MINUTES_PER_PIECE.get(fuelKey);
+        if (perPiece == null) throw new IllegalArgumentException("not a fuel the fire takes: " + fuelKey);
         UUID pit=activeFirePit(location);
-        if(pit==null) return 0;
+        if(pit==null) return new Fed(0, fuelKey, FeedBlocker.NO_FIRE);
         // AS MANY LENGTHS AS WERE ASKED FOR (#992). This took no count at all: "Add 2 lengths of wood to the
         // fire" put ONE branch on and said so in the singular, and the fire check afterwards reported the
         // fuel of one. A player who says two and is given one has been quietly overruled.
         int fed = 0;
         for (int i = 0; i < Math.max(1, wanted); i++) {
-            if (!items.consumeOne(chronicle, "dry_branch", now)) break;
+            if (!items.consumeOne(chronicle, fuelKey, now)) break;
             fed++;
         }
-        if (fed == 0) return 0;
+        if (fed == 0) return new Fed(0, fuelKey, FeedBlocker.NO_FUEL);
         // A fire you have just put a branch on is not banked any more, whatever it was a minute ago (#890).
         jdbc.update("UPDATE fire_state SET fuel_minutes=fuel_minutes+?,last_updated_at=?,banked=false WHERE construction_id=?",
-            45 * fed, Timestamp.from(now), pit);
-        return fed;
+            perPiece * fed, Timestamp.from(now), pit);
+        return new Fed(fed, fuelKey, FeedBlocker.NONE);
     }
     /** The active fire burning here, or null (#71). */
     private UUID activeFirePit(UUID location) {
@@ -292,7 +313,10 @@ public class FireService {
         java.util.List<java.util.Map<String,Object>> pairs = jdbc.queryForList(
             "SELECT fc.raw_item_key, fc.cooked_item_key, fc.keywords, d.display_name FROM fire_cooking fc " +
             "JOIN item_definition d ON d.item_key=fc.cooked_item_key " +
-            "ORDER BY (fc.raw_item_key <> 'raw_game_meat'), fc.raw_item_key");
+            "JOIN item_definition r ON r.item_key=fc.raw_item_key " +
+            // A FOOD before a bait (#1125): `cook something` with a fish and a few worms cooks the fish. The worm is
+            // cooked when it is named, never as the fire's own guess at what was meant.
+            "ORDER BY (fc.raw_item_key <> 'raw_game_meat'), (r.category <> 'FOOD'), fc.raw_item_key");
         String said = actionText == null ? "" : actionText.toLowerCase(java.util.Locale.ROOT);
         java.util.Map<String,Object> chosen = null;
         // Named by the player: "cook the fish" must cook the fish and not whatever else is in the pack. The

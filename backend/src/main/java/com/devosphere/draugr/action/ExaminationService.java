@@ -47,6 +47,9 @@ public class ExaminationService {
         // ground survey below, because a sentence that names something must be answered about that thing — and
         // tried AFTER the pack, so a knife in hand still beats a knife lying in the grass.
         Map<String, Object> item = resolveItem(chronicle, lower);
+        // AND WHAT LIES HERE (#1125). The refusal below says "not in the pack, not on this ground", and only the pack
+        // was ever searched: `Inspect the animal fat` with the fat lying at the Chronicle's feet was told none was here.
+        if (item == null) item = resolveGroundItem(location, lower);
         if (item == null) {
             String seen = resolveSeenThing(chronicle, location, lower);
             if (seen != null) return new String[]{"SUCCEEDED", seen};
@@ -717,6 +720,24 @@ public class ExaminationService {
                ? "It is poison — not a thing that disagrees with you, but a thing that kills, and no "
                  + "amount of cooking takes that out of it."
                : "There is nothing wrong with it; it is the plain, sound growth of this ground.")};
+    }
+
+    /** The same reading as {@link #resolveItem}, of what lies loose on this tile rather than in the pack (#1125). */
+    private Map<String, Object> resolveGroundItem(UUID location, String lower) {
+        if (location == null) return null;
+        List<Map<String, Object>> items = jdbc.queryForList(
+            "SELECT i.item_key, d.display_name, d.category, d.unit_mass_grams, i.quality_grade, i.condition_state, i.object_id, " +
+            "       i.made_by, (SELECT t.transition_type FROM object_transition t WHERE t.object_id=i.object_id " +
+            "                    ORDER BY t.occurred_at LIMIT 1) AS origin " +
+            "FROM world_object w JOIN item_instance i ON i.object_id=w.id JOIN item_definition d ON d.item_key=i.item_key " +
+            "WHERE w.current_location_id=? AND w.current_owner_id IS NULL AND w.lifecycle_state='ACTIVE' " +
+            "ORDER BY length(d.display_name) DESC", location);
+        for (Map<String, Object> it : items) {
+            String key = ((String) it.get("item_key")).replace('_', ' ');
+            String name = ((String) it.get("display_name")).toLowerCase(Locale.ROOT);
+            if (lower.contains(key) || lower.contains(name)) return it;
+        }
+        return null;
     }
 
     private Map<String, Object> resolveItem(UUID chronicle, String lower) {

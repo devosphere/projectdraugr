@@ -132,12 +132,14 @@ class TheReaderKeepsTheProductIntegrationTest {
 
     @Test
     void aReadingThatMakesSomethingElseIsRefusedAndSaysSo() throws Exception {
-        String said = "roast the earthworms over the fire";
+        // The owner's sentence was about earthworms; #1125 slice 2 (V529) gave the fire a row for them, so a river
+        // snail -- still nothing the fire's table cooks -- stands in for the reading that names another product.
+        String said = "roast the river snails over the fire";
         theReaderSays("COOK_MEAT confidence=95");
-        give("earthworm", 3);
+        give("river_snail", 3);
         ChronicleActionService.ActionResult r = actions.resolve(said);
-        assertNotEquals("COOK_MEAT", r.intent(), () -> "an earthworm is nothing the fire's table cooks: " + r.perception());
-        assertEquals(3, carried("earthworm"), "and nothing of what was named is spent by another product's handler");
+        assertNotEquals("COOK_MEAT", r.intent(), () -> "a river snail is nothing the fire's table cooks: " + r.perception());
+        assertEquals(3, carried("river_snail"), "and nothing of what was named is spent by another product's handler");
         Map<String, Object> receipt = jdbc.queryForMap(
             "SELECT candidate_key, verdict, reason_code FROM ai_procedure_receipt WHERE chronicle_id=? AND action_text=?", me, said);
         assertEquals("COOK_MEAT", receipt.get("candidate_key"), "the receipt keeps what was proposed");
