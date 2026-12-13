@@ -74,6 +74,10 @@ public class ChronicleActionService {
      * the pot down", "lay the bundle down". The drop rule held the verb and particle adjacent, so the commonest
      * English word order for it reached nothing at all.
      */
+    /** A wash that names the water the Chronicle carries (#1205): a vessel, or the carried water itself. */
+    static final java.util.regex.Pattern WASHING_WITH_CARRIED_WATER = java.util.regex.Pattern.compile(
+        "\\b(?:the|my|a)\\s+(?:[a-z-]+\\s+){0,2}(?:cup|cups|waterskin|skin|bowl|pot|jar|bucket|flask|gourd|vessel|bottle|trough)\\b"
+      + "|\\bcarried water\\b|\\bwater (?:i am carrying|i carry|i brought|i carried)\\b|\\bmy water\\b");
     private static final java.util.regex.Pattern SETS_A_THING_DOWN = java.util.regex.Pattern.compile(
         "\\b(?:put|set|lay)\\b(?:(?!\\b(?:on|in|into|under|over|through)\\b).){1,30}?\\bdown\\b",
         java.util.regex.Pattern.CASE_INSENSITIVE);
@@ -1345,7 +1349,23 @@ public class ChronicleActionService {
             // #911: the sea is no water to drink, but a body can wash in it. Soap will not lather in salt water, so it
             // is kept rather than spent. The wetting is the same as any wash, so the cold of a night sea still tells.
             else if(seaInReach(chronicle.location())){boolean soapHeld=items.hasAtLeast(chronicle.id(),"soap",1);physiology.wash(chronicle.id(),false);perception="You wade into the edge of the sea and scrub down in it. The salt water is bitterly cold and stings in every scratch, but the dirt comes away, and you come out wet through and stiff with salt."+(soapHeld?" Your soap will not raise a lather in sea water, so you keep it for fresh.":"");}
+            // WATER YOU CARRIED, WHEN YOU SAY SO (#1205). The wash looked only at the ground, so a Chronicle on a dry
+            // camp with a bark cup filled at the river was told there was no water -- and then boiled that same cup.
+            // Carried water is drinking water, so it is spent on washing only when the sentence names it ("from the
+            // cup", "with my water"); then ONE measure, from the vessel named where there is one, unboiled first,
+            // and it washes hands and face rather than a body. A plain "wash" on dry ground keeps the water.
+            else if(WASHING_WITH_CARRIED_WATER.matcher(text.toLowerCase(Locale.ROOT)).find()){
+                String[] spent=items.spendCarriedWaterToWash(chronicle.id(),text.toLowerCase(Locale.ROOT),resolvedAt);
+                if(spent==null){outcome="FAILED";perception="You tip the vessel and nothing comes: you carry no water to wash with, and the ground here is dry.";}
+                else if(spent[0]==null){outcome="FAILED";perception="The "+spent[1]+" is empty: there is no water in it to wash with, and the ground here is dry.";}
+                else{boolean soap=items.hasAtLeast(chronicle.id(),"soap",1)&&items.consumeOne(chronicle.id(),"soap",resolvedAt);
+                    physiology.washHands(chronicle.id(),soap);
+                    perception="You pour the water from the "+spent[1]+" over your hands a little at a time"+(soap?" and work the soap through it":"")
+                        +", scrubbing them and then your face. It is one measure, and it does for hands and face and no more."
+                        +("raw_water".equals(spent[0])?" It is unboiled river water: on the skin it does no harm, and none of it goes in your mouth.":"");}}
+            else if(items.bestWaterCarried(chronicle.id())!=null){outcome="FAILED";perception="There is no water here to wash in — the ground is dry, and nothing runs or stands within reach. You do carry water, but it is what you have to drink; if you mean to wash with it, say so, and a measure of it will be spent.";}
             else{outcome="FAILED";perception="You look for water to wash in, but there is none here — the ground is dry, and nothing runs or stands within reach.";} }
+
         else if (intent == Intent.WARM_BODY) { if(fireInReach(chronicle.location())){physiology.warmByFire(chronicle.id());perception="You crouch close to the fire and hold out your hands, letting its heat soak in until the chill loosens its grip.";}else{outcome="FAILED";perception="You cast about for warmth, but there is no fire burning within reach — only the cold air and colder ground.";} }
         else if (intent == Intent.DRY_BODY) { if(fireInReach(chronicle.location())||shelterInReach(chronicle.location())){physiology.dryOff(chronicle.id());perception="Out of the wet, you work the damp from your skin and clothes until you are drier than you were.";}else{outcome="FAILED";perception="You try to dry off, but with no fire and no cover here the damp only clings the harder.";} }
         else if (intent == Intent.COOL_BODY) { if(shelterInReach(chronicle.location())||waterInReach(chronicle.location())){physiology.coolOff(chronicle.id());perception="You get out of the sun and let the heat bleed off you until your head clears a little.";}else{outcome="FAILED";perception="You look for shade or water to cool in, but there is none here — the heat has nowhere to go.";} }
