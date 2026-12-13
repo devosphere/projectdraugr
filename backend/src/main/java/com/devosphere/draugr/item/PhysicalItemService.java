@@ -2815,6 +2815,57 @@ public class PhysicalItemService {
         for (int i = 0; i < max; i++) { if (!hasAtLeast(chronicle, fromKey, 1) || !consumeOne(chronicle, fromKey, at)) break; createCarriedItem(chronicle, toKey, toName, at, "PROCESSED"); n++; }
         return n;
     }
+    /**
+     * Spend ONE carried measure of water on washing (#1205), and say which: {item_key, the vessel's name}, or null
+     * when nothing carried holds water. The least valuable water goes first -- unboiled before filtered before
+     * boiled, because a wash needs none of what boiling bought -- and from a vessel the sentence names when one
+     * does. The measure is retired like any other consumption, so the same water cannot be washed with and then
+     * drunk or boiled.
+     */
+    @Transactional
+    public String[] spendCarriedWaterToWash(UUID chronicle, String lowerText, Instant at) {
+        java.util.List<java.util.Map<String,Object>> measures = jdbc.queryForList(
+            "WITH RECURSIVE carried(id) AS (SELECT id FROM world_object WHERE current_owner_id=? AND lifecycle_state='ACTIVE' " +
+            "  UNION ALL SELECT ic.item_id FROM item_containment ic JOIN carried c ON c.id=ic.container_id " +
+            "  JOIN world_object o ON o.id=ic.item_id WHERE o.lifecycle_state='ACTIVE') " +
+            "SELECT i.object_id, i.item_key, lower(COALESCE(v.display_name, 'water')) AS vessel " +
+            "FROM carried c JOIN item_instance i ON i.object_id=c.id " +
+            "LEFT JOIN item_containment ic ON ic.item_id=i.object_id LEFT JOIN world_object v ON v.id=ic.container_id " +
+            "WHERE i.item_key IN ('raw_water','filtered_water','clean_water') " +
+            "ORDER BY CASE i.item_key WHEN 'raw_water' THEN 0 WHEN 'filtered_water' THEN 1 ELSE 2 END, i.object_id", chronicle);
+        // A VESSEL NAMED IS THE ONE USED. "from the waterskin" with the skin dry must not quietly pour from the cup:
+        // the answer is that the waterskin is empty, as {null, its name}.
+        String namedVessel = jdbc.query(
+            "SELECT lower(w.display_name) FROM world_object w JOIN item_instance i ON i.object_id=w.id " +
+            "WHERE w.current_owner_id=? AND w.lifecycle_state='ACTIVE' AND i.item_key IN (" +
+            String.join(",", java.util.Collections.nCopies(WATER_VESSELS.length, "?")) + ") ORDER BY length(w.display_name) DESC",
+            rs -> { while (rs.next()) if (namesVessel(lowerText, rs.getString(1))) return rs.getString(1); return null; },
+            concat(chronicle, WATER_VESSELS));
+        if (namedVessel != null) {
+            java.util.Map<String,Object> inIt = measures.stream().filter(m -> namedVessel.equals(m.get("vessel"))).findFirst().orElse(null);
+            if (inIt == null) return new String[]{null, namedVessel};
+            measures = java.util.List.of(inIt);
+        }
+        if (measures.isEmpty()) return null;
+        java.util.Map<String,Object> chosen = measures.get(0);
+        UUID id = (UUID) chosen.get("object_id");
+        String key = (String) chosen.get("item_key");
+        retire(id, at, "CONSUMED", key);
+        return new String[]{key, (String) chosen.get("vessel")};
+    }
+
+    /** Whether the words name this vessel: its last word (cup, waterskin, bowl) as a whole word. */
+    private static boolean namesVessel(String lowerText, String vesselName) {
+        String[] words = vesselName.split("[^a-z]+");
+        return words.length > 0 && com.devosphere.draugr.narration.Words.word(lowerText, words[words.length - 1]);
+    }
+
+    private static Object[] concat(Object first, Object[] rest) {
+        Object[] all = new Object[rest.length + 1];
+        all[0] = first;
+        System.arraycopy(rest, 0, all, 1, rest.length);
+        return all;
+    }
     /** The safest water the Chronicle carries — boiled &gt; filtered &gt; raw — or null if none. */
     @Transactional(readOnly = true)
     public String bestWaterCarried(UUID chronicle) {

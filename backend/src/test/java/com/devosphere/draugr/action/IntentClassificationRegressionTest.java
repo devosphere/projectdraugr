@@ -5571,4 +5571,11 @@ class IntentClassificationRegressionTest {
                                      "break up the ground behind the windbreak", "till the bed", "break the ground for a garden bed"})
             assertEquals("TILL_GROUND", classify(s), s);
     }
+
+    // #1205: washing from a carried vessel is a wash, not a drink and not a fill.
+    @Test void washingFromTheCupIsAWash() throws Exception {
+        for (String s : new String[]{"Wash my hands with water from the cup", "wash my face with my water",
+                                     "wash my hands with water from the waterskin", "wash my hands"})
+            assertEquals("WASH", classify(s), s);
+    }
 }

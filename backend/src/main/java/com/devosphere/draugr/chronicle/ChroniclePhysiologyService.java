@@ -1110,6 +1110,14 @@ public class ChroniclePhysiologyService {
         jdbc.update("UPDATE chronicle_physiology SET hygiene_level=LEAST(100,hygiene_level+?),wetness_level=LEAST(100,wetness_level+18),stress_level=GREATEST(0,stress_level-?) WHERE chronicle_id=?", hygiene, stress, chronicleId);
         refreshBody(chronicleId);
     }
+    /** A hand-and-face wash from ONE carried measure of water (#1205): it lifts less than a wash in a stream, wets
+     *  far less, and soap still does the most of it. */
+    @Transactional
+    public void washHands(UUID chronicleId, boolean withSoap) {
+        int hygiene = withSoap ? 20 : 12;
+        jdbc.update("UPDATE chronicle_physiology SET hygiene_level=LEAST(100,hygiene_level+?),wetness_level=LEAST(100,wetness_level+4),stress_level=GREATEST(0,stress_level-2) WHERE chronicle_id=?", hygiene, chronicleId);
+        refreshBody(chronicleId);
+    }
     /** A bare-hand cover placed here (#195): a windbreak or brush screen keeps the wind off, so a fire warms
      *  better and rest out of the wind eases the body more. Not shelter — it turns no rain and has no roof. */
     private boolean windbreakAt(UUID chronicleId) {
