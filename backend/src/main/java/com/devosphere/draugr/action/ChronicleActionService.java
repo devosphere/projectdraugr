@@ -986,7 +986,7 @@ public class ChronicleActionService {
             if (strayed != null) perception += " One " + strayed.replace('_', ' ') + " is gone from the herd by morning, with no blood anywhere: only tracks"
                 + " going out across the ground, where nothing sound stood to hold them in.";
         }
-        else if (intent == Intent.GATHER_FIBER) { int askedFibre=statedCountOf(text,12,FIBRE_WORDS); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
+        else if (intent == Intent.GATHER_FIBER) { int askedFibre=statedCountOf(text,12,FIBRE_WORDS); int bundles=items.gatherPlantFiber(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+practisedFind(chronicle.id(),intent,actionId),askedFibre); outcome=bundles>0?"SUCCEEDED":"FAILED"; perception=bundles>0?"You patiently separate usable plant fiber from the living growth around you."+tally(bundles,"bundle","bundles")+shortOfWhatWasAsked(chronicle.id(),"plant_fiber",askedFibre,bundles):emptyHanded(chronicle.id(),"plant_fiber","plant fiber","You search through the growth, but leave it as it is."); gatherEffectType="PLANT_FIBER_GATHERED"; gatherPayloadKey="bundles"; gatherCount=bundles; }
         else if (intent == Intent.GATHER_STONE) {
             // A pick breaks stone out of the ground far faster than bare hands prising at it — a proper metal pick
             // (bronze/iron) quarries a real load, a knapped hammer or wooden pick rather less (#183). The metal a
@@ -994,10 +994,10 @@ public class ChronicleActionService {
             boolean metalPick = items.hasAtLeast(chronicle.id(),"bronze_pickaxe",1) || items.hasAtLeast(chronicle.id(),"iron_pickaxe",1);
             boolean stonePick = !metalPick && (items.hasAtLeast(chronicle.id(),"primitive_pickaxe",1) || items.hasAtLeast(chronicle.id(),"stone_hammer",1));
             int quarry = metalPick ? 3 : stonePick ? 1 : 0;
-            int askedStones=statedCountOf(text,12,STONE_WORDS); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
-        else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
-        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=statedCountOf(text,12,WOOD_WORDS); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id()),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
-        else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
+            int askedStones=statedCountOf(text,12,STONE_WORDS); int stones=items.gatherFieldStones(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+practisedFind(chronicle.id(),intent,actionId)+quarry,askedStones); outcome=stones>0?"SUCCEEDED":"FAILED"; perception=stones>0?(metalPick?"You drive the pick into the ground and lever out a good load of stone, far more than bare hands could win.":"You work loose a few stones from the ground and carry them with you.")+tally(stones,"stone","stones")+shortOfWhatWasAsked(chronicle.id(),"field_stone",askedStones,stones):emptyHanded(chronicle.id(),"field_stone","stones","You turn over the ground for a while, then leave it undisturbed."); gatherEffectType="FIELD_STONE_GATHERED"; gatherPayloadKey="stones"; gatherCount=stones; }
+        else if (intent == Intent.GATHER_BERRIES) { int berries=items.gatherWildBerries(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+practisedFind(chronicle.id(),intent,actionId)); outcome=berries>0?"SUCCEEDED":"FAILED"; perception=berries>0?"You gather ripe berries from the living growth."+tally(berries,"berry","berries"):emptyHanded(chronicle.id(),"wild_berries","berries","You search the low growth carefully, then let it settle back into place."); gatherEffectType="WILD_BERRIES_GATHERED"; gatherPayloadKey="berries"; gatherCount=berries; }
+        else if (intent == Intent.GATHER_BRANCHES) { int askedWood=statedCountOf(text,12,WOOD_WORDS); int branches=items.gatherDryBranches(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+practisedFind(chronicle.id(),intent,actionId),askedWood); outcome=branches>0?"SUCCEEDED":"FAILED"; perception=branches>0?(standingTreesHere(chronicle.location())?"You gather dry branches from beneath the trees.":"You work along the low scrub and the wind-broken ground, and gather what dry wood it has to give.")+tally(branches,"branch","branches")+shortOfWhatWasAsked(chronicle.id(),"dry_branch",askedWood,branches):emptyHanded(chronicle.id(),"dry_branch","dry wood",noDryWoodLeft(chronicle.id(),chronicle.location(),text)); gatherEffectType="DRY_BRANCH_GATHERED"; gatherPayloadKey="branches"; gatherCount=branches; }
+        else if (intent == Intent.GATHER_CLAY) { String digger=items.diggingTool(chronicle.id()); boolean shovel="wooden_shovel".equals(digger); boolean stick=digger!=null&&!shovel; int dig=shovel?2:(stick?1:0); int lumps=items.gatherClay(chronicle.id(),chronicle.location(),resolvedAt,gatherBonus(text,chronicle.id())+practisedFind(chronicle.id(),intent,actionId)+dig); outcome=lumps>0?"SUCCEEDED":"FAILED"; perception=lumps>0?(shovel?"You bite the shovel deep into the bank and turn out heavy lumps of wet clay by the load.":stick?"You lever the earth open with the digging stick and prise free dense lumps of wet clay.":"You work the earth with your hands and pull free dense lumps of wet clay.")+tally(lumps,"lump","lumps"):"You search the ground for workable clay, but the earth here holds nothing useful."; gatherEffectType="CLAY_GATHERED"; gatherPayloadKey="lumps"; gatherCount=lumps;
             // THE GROUND IS NOT EMPTY WHEN THE SURVEY JUST NAMED A MATERIAL ON IT (#887). This dug for a clay
             // DEPOSIT — CLAY_DEPOSIT, RIVER_BANK, WETLAND and nothing else — and answered "the earth here
             // holds nothing useful" everywhere else. But SURFACE CLAY is a catalogued mineral of grassland,
@@ -11237,6 +11237,32 @@ public class ChronicleActionService {
             : " You meant to take " + asked + "; that is all this ground had loose within reach.";
     }
 
+    /**
+     * WHAT A PRACTISED EYE FINDS THAT A NOVICE WALKS PAST (#1133 slice 2, V532). A forager who knows where the
+     * dead fall lies, which stems will part clean and which berries are ripe -- and a quarrier who can read a
+     * bank for the stone that will come out whole -- bring back more of what is THERE. Only of what is there:
+     * the extra is added to the gatherer's wish, and every gatherer still takes from the ground's own stock
+     * ({@code resources.take}), within the pack's room and within any amount the player stated, so skill can
+     * never make wood, stone or fruit that the ground does not hold.
+     *
+     * <p>How much: the profile's SUCCESS bound read as a share of an ordinary find of {@value #ORDINARY_FIND}
+     * (at mastery, a forager finds a quarter more and a quarrier fifteen percent), rounded by the action's own
+     * deterministic draw so a fraction is kept exactly in expectation and an idempotent replay finds the same.
+     * Read on competence held before this act's practice is credited; recorded as a SUCCESS receipt.
+     */
+    private int practisedFind(UUID chronicle, Intent intent, UUID actionId) {
+        String skill = skills.disciplineOf(intent.name(), null, null);
+        com.devosphere.draugr.skill.SkillPerformanceService.Effect eye = skill == null ? null
+            : performance.wiredFor(chronicle, skill, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS).orElse(null);
+        if (eye == null) return 0;
+        double expected = eye.success(0.0) * ORDINARY_FIND;
+        int found = com.devosphere.draugr.skill.SkillCurve.wholeUnits(expected, actionId, "SUCCESS");
+        performance.record(actionId, chronicle, eye, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS,
+            0.0, expected, intent.name() + ": extra sought from what the ground holds");
+        return found;
+    }
+    /** The size of an ordinary find, against which a practised eye's share is measured (#1133). */
+    static final int ORDINARY_FIND = 2;
     private int gatherBonus(String text, UUID chronicle) {
         double spec = SuccessModel.specificity(text, GATHER_SIGNALS);
         double fam = capability.familiarity(chronicle, "LOAD");
