@@ -1195,14 +1195,71 @@ public class ChroniclePhysiologyService {
      *        "Hypothermic" / "Cold" / "Comfortable". The prose must agree with the HUD, so it reads the same
      *        value through the same {@link #temperature(double)} it does.
      */
-    public record Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger, double coreTemperatureC) {
+    /**
+     * WHY A NIGHT GAVE LESS THAN IT ASKED FOR (#1126).
+     *
+     * <p>The sleep arithmetic holds the gain under three separate ceilings -- what the body's stores can
+     * support, what starvation allows, and a hundred -- and {@code heldBackByHunger} was the single boolean
+     * "the gain fell short of what was asked". Three causes wearing one answer, and the narration then said
+     * the same absolute sentence for all of them: "there is nothing in the body to mend with: sleep cannot
+     * stand in for a meal". A Chronicle who had eaten two cooked meals, whose hunger read Full, with 751
+     * kcal still in the stomach, was told to go and eat.
+     *
+     * <p>So the cap that actually bound is named here, where the numbers are, rather than guessed at by the
+     * prose.
+     */
+    public enum RestUnspent {
+        /** The night paid in full. */
+        NOTHING_HELD_IT_BACK,
+        /** The body was at or near a hundred already: there was nothing left to give it. */
+        ALREADY_RESTED,
+        /** The stores are low, but there is food in the stomach on its way to becoming stores. */
+        STILL_DIGESTING,
+        /** The stores are low and nothing is coming: this is the one the old sentence was written for. */
+        STORES_EMPTY,
+        /** Starvation has its own, lower ceiling, and it is the one biting. */
+        STARVING
+    }
+
+    public record Slept(boolean sheltered, boolean bedded, double coreTemperatureC,
+                        RestUnspent whyShort, int energyGained) {
         /** Older callers that only ever asked about the night itself. */
-        public Slept(boolean sheltered, boolean bedded) { this(sheltered, bedded, false, 37.0); }
-        public Slept(boolean sheltered, boolean bedded, boolean heldBackByHunger) {
-            this(sheltered, bedded, heldBackByHunger, 37.0);
+        public Slept(boolean sheltered, boolean bedded) {
+            this(sheltered, bedded, 37.0, RestUnspent.NOTHING_HELD_IT_BACK, 0);
         }
+        /** The question #999 asked, still answerable: was it the body and not the night that limited this? */
+        public boolean heldBackByHunger() {
+            return whyShort == RestUnspent.STORES_EMPTY || whyShort == RestUnspent.STILL_DIGESTING
+                || whyShort == RestUnspent.STARVING;
+        }
+        /** Whether the night gave anything at all, which is a different question from whether it gave enough. */
+        public boolean someRestTook() { return energyGained > 0; }
         /** The HUD's own word for the temperature this body woke at. */
         public String warmth() { return temperature(coreTemperatureC); }
+    }
+
+    /**
+     * WHICH CEILING BOUND, from the three the sleep update applies. Pure and static, so every branch can be
+     * driven in the no-database lane -- including the well-fed 99-to-100 sleep, which is a real case the old
+     * boolean reported as hunger.
+     *
+     * @param gained     what the energy level actually rose by
+     * @param asked      what the night would have given if nothing held it
+     * @param reserves   energy_reserves AFTER the sleep: the store the ceiling 20 + reserves*0.8 is read from
+     * @param starvation starvation_severity, whose own ceiling of 35 bites past 60
+     * @param stomachKcal what is still in the stomach, undigested -- food that is coming but has not arrived
+     */
+    public static RestUnspent whatTheNightCouldNotGive(int gained, int asked, double reserves, int starvation,
+                                                       double stomachKcal) {
+        if (gained >= asked) return RestUnspent.NOTHING_HELD_IT_BACK;
+        int fromStores     = 20 + (int) Math.round(reserves * 0.8);
+        int fromStarvation = starvation >= 60 ? 35 : 100;
+        // The plain hundred bound it: the body was already as rested as a body gets. Nothing to do with food.
+        if (fromStores >= 100 && fromStarvation >= 100) return RestUnspent.ALREADY_RESTED;
+        if (fromStarvation < fromStores) return RestUnspent.STARVING;
+        // The stores bound it. Whether that is a body with nothing coming or a body mid-meal is the whole of
+        // the difference between "go and eat" and "wait": one of them is advice the player can act on.
+        return stomachKcal > 0 ? RestUnspent.STILL_DIGESTING : RestUnspent.STORES_EMPTY;
     }
 
     /**
@@ -1295,8 +1352,14 @@ public class ChroniclePhysiologyService {
             drying, java.math.BigDecimal.valueOf(groundWarmth), chronicleId);
         int after = jdbc.queryForObject(
             "SELECT energy_level FROM chronicle_physiology WHERE chronicle_id=?", Integer.class, chronicleId);
-        // Held back only if the bed had more to give than the body could hold.
-        boolean hungerHeldItBack = after - before < Math.max(1, (int) Math.round(hours * 12 * recovery));
+        // WHICH of the three ceilings held the gain down, read from the body as it is now. The numbers are
+        // here; the prose should not have to infer them from a boolean.
+        int asked = Math.max(1, (int) Math.round(hours * 12 * recovery));
+        RestUnspent whyShort = jdbc.queryForObject(
+            "SELECT energy_reserves, starvation_severity, stomach_kcal FROM chronicle_physiology WHERE chronicle_id=?",
+            (rs, row) -> whatTheNightCouldNotGive(after - before, asked,
+                                                  rs.getDouble(1), rs.getInt(2), rs.getDouble(3)),
+            chronicleId);
         refreshBody(chronicleId);
         // WHAT THE BODY IS ACTUALLY AT, read AFTER the sleep has resolved (#1019). The narration had only the
         // shelter and bedding flags, so a roof overhead bought the words "warm through" whatever the body's
@@ -1304,7 +1367,7 @@ public class ChroniclePhysiologyService {
         // Hypothermic. A roof is a cause of warmth, not a measurement of it.
         double core = jdbc.queryForObject(
             "SELECT core_temperature_c FROM chronicle_physiology WHERE chronicle_id=?", Double.class, chronicleId);
-        return new Slept(safe, bed, hungerHeldItBack, core);
+        return new Slept(safe, bed, core, whyShort, after - before);
     }
     /**
      * WHERE AN INJURY LANDED (#37). The ticket's complaint was that "how is my leg" and "how are my feet"
