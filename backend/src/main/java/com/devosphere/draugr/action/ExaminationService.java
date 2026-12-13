@@ -846,9 +846,9 @@ public class ExaminationService {
         // AND WHAT IT IS AS A MEAL (#962). Same reasoning as the weapon line: V482 says what one unit of
         // every food is worth, and a player deciding whether to carry the puffball or the dried meat is
         // entitled to the difference. A handful of leaves and a block of pemmican are not one question.
-        b.append(foodLine((String) it.get("item_key")));
+        b.append(foodLine((String) it.get("item_key"), chronicle));
         if (tier >= 2) b.append(" ").append(heftLine(number(it.get("unit_mass_grams"))));
-        if (tier >= 3) b.append(" ").append(gradeLine((String) it.get("quality_grade")));
+        if (tier >= 3) b.append(" ").append(gradeLine(it));
         return b.toString();
     }
 
@@ -857,7 +857,7 @@ public class ExaminationService {
         String cat = String.valueOf(it.get("category"));
         StringBuilder b = new StringBuilder("You study the ").append(name).append(" closely. ").append(natureOf(cat));
         if (tier >= 2) b.append(" ").append(useOf(cat));
-        if (tier >= 3) b.append(" ").append(gradeLine((String) it.get("quality_grade")));
+        if (tier >= 3) b.append(" ").append(gradeLine(it));
         return b.toString();
     }
 
@@ -868,7 +868,7 @@ public class ExaminationService {
         String origin = (String) it.get("origin");
         StringBuilder b = new StringBuilder("You turn the ").append(name).append(" over, reading it for its history. ").append(originLine(origin));
         b.append(makerLine(it, chronicle));
-        if (tier >= 2) b.append(" ").append(gradeLine((String) it.get("quality_grade")));
+        if (tier >= 2) b.append(" ").append(gradeLine(it));
         b.append(modificationHistory(it.get("object_id"))).append(features(it.get("object_id")));
         if (tier >= 3) b.append(" You are as sure of this as of anything you have not seen with your own eyes.");
         return b.toString();
@@ -962,6 +962,28 @@ public class ExaminationService {
     private String heftLine(int grams) {
         return grams >= 1500 ? "It has real weight to it — a two-handed thing." : grams >= 400 ? "It sits with a solid, working heft." : "It is light in the hand.";
     }
+    /**
+     * THE GRADE, SAID OF WHAT THE THING IS (#1164). Raw meat out of a snare was told "The workmanship is sound and
+     * honest": nobody worked it. Food is graded as food -- a good piece or a poor one of its kind, which is what the
+     * grade does to it when it is eaten (FINE nourishes more, POOR and DEFECTIVE less) -- and workmanship stays the
+     * word for things that were made.
+     */
+    private static String gradeLine(Map<String, Object> it) {
+        return "FOOD".equals(String.valueOf(it.get("category")))
+            ? foodGradeLine((String) it.get("quality_grade"))
+            : gradeLine((String) it.get("quality_grade"));
+    }
+
+    static String foodGradeLine(String grade) {
+        return switch (grade == null ? "" : grade) {
+            case "FINE" -> "It is as good a piece of its kind as you will find, and will do you more good for it.";
+            case "SOUND" -> "It is an ordinary piece of its kind, neither poor nor choice.";
+            case "POOR" -> "It is a poor piece of its kind, and will do you less good than a better one.";
+            case "DEFECTIVE" -> "It is a sorry piece of its kind, and will do you a good deal less good.";
+            default -> "You cannot tell much about how good a piece of its kind it is.";
+        };
+    }
+
     private static String gradeLine(String grade) {
         return switch (grade == null ? "" : grade) {
             case "FINE" -> "The workmanship is fine — clean lines, no wasted effort.";
@@ -1104,48 +1126,89 @@ public class ExaminationService {
      * mechanical and the telling is not.
      */
     /**
-     * What a thing is as a meal, in words rather than numbers, or "" for anything that is not food (#962).
+     * What a thing is as a meal, in words rather than numbers, or "" for anything that is not food (#962, #1164).
      *
-     * <p>Said as the two decisions a person actually makes about food: how much of me will it fill, and how
-     * far will it carry me. Both are read from the catalogue -- bulk from the unit's own volume, substance
-     * from its mass and declared kilocalories against the 20.4 reserve points a day of living costs -- so
-     * the words can never drift from what eating it will do. No figure is printed.
+     * <p>Said as the two decisions a person actually makes about food: how much of me will it fill, and how far
+     * will it carry me. Bulk is read from the unit's own volume. How far it carries is the physiology's own sum
+     * ({@link com.devosphere.draugr.chronicle.ChroniclePhysiologyService#daysOfLivingIn}), not a copy of it: this
+     * read a hard-coded 2,244 kcal day long after basal upkeep was recalibrated to 1,716 (#1164), and called a
+     * third of a day "most of a day's strength". It is said for the body doing the looking -- what its gut takes
+     * up and what its fever costs -- and said to be at rest, because cold and work are spent on top of it. No
+     * figure is printed.
      */
-    private String foodLine(String itemKey) {
+    private String foodLine(String itemKey, UUID chronicle) {
         if (itemKey == null) return "";
         double[] f = jdbc.query(
             "SELECT d.unit_volume_ml, d.unit_mass_grams * fn.kcal_per_100g / 100.0, " +
-            "       d.unit_mass_grams * fn.water_percent / 100.0, fn.digestion_ml_per_hour, fn.settles_the_nerves " +
+            "       d.unit_mass_grams * fn.water_percent / 100.0, fn.digestion_ml_per_hour, fn.settles_the_nerves, " +
+            "       (SELECT count(*) FROM fire_cooking fc WHERE fc.raw_item_key = d.item_key) " +
             "  FROM item_definition d JOIN food_nourishment fn ON fn.item_key = d.item_key " +
             " WHERE d.item_key = ?",
             rs -> rs.next() ? new double[]{ rs.getDouble(1), rs.getDouble(2), rs.getDouble(3),
-                                            rs.getDouble(4), rs.getDouble(5) } : null,
+                                            rs.getDouble(4), rs.getDouble(5), rs.getDouble(6) } : null,
             itemKey);
         if (f == null) return "";
-        // A day of simply staying alive costs 20.4 reserve points at 110 kcal to the point: 2,244 kcal.
-        double daysOfLiving = f[1] / (110.0 * 20.4);
+        int[] body = chronicle == null ? null : jdbc.query(
+            "SELECT nutrition, illness_severity, core_temperature_c FROM chronicle_physiology WHERE chronicle_id = ?",
+            rs -> rs.next() ? new int[]{ rs.getInt(1), rs.getInt(2), (int) Math.round(rs.getDouble(3) * 10) } : null,
+            chronicle);
+        int nutrition = body == null ? 100 : body[0], illness = body == null ? 0 : body[1];
+        boolean chilled = body != null && body[2] > 0 && body[2] < 360;
+        double days = com.devosphere.draugr.chronicle.ChroniclePhysiologyService.daysOfLivingIn(f[1], nutrition, illness);
         double shareOfStomach = f[0] / (double) com.devosphere.draugr.chronicle.ChroniclePhysiologyService.STOMACH_CAPACITY_ML;
         StringBuilder s = new StringBuilder();
-        s.append(shareOfStomach >= 0.55 ? " It is a meal on its own, and would fill you."
+        s.append(shareOfStomach >= 0.55 ? " It is a stomachful on its own."
                : shareOfStomach >= 0.22 ? " It would make a fair helping."
                : shareOfStomach >= 0.06 ? " It is a mouthful or two, no more."
                                         : " It is barely a bite.");
-        s.append(daysOfLiving >= 0.9  ? " There is a full day of living in it."
-               : daysOfLiving >= 0.35 ? " There is real substance in it - most of a day's strength."
-               : daysOfLiving >= 0.12 ? " It carries you a few hours."
-               : daysOfLiving >= 0.02 ? " There is little in it to live on."
-                                      : " There is next to nothing in it to live on.");
+        s.append(" ").append(howFarItCarries(days));
+        s.append(qualified(days, illness, nutrition, chilled));
         // The thing that catches a forager out: bulk without substance. Say so plainly -- but not of a
         // DRINK, which never claimed to be a meal. Said of a hot infusion it read as a rebuke for
         // brewing one, and the infusion is worth having for its warmth and its water.
         boolean mostlyWater = f[0] > 0 && f[2] / f[0] >= 0.85;
-        if (shareOfStomach >= 0.22 && daysOfLiving < 0.12 && !mostlyWater)
+        if (shareOfStomach >= 0.22 && days < 0.12 && !mostlyWater)
             s.append(" It would fill the stomach and leave the body no better for it.");
         if (f[2] >= 250) s.append(" There is enough water in it to take the edge off thirst.");
         if (f[3] <= 70) s.append(" It is heavy going, and would sit in you a long while.");
         else if (f[3] >= 250) s.append(" It would pass through you almost at once.");
         if (f[4] >= 3) s.append(" Taken slowly, it would settle the mind as much as the stomach.");
+        // RAW IS SAID (#1164). The catalogue knows which foods a fire turns into something better (fire_cooking);
+        // the look-over never said so. Fresh is not said to be safe: the look cannot see that.
+        if (f[5] > 0) s.append(" It is raw. It wants a fire before it is good eating, and raw it will not keep long; "
+            + "that it looks fresh does not tell you it is safe.");
         return s.toString();
+    }
+
+    /**
+     * HOW FAR A MEAL CARRIES, IN BANDS THAT MEAN WHAT THEY SAY (#1164). Pure. A share of a day at rest:
+     * "most of a day" is past six tenths of one, not a third.
+     */
+    static String howFarItCarries(double daysOfLiving) {
+        return daysOfLiving >= 0.9  ? "There is a full day of living in it, at rest."
+             : daysOfLiving >= 0.6  ? "There is most of a day of living in it, at rest."
+             : daysOfLiving >= 0.35 ? "There is a good part of a day of living in it, at rest, but not most of one."
+             : daysOfLiving >= 0.12 ? "It carries you a few hours."
+             : daysOfLiving >= 0.02 ? "There is little in it to live on."
+                                    : "There is next to nothing in it to live on.";
+    }
+
+    /**
+     * WHAT THE BODY DOING THE LOOKING CHANGES (#1164). Pure. The band is already said for this body; this says
+     * why it is less than a well body would get, so a sick player is not told a baseline as if it were theirs.
+     */
+    static String qualified(double days, int illness, int nutrition, boolean chilled) {
+        if (days < 0.02) return "";
+        StringBuilder q = new StringBuilder();
+        if (com.devosphere.draugr.chronicle.ChroniclePhysiologyService.daysOfLivingIn(1000, nutrition, illness)
+                < 0.9 * com.devosphere.draugr.chronicle.ChroniclePhysiologyService.daysOfLivingIn(1000, 100, 0)) {
+            boolean fever = illness > 35, wasted = nutrition < 70;
+            q.append(fever && wasted ? " With the fever on you and your body poorly fed, it goes less far than it would in a well one."
+                   : fever ? " With the fever on you, it goes less far than it would in a well body."
+                   : " Your body is poorly fed and takes less from what it eats, so it goes less far than it would.");
+        }
+        if (chilled) q.append(" The cold will take its share of it before you do.");
+        return q.toString();
     }
 
     private String weaponLine(String itemKey) {
