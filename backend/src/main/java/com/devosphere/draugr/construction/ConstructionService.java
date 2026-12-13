@@ -877,6 +877,18 @@ public class ConstructionService {
         return new String[]{"SUCCEEDED", "You work over the " + name + ", setting what has weathered and worked loose back toward true. It stands the sounder for it."};
     }
 
+    private static final java.util.regex.Pattern A_BARE_TAKING_APART = java.util.regex.Pattern.compile(
+        "^\\s*(please\\s+)?(dismantle|take apart|pull down|tear down|salvage|reclaim)(\\s+(it|this|that|everything|what is here|what's here)(\\s+(apart|down))?)?\\s*[.!]*\\s*$"
+        + "|^\\s*(please\\s+)?(take|pull|tear)\\s+(it|this|that)\\s+(apart|down)\\s*[.!]*\\s*$");
+
+    /**
+     * Whether a request to take something apart names nothing in particular (#1173): "dismantle it", "tear it down",
+     * "take this apart". Only then may the one structure standing here be taken without being named. Pure.
+     */
+    static boolean namesNoOtherThing(String lower) {
+        return lower != null && A_BARE_TAKING_APART.matcher(lower).find();
+    }
+
     /**
      * Dismantle / salvage a reachable construction here (#70): the named one, else the only one. It keeps its
      * UUID and full history (marked DESTROYED with cause DISMANTLED, never deleted) and yields only a FRACTION
@@ -892,8 +904,13 @@ public class ConstructionService {
         java.util.Map<String,Object> proj = projects.stream()
             .filter(p -> com.devosphere.draugr.narration.Words.word(lower, ((String)p.get("display_name")).toLowerCase(java.util.Locale.ROOT))
                 || com.devosphere.draugr.narration.Words.names(lower, ((String)p.get("project_kind")).toLowerCase(java.util.Locale.ROOT)))
-            .findFirst().orElse(projects.size() == 1 ? projects.get(0) : null);
-        if (proj == null) return new String[]{"FAILED", "There is more than one thing built here — name the one to take apart."};
+            .findFirst().orElse(projects.size() == 1 && namesNoOtherThing(lower) ? projects.get(0) : null);
+        // A TAKING-APART IS NOT UNDONE (#1173). The lone structure here was taken whatever the words named, so any
+        // sentence that reached this act cost the only shelter there was. It is taken unnamed only when the words
+        // name nothing else to take apart ("dismantle it", "tear it down"); otherwise the player is asked.
+        if (proj == null) return new String[]{"FAILED", projects.size() == 1
+            ? "Nothing built here goes by that name. If you mean the " + ((String) projects.get(0).get("display_name")).toLowerCase(java.util.Locale.ROOT) + ", name it to take it apart."
+            : "There is more than one thing built here — name the one to take apart."};
         UUID id = (UUID) proj.get("object_id"); String name = ((String) proj.get("display_name")).toLowerCase(java.util.Locale.ROOT); String kind = (String) proj.get("project_kind");
         // WHAT COMES OUT IS WHAT WENT IN, LESS WHAT BREAKS. This was two hard-coded kinds and a `default` of one
         // dry branch, so taking apart a stone-lined lime burning pit built from ten field stones handed back a
