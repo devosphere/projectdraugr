@@ -6206,7 +6206,11 @@ public class ChronicleActionService {
         // boiling count here too, because you cannot boil snow without melting it first, and the melt below
         // carries straight on to a boil when the vessel can take the flame.
         if (FROZEN_WATER.matcher(value).find() && MELTING_IT.matcher(value).find()) return Intent.MELT_SNOW;
-        if(BOILING_WATER.matcher(value).find()||BOILING_WHAT_WAS_JUST_COLLECTED.matcher(value).find()
+        // BOILED WATER IS WATER (#1176). "Drink the boiled water" matched BOILING_WATER on its adjective, tried to
+        // boil it again, found nothing raw to boil and spent twenty minutes while the player was collapsing. Where
+        // "boiled" only says what the water is -- after a determiner or a drinking verb -- it is not asked for.
+        String boilAsked = withBoiledAsADescription(value);
+        if(BOILING_WATER.matcher(boilAsked).find()||BOILING_WHAT_WAS_JUST_COLLECTED.matcher(boilAsked).find()
            ||value.contains("boil water")||value.contains("boil the water")||value.contains("boil some water")||value.contains("heat water to a boil")||value.contains("boil it to make it safe")
            ||((value.contains("heat")||value.contains("warm"))
               &&(value.contains("the water")||value.contains("some water")||value.contains("water in the")
@@ -6222,6 +6226,9 @@ public class ChronicleActionService {
         // Slaking and quenching a thirst are drinking, and neither word contains "drink", which is the whole of
         // what the drink rule looks for (#37). Nothing else in the game is slaked or quenched.
         if(value.contains("slake")||value.contains("quench")) return Intent.DRINK;
+        // Sipping, gulping and swallowing WATER are drinking too (#1176): "sip the boiled water from the cup" was a
+        // second boil, and with the adjective read as one, it would have reached nothing at all.
+        if(SIPPING_WATER.matcher(value).find()) return Intent.DRINK;
         // Breaking a fast is eating, and the word "eat" is the whole of what the eating rule looks for (#37).
         // Placed beside its drinking twin for the same reason that one exists.
         if(value.contains("break my fast")||value.contains("breakfast")||value.contains("breaking my fast"))
@@ -9113,6 +9120,21 @@ public class ChronicleActionService {
      * reads `boil the collected water` and `boil the raw water in my cup` and does not reach across a
      * semicolon into a sentence about something else.
      */
+    private static final Pattern SIPPING_WATER = Pattern.compile(
+        "\\b(sip|sips|sipping|gulp|gulps|gulping|swallow|swallows|swallowing)\\b[a-z\\s]{0,30}?\\bwater\\b");
+
+    private static final Pattern BOILED_AS_A_DESCRIPTION = Pattern.compile(
+        "\\b(the|some|my|your|a|of|this|that|cooled|clean|drink|sip|gulp|swallow)\\s+boiled\\s+water\\b");
+
+    /**
+     * The sentence with "boiled water" read as a NOUN where it is one (#1176): "drink the boiled water", "sip some
+     * boiled water", "drink boiled water". The adjective is dropped from the copy the boiling rule reads, so it is not
+     * taken for the verb; "boil the collected water" and "I boiled water" keep theirs. Pure.
+     */
+    static String withBoiledAsADescription(String value) {
+        return value == null ? "" : BOILED_AS_A_DESCRIPTION.matcher(value).replaceAll("$1 water");
+    }
+
     private static final Pattern BOILING_WATER = Pattern.compile(
         "\\b(?:boil|boils|boiled|boiling)\\b[a-z\\s]{0,30}?\\bwater\\b");
 

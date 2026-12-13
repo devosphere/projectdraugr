@@ -5537,6 +5537,16 @@ class IntentClassificationRegressionTest {
             assertEquals("DISMANTLE", classify(s), s);
     }
 
+    // #1176: "boiled" in "drink the boiled water" says what the water is, not that it is to be boiled again.
+    @Test void boiledWaterIsWaterToDrink() throws Exception {
+        for (String s : new String[]{"drink the boiled water", "drink some boiled water", "drink boiled water",
+                                     "have a drink of the boiled water", "sip the boiled water from the cup", "gulp the water", "sip water"})
+            assertEquals("DRINK", classify(s), s);
+        for (String s : new String[]{"boil water", "boil the collected water", "boil water to drink", "boil the water and drink it", "i boiled water"})
+            assertEquals("BOIL_WATER", classify(s), s);
+        assertNotEquals("BOIL_WATER", classify("pour out the boiled water"));
+    }
+
     // #1175: "windbreak" is not breaking and "the bedding" is not a bed. The live sleep was tillage, and so was sitting.
     @Test void aWindbreakIsNotBreakingGround() throws Exception {
         assertEquals("SLEEP", classify("sleep for two hours on the bedding in the sun behind the windbreak."));
