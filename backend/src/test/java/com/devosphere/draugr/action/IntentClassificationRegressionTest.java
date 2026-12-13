@@ -5310,4 +5310,54 @@ class IntentClassificationRegressionTest {
         assertEquals("BOIL_WATER", classify("boil the water to make it safe"));
         assertEquals("COLLECT_WATER", classify("fill my waterskin at the stream"));
     }
+
+    /**
+     * A HUNT TOLD IN DETAIL IS STILL A HUNT (#1151). The reporter's three sentences, with the deer standing in
+     * for the ibex (this harness's fake catalogue does not hold one; the deer is also the animal the taming rule
+     * recognises, which makes the second case the sharper test). Before the fix the first answered EQUIP and the
+     * second TAME.
+     */
+    @Test void aHuntToldInDetailIsStillAHunt() throws Exception {
+        assertEquals("CONFRONT_WILDLIFE", classify(
+            "hunt a deer with my equipped spear, approaching from downwind and using its reach to stay clear of the antlers"),
+            "\"equipped\" describes the spear; it is not a request to equip anything");
+        assertEquals("CONFRONT_WILDLIFE", classify(
+            "Hunt a deer with the spear, approaching quietly from downwind and keeping clear of its antlers"),
+            "a quiet approach is how the hunt is done, not a taming");
+        assertEquals("CONFRONT_WILDLIFE", classify("Hunt a deer with my spear."), "the positive control");
+        assertEquals("CONFRONT_WILDLIFE", classify("stalk the lynx slowly through the reeds, holding my spear low"));
+        assertEquals("CONFRONT_WILDLIFE", classify("go hunt a hedgehog, quietly"));
+        assertEquals("CONFRONT_WILDLIFE", classify("I hunt the boar, wielding my club"));
+
+        // THE ASYMMETRY. Each rule the hunt now stands in front of must still own its own sentences.
+        assertEquals("TAME", classify("approach the deer quietly"), "a quiet approach that is not a hunt is taming");
+        assertEquals("TAME", classify("stalk the deer quietly so I can tame it"), "saying tame keeps it a taming");
+        assertEquals("EQUIP", classify("equip my spear"));
+        assertEquals("EQUIP", classify("wield the club"));
+        assertNotEquals("CONFRONT_WILDLIFE", classify("hunt for firewood"), "no animal, no fight");
+        assertNotEquals("CONFRONT_WILDLIFE", classify("hunt the ox"), "a kept beast is never hunted as game");
+        // NOT asserted here, and recorded on #1151 as remaining: `how do I hunt a deer` is a hunt today. The rule
+        // added for this ticket does not claim it (see aHuntOpensTheSentence below); the legacy hunt rule's
+        // raw contains("hunt") + "deer" always has. A question answered by doing it is its own defect.
+    }
+
+    /** The opening-verb reading itself, and the naming reading the act depends on. Pure. */
+    @Test void theOpeningVerbAndTheEquippedSpear() {
+        assertTrue(ChronicleActionService.aHuntOpensTheSentence("hunt an ibex with my equipped spear"));
+        assertTrue(ChronicleActionService.aHuntOpensTheSentence("Hunt an ibex, approaching quietly"));
+        assertTrue(ChronicleActionService.aHuntOpensTheSentence("let me stalk the elk"));
+        assertTrue(ChronicleActionService.aHuntOpensTheSentence("try to hunt a hare"));
+        assertFalse(ChronicleActionService.aHuntOpensTheSentence("approach the ibex quietly"));
+        assertFalse(ChronicleActionService.aHuntOpensTheSentence("how do I hunt an ibex"));
+        assertFalse(ChronicleActionService.aHuntOpensTheSentence("skin what I hunted"));
+        assertFalse(ChronicleActionService.aHuntOpensTheSentence(null));
+        // The act then has to find the spear the sentence named. "equipped" is where it is, not which it is.
+        assertEquals(1, com.devosphere.draugr.item.PhysicalItemService.howWellNamed(
+            "my equipped spear", "Primitive spear", "primitive_spear"),
+            "the spear in the hand answers to \"my equipped spear\"");
+        assertEquals(0, com.devosphere.draugr.item.PhysicalItemService.howWellNamed(
+            "my bronze spear", "Primitive spear", "primitive_spear"), "and the qualifier guard still holds");
+        // And a refusal echoes the thing, not where it was said to be: "a bronze spear", not "an equipped bronze spear".
+        assertEquals("bronze spear", ChronicleActionService.whatWasAskedFor("my equipped bronze spear", "spear"));
+    }
 }
