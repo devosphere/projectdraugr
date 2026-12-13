@@ -22,9 +22,14 @@ BEGIN
             RAISE EXCEPTION 'RAW: material % is not defined', it; END IF;
         IF NOT EXISTS (SELECT 1 FROM item_source WHERE item_key = it) THEN
             RAISE EXCEPTION 'RAW: material % has no item_source (undocumented collection)', it; END IF;
-        -- obtainable: a bare-hand flora_drop OR a NULL-tool mineral row
+        -- obtainable: a bare-hand flora_drop OR a NULL-tool mineral row. A drop is bare-hand when the plant needs no
+        -- tool, OR when it is a TREE and the drop itself names no tool_condition: the gather takes those by hand from
+        -- a tree the Chronicle names (acorns under an oak, shed bark at a birch's foot), and the tree's AXE_CLASS is
+        -- for its log. #1153 moved shed birch bark from the hazel to the birch, and asking only the plant's
+        -- tool_required called the birch's bark unobtainable while GatherWhatYouAskedForIntegrationTest gathered it.
         IF NOT (EXISTS (SELECT 1 FROM flora_drop fd JOIN flora_definition f ON f.flora_key = fd.flora_key
-                        WHERE fd.item_key = it AND f.tool_required IS NULL)
+                        WHERE fd.item_key = it AND (f.tool_required IS NULL
+                              OR (f.organism_type = 'TREE' AND fd.tool_condition IS NULL)))
              OR EXISTS (SELECT 1 FROM mineral_definition WHERE mineral_key = it AND tool_required IS NULL)) THEN
             RAISE EXCEPTION 'RAW: material % is not obtainable bare-hand (no NULL-tool flora_drop or mineral)', it; END IF;
         -- consumed: a material_process_input, OR one of the documented code-tinder materials
