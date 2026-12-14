@@ -4902,6 +4902,17 @@ public class PhysicalItemService {
      */
     @Transactional
     public String[] sowCrop(UUID chronicle, UUID location, Instant at) {
+        return sowCrop(chronicle, location, at, 0.0);
+    }
+
+    /**
+     *  establishedShare how much fuller than an ordinary stand this sowing will come up, from the sower's
+     *        FARMING (#1133, V535): seed set at an even depth and spacing, covered and firmed, establishes more of
+     *        itself. Stored on the stand and read at the harvest, so it is the SOWER's hand that counts, read when
+     *        the seed went in. 0 for a novice; bounded by the profile (at most 0.20 of the stand).
+     */
+    @Transactional
+    public String[] sowCrop(UUID chronicle, UUID location, Instant at, double establishedShare) {
         if (!isArable(location))
             return new String[]{"FAILED", "Grain wants open, workable ground — a grassland clearing, wooded ground you have first cleared, or the dry silt of a floodplain — and this ground is not it."};
         Integer growing = jdbc.queryForObject("SELECT COUNT(*) FROM crop_stand WHERE chunk_id=? AND harvested=false", Integer.class, location);
@@ -4914,8 +4925,9 @@ public class PhysicalItemService {
             "SELECT EXISTS(SELECT 1 FROM tilled_ground WHERE chunk_id=? AND tilled_at >= ?)",
             Boolean.class, location, java.sql.Timestamp.from(at.minus(java.time.Duration.ofDays(TILL_WINDOW_DAYS)))));
         consumeOne(chronicle, "wild_grain", at);
-        jdbc.update("INSERT INTO crop_stand (id, chunk_id, crop_key, sown_at, maturity_days, harvested, tilled) VALUES (?,?,?,?,?,false,?)",
-            UUID.randomUUID(), location, "wild_grain", java.sql.Timestamp.from(at), CROP_MATURITY_DAYS, tilled);
+        jdbc.update("INSERT INTO crop_stand (id, chunk_id, crop_key, sown_at, maturity_days, harvested, tilled, established_share) VALUES (?,?,?,?,?,false,?,?)",
+            UUID.randomUUID(), location, "wild_grain", java.sql.Timestamp.from(at), CROP_MATURITY_DAYS, tilled,
+            Math.max(0.0, Math.min(0.40, establishedShare)));
         jdbc.update("DELETE FROM tilled_ground WHERE chunk_id=?", location);
         return new String[]{"SUCCEEDED", tilled
             ? "You work the seed grain into the tilled seedbed and cover it over — the broken ground will give it a fuller root, and a fuller stand come the season's turn."
@@ -5084,7 +5096,7 @@ public class PhysicalItemService {
     @Transactional
     public String[] harvestCrop(UUID chronicle, UUID location, Instant at, java.util.function.IntUnaryOperator handling) {
         java.util.Map<String,Object> crop = jdbc.query(
-            "SELECT id, sown_at, maturity_days, tilled, grazed, (weeded_at IS NOT NULL) AS weeded, (watered_at IS NOT NULL) AS watered, birds_scared_at FROM crop_stand WHERE chunk_id=? AND harvested=false ORDER BY sown_at LIMIT 1 FOR UPDATE",
+            "SELECT id, sown_at, maturity_days, tilled, grazed, (weeded_at IS NOT NULL) AS weeded, (watered_at IS NOT NULL) AS watered, birds_scared_at, established_share FROM crop_stand WHERE chunk_id=? AND harvested=false ORDER BY sown_at LIMIT 1 FOR UPDATE",
             rs -> {
                 if (!rs.next()) return null;
                 java.util.Map<String,Object> row = new java.util.HashMap<>();
@@ -5098,6 +5110,7 @@ public class PhysicalItemService {
                 // Map.of refuses a null value, and a stand nobody scared birds off has none — which is exactly the
                 // case this reads, so the row is a HashMap.
                 row.put("birdsScaredAt", rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant());
+                row.put("established", rs.getDouble(9));
                 return row;
             }, location);
         if (crop == null) return new String[]{"FAILED", "There is no crop growing here to reap."};
@@ -5130,6 +5143,11 @@ public class PhysicalItemService {
         // nothing, so keeping bees beside a plot did exactly as much for the harvest as keeping none.
         int pollination = pollinationBonusAt(location, at);
         if (pollination >= 20) base += 2; else if (pollination >= 10) base += 1;
+        // A WELL-SOWN STAND COMES UP FULLER (#1133, V535): the sower's share, fixed when the seed went in, of the
+        // stand the ground and season have made. Rounded by a draw keyed on the stand itself, so a stand reaped twice
+        // in a replay is the same stand. It fills the stand; it does not outlast a late reaping, which still shatters.
+        double established = crop.get("established") == null ? 0.0 : (double) crop.get("established");
+        if (established > 0) base += com.devosphere.draugr.skill.SkillCurve.wholeUnits(established * base, (UUID) crop.get("id"), "SUCCESS");
         long daysLate = java.time.Duration.between(ripe, at).toDays();
         // Keeping the birds off buys back part of the clean window (#37/#165) — the shattering rule already blamed
         // them, and there was no way to do anything about it. It buys TIME, not grain: the window widens while
