@@ -3395,6 +3395,18 @@ public class PhysicalItemService {
      */
     @Transactional
     public String[] fellTree(UUID chronicle, UUID location, String actionText, Instant occurredAt) {
+        return fellTree(chronicle, location, actionText, occurredAt, lost -> lost);
+    }
+
+    /**
+     *  handling how much of the timber a poor fall would lose is actually lost in THESE hands (#1133). A tree
+     *        holds up to {@code yield_max} logs; a fall that splits the butt, hangs up in a neighbour or shatters on
+     *        rock gives less, and that shortfall is the feller's to lose or keep. It can only reduce the shortfall:
+     *        never past the tree's own most, and a young tree still gives its one pole.
+     */
+    @Transactional
+    public String[] fellTree(UUID chronicle, UUID location, String actionText, Instant occurredAt,
+                             java.util.function.IntUnaryOperator handling) {
         String named = null;
         if (actionText != null && !actionText.isBlank())
             for (String key : jdbc.queryForList("SELECT flora_key FROM flora_definition WHERE organism_type='TREE' ORDER BY length(flora_key) DESC", String.class))
@@ -3473,6 +3485,11 @@ public class PhysicalItemService {
             "SELECT cf.established_at IS NOT NULL AND cf.established_at > ?::timestamptz - make_interval(days => fd.regrowth_days) " +
             "FROM chunk_flora cf JOIN flora_definition fd ON fd.flora_key=cf.flora_key WHERE cf.chunk_id=? AND cf.flora_key=?",
             rs -> rs.next() ? rs.getBoolean(1) : Boolean.FALSE, Timestamp.from(occurredAt), location, floraKey));
+        if (!young && count < yieldMax) {
+            int wouldLose = yieldMax - count;
+            int lost = Math.max(0, Math.min(wouldLose, handling.applyAsInt(wouldLose)));
+            count = yieldMax - lost;
+        }
         if (young) count = 1;
         String logName = jdbc.queryForObject("SELECT display_name FROM item_definition WHERE item_key=?", String.class, logKey);
 

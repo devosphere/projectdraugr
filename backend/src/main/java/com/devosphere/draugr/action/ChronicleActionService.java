@@ -1028,7 +1028,7 @@ public class ChronicleActionService {
         else if (intent == Intent.GATHER_PLANT) { String[] r=items.gatherPlant(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.PLANT_TREE) { String[] r=items.plantTree(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.FORAGE_GROUND) { String[] r=items.forageGround(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.FELL_TREE) { String[] r=items.fellTree(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
+        else if (intent == Intent.FELL_TREE) { final Intent felling=intent; final UUID felledBy=actionId; String[] r=items.fellTree(chronicle.id(),chronicle.location(),text,resolvedAt,lost->handledLoss(chronicle.id(),felling,felledBy,lost)); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.COPPICE) { String[] r=items.coppice(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TILL_GROUND) { String[] r=items.tillGround(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.SOW) { String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
@@ -11264,8 +11264,8 @@ public class ChronicleActionService {
     /** The size of an ordinary find, against which a practised eye's share is measured (#1133). */
     static final int ORDINARY_FIND = 2;
     /**
-     * HOW MUCH OF AN AVOIDABLE LOSS IS LOST IN THESE HANDS (#1133 slice 3, V533). The loss is the world's -- a late
-     * stand shattering -- and only its handling is the worker's: the profile's WASTE bound says what share a master
+     * HOW MUCH OF AN AVOIDABLE LOSS IS LOST IN THESE HANDS (#1133 slices 3-4, V533-V534). The loss is the world's --
+     * a late stand shattering as it is reaped, a tree split or hung up as it falls -- and only its handling is the worker's: the profile's WASTE bound says what share a master
      * still loses (farming: 0.60). Rounded by the action's draw, read before this act's practice is credited, and
      * recorded as a WASTE receipt. A skill whose WASTE is not wired loses exactly what a novice would.
      */
