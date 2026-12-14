@@ -89,13 +89,11 @@ class PractisedInTheFieldIntegrationTest {
     }
 
     @Test
-    void theFieldSkillsAreWiredForTimeAndEffortAndNothingElseYet() {
+    void theFieldSkillsAreWiredForTimeAndEffort() {
+        // Later slices wire SUCCESS and WASTE skill by skill (V537 on); this slice owns only TIME and ENERGY.
         for (String skill : new String[]{"FISHING", "HUNTING", "TRACKING", "HUSBANDRY"}) {
-            assertEquals("{TIME,ENERGY}", jdbc.queryForObject(
-                "SELECT wired_metrics::text FROM skill_performance_profile WHERE skill_key=?", String.class, skill), skill);
-            assertEquals("PENDING", jdbc.queryForObject(
-                "SELECT status FROM skill_performance_profile WHERE skill_key=?", String.class, skill),
-                skill + " still bounds a SUCCESS that is not wired");
+            assertTrue(jdbc.queryForObject("SELECT 'TIME' = ANY (wired_metrics) AND 'ENERGY' = ANY (wired_metrics) "
+                + "FROM skill_performance_profile WHERE skill_key=?", Boolean.class, skill), skill + " wires TIME and ENERGY");
         }
     }
 

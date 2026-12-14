@@ -1160,7 +1160,15 @@ public class ChronicleActionService {
         else if (intent == Intent.BUILD_SMOKE_VENT) { String[] r=construction.buildSmokeVent(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.BUILD_STORAGE_AREA) { String[] r=construction.buildStorageArea(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.RESTORE_HABITAT) { String[] r=wildlife.restoreHabitat(chronicle.location(),30,resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.FISH) { WildlifeEncounterService.EncounterResult r=wildlife.fish(chronicle.id(),chronicle.location(),actionId,resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
+        else if (intent == Intent.FISH) {
+            // THE ANGLER'S HAND (#1134, V537): read before this act's practice is credited, applied to the chance the
+            // water, method, gear, bait and current have set, and recorded whether or not the fish takes.
+            com.devosphere.draugr.skill.SkillPerformanceService.Effect angler = performance.wiredFor(chronicle.id(),
+                skills.disciplineOf(intent.name(), null, null), com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS).orElse(null);
+            final UUID fishedBy = chronicle.id(); final UUID fishing = actionId;
+            WildlifeEncounterService.EncounterResult r=wildlife.fish(chronicle.id(),chronicle.location(),actionId,resolvedAt,text,
+                chance -> anglersChance(fishedBy, fishing, angler, chance));
+            outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.RELEASE_CATCH) { WildlifeEncounterService.EncounterResult r=wildlife.releaseTheCatch(chronicle.id(),chronicle.location(),resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.SNARE) { WildlifeEncounterService.EncounterResult r=wildlife.snare(chronicle.id(),chronicle.location(),actionId,resolvedAt); outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.RAID_NEST) { WildlifeEncounterService.EncounterResult r = wildlife.robNest(chronicle.id(), chronicle.location(), resolvedAt, actionId); outcome = r.outcome(); perception = r.narration(); }
@@ -11278,6 +11286,19 @@ public class ChronicleActionService {
      * still loses (farming: 0.60). Rounded by the action's draw, read before this act's practice is credited, and
      * recorded as a WASTE receipt. A skill whose WASTE is not wired loses exactly what a novice would.
      */
+    /**
+     * The chance a practised angler fishes at (#1134, V537): the method's own odds through the FISHING curve, in
+     * whole hundredths, recorded as a SUCCESS receipt. No effect (a novice, or SUCCESS not wired) leaves it as set.
+     */
+    private int anglersChance(UUID chronicle, UUID actionId,
+                              com.devosphere.draugr.skill.SkillPerformanceService.Effect angler, int chance) {
+        if (angler == null) return chance;
+        int practised = Math.min(Math.max(chance, 90), (int) Math.round(100 * angler.success(chance / 100.0)));
+        performance.record(actionId, chronicle, angler, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS,
+            chance / 100.0, practised / 100.0, "FISH: chance the water gives up a fish, by the method used");
+        return practised;
+    }
+
     private int handledLoss(UUID chronicle, Intent intent, UUID actionId, int wouldLose) {
         String skill = skills.disciplineOf(intent.name(), null, null);
         com.devosphere.draugr.skill.SkillPerformanceService.Effect hands = skill == null ? null
