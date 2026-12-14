@@ -3352,6 +3352,17 @@ public class WildlifeEncounterService {
      */
     @Transactional
     public EncounterResult fish(UUID chronicle, UUID chunk, UUID action, Instant at, String actionText) {
+        return fish(chronicle, chunk, action, at, actionText, chance -> chance);
+    }
+
+    /**
+     *  practised what the angler's own FISHING makes of the chance the water, the method, the gear, the bait
+     *        and the current have already set (#1134, V537): better placement and presentation of the same gear.
+     *        Applied last, just before the roll, so the attempt log records the chance actually fished at. It is
+     *        given the method's own number and never makes a take certain (no more than 90 in a hundred).
+     */
+    public EncounterResult fish(UUID chronicle, UUID chunk, UUID action, Instant at, String actionText,
+                                java.util.function.IntUnaryOperator practised) {
         String biome = jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?", String.class, chunk);
         String v = actionText.toLowerCase(java.util.Locale.ROOT);
         // THE FISH YOU NAMED IS THE FISH YOU FISH FOR (#908). `fish for crayfish with my crayfish trap` landed a
@@ -3451,6 +3462,9 @@ public class WildlifeEncounterService {
                 "DEPLETED", targeted, null, 0);
             return new EncounterResult("FAILED","The water here is fished out — it needs time to come back before it will give up anything more. Try fresh water.");
         }
+        // A PRACTISED ANGLER (#1134, V537): placement and presentation of the gear already chosen. Never below the
+        // gear's own odds, never to certainty.
+        chance = Math.max(chance, Math.min(Math.max(chance, 90), practised.applyAsInt(chance)));
         if (Math.floorMod(action.hashCode(),100) >= chance) {
             // SAY WHAT WAS WORKED (#1014). This gave one sentence to a trap, a net, a line and a weir alike —
             // "You work the water patiently, and it gives up nothing this time" — which is the narration from
