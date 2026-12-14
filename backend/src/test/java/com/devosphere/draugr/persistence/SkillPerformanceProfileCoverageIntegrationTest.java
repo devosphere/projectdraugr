@@ -76,9 +76,9 @@ class SkillPerformanceProfileCoverageIntegrationTest {
         assertRefused("UPDATE skill_performance_profile SET success_at_mastery=NULL, success_na='x' WHERE skill_key='OBSERVATION'",
             "UPDATE skill_performance_profile SET success_at_mastery=0.30, success_na=NULL WHERE skill_key='OBSERVATION'",
             "a profile that improves nothing at all");
-        assertRefused("UPDATE skill_performance_profile SET status='WIRED' WHERE skill_key='FORAGING'",
-            "UPDATE skill_performance_profile SET status='PENDING' WHERE skill_key='FORAGING'",
-            "a WIRED status while success and waste are not wired (V531)");
+        assertRefused("UPDATE skill_performance_profile SET status='WIRED' WHERE skill_key='ARCHERY'",
+            "UPDATE skill_performance_profile SET status='PENDING' WHERE skill_key='ARCHERY'",
+            "a WIRED status for a skill whose metrics are not wired (V531)");
         assertRefused("UPDATE skill_performance_profile SET wired_metrics=ARRAY['WASTE']::VARCHAR(10)[] WHERE skill_key='HAULING'",
             "UPDATE skill_performance_profile SET wired_metrics=ARRAY['TIME','ENERGY']::VARCHAR(10)[], status='WIRED' WHERE skill_key='HAULING'",
             "a wired metric the profile has no bound for");
@@ -86,19 +86,19 @@ class SkillPerformanceProfileCoverageIntegrationTest {
 
     @Test
     void onlyProficiencyDiffersAndTheExpertDoesBetter() {
-        practise("FORAGING", 0.0);
-        SkillPerformanceService.Effect novice = performance.effectFor(me, "FORAGING").orElseThrow();
-        practise("FORAGING", 0.70);
-        SkillPerformanceService.Effect expert = performance.effectFor(me, "FORAGING").orElseThrow();
+        practise("FARMING", 0.0);
+        SkillPerformanceService.Effect novice = performance.effectFor(me, "FARMING").orElseThrow();
+        practise("FARMING", 0.70);
+        SkillPerformanceService.Effect expert = performance.effectFor(me, "FARMING").orElseThrow();
         assertTrue(expert.competence() > novice.competence(), "the same body, more practice");
 
         assertTrue(expert.activeMinutes(60) < novice.activeMinutes(60), "quicker");
-        assertTrue(expert.activeMinutes(60) >= 42, "but never below the profile's floor (0.70 of 60)");
+        assertTrue(expert.activeMinutes(60) >= 45, "but never below the profile's floor (0.75 of 60)");
         assertTrue(expert.activeEnergy(10) < novice.activeEnergy(10), "less effort");
         assertTrue(expert.success(0.5) > novice.success(0.5), "more often right");
         assertTrue(expert.success(0.5) < 1, "never certain");
         assertTrue(expert.avoidableLoss(4) < novice.avoidableLoss(4), "less spoiled");
-        assertTrue(expert.avoidableLoss(4) >= 4 * 0.5 - 1e-9, "and never below the profile's floor");
+        assertTrue(expert.avoidableLoss(4) >= 4 * 0.60 - 1e-9, "and never below the profile's floor");
     }
 
     @Test

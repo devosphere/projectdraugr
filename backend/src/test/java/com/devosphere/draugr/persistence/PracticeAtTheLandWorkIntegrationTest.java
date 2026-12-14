@@ -83,13 +83,13 @@ class PracticeAtTheLandWorkIntegrationTest {
 
     @Test
     void aMetricThatIsNotWiredDoesNotAct() {
-        jdbc.update("UPDATE skill_performance_profile SET wired_metrics=ARRAY['ENERGY']::VARCHAR(10)[] WHERE skill_key='FORAGING'");
+        jdbc.update("UPDATE skill_performance_profile SET wired_metrics=ARRAY['ENERGY','SUCCESS']::VARCHAR(10)[], status='PENDING' WHERE skill_key='FORAGING'");
         try {
             ChronicleActionService.ActionResult r = asA(0.9, "gather some dry branches");
             assertEquals(25, minutesOf(r), "TIME is not wired, so the profile cannot shorten the work");
             assertTrue(receipt(r, "ENERGY", "effective") < receipt(r, "ENERGY", "baseline"), "ENERGY still is");
         } finally {
-            jdbc.update("UPDATE skill_performance_profile SET wired_metrics=ARRAY['TIME','ENERGY']::VARCHAR(10)[] WHERE skill_key='FORAGING'");
+            jdbc.update("UPDATE skill_performance_profile SET wired_metrics=ARRAY['TIME','ENERGY','SUCCESS']::VARCHAR(10)[], status='WIRED' WHERE skill_key='FORAGING'");
         }
     }
 

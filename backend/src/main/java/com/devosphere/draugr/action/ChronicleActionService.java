@@ -1031,7 +1031,16 @@ public class ChronicleActionService {
         else if (intent == Intent.FELL_TREE) { final Intent felling=intent; final UUID felledBy=actionId; String[] r=items.fellTree(chronicle.id(),chronicle.location(),text,resolvedAt,lost->handledLoss(chronicle.id(),felling,felledBy,lost)); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.COPPICE) { String[] r=items.coppice(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TILL_GROUND) { String[] r=items.tillGround(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
-        else if (intent == Intent.SOW) { String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt); outcome=r[0]; perception=r[1]; }
+        else if (intent == Intent.SOW) {
+            // THE SOWER'S HAND (#1133, V535): read now, before this act's practice is credited, and kept on the stand.
+            com.devosphere.draugr.skill.SkillPerformanceService.Effect sower = performance.wiredFor(chronicle.id(), skills.disciplineOf(intent.name(), null, null),
+                com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS).orElse(null);
+            double share = sower == null ? 0.0 : sower.success(0.0);
+            String[] r=items.sowCrop(chronicle.id(),chronicle.location(),resolvedAt,share); outcome=r[0]; perception=r[1];
+            if (sower != null && "SUCCEEDED".equals(outcome))
+                performance.record(actionId, chronicle.id(), sower, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS,
+                    0.0, share, "SOW: share by which the stand will come up fuller");
+        }
         else if (intent == Intent.HARVEST_CROP) { final Intent reaping=intent; final UUID reapedBy=actionId; String[] r=items.harvestCrop(chronicle.id(),chronicle.location(),resolvedAt,lost->handledLoss(chronicle.id(),reaping,reapedBy,lost)); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.TAKE_STOCK_OF_CAMP) perception = campStocktake(chronicle.location(), chronicle.id());
         else if (intent == Intent.READ_THE_SKY) perception = skyReading(chronicle.location(), resolvedAt);
