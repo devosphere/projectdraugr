@@ -2044,12 +2044,21 @@ public class WildlifeEncounterService {
      * many stand, and when it is fewer than asked, why. Nothing is set that was not paid for.
      */
     public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText, int asked) {
-        EncounterResult first = placeOne(chronicle, chunk, at, actionText);
+        return setTrap(chronicle, chunk, at, actionText, asked, 0.0);
+    }
+
+    /**
+     *  placement the trapper's HUNTING share of headroom (#1134, V538): the run read, the set sited across it
+     *        and the trigger tuned. Kept on each set it builds and read when the set is checked, so it is the
+     *        SETTER's hand that counts, fixed when the set went in, never re-read by whoever looks. 0 for a novice.
+     */
+    public EncounterResult setTrap(UUID chronicle, UUID chunk, Instant at, String actionText, int asked, double placement) {
+        EncounterResult first = placeOne(chronicle, chunk, at, actionText, placement);
         if (asked <= 1 || !"SUCCEEDED".equals(first.outcome())) return first;
         int placed = 1;
         EncounterResult stopped = null;
         while (placed < asked) {
-            EncounterResult next = placeOne(chronicle, chunk, at, actionText);
+            EncounterResult next = placeOne(chronicle, chunk, at, actionText, placement);
             if (!"SUCCEEDED".equals(next.outcome())) { stopped = next; break; }
             placed++;
         }
@@ -2102,7 +2111,7 @@ public class WildlifeEncounterService {
         return Math.min(made, asked);
     }
 
-    private EncounterResult placeOne(UUID chronicle, UUID chunk, Instant at, String actionText) {
+    private EncounterResult placeOne(UUID chronicle, UUID chunk, Instant at, String actionText, double placement) {
         String v = actionText.toLowerCase(java.util.Locale.ROOT);
         String kind = trapKindIn(v);
         // What this set actually cost, recorded so the lift can return it (#37, V418). Filled by `spend`,
@@ -2152,9 +2161,9 @@ public class WildlifeEncounterService {
         // A SNARE can be built three ways — two plant fibre, one pre-made loop, or wire and a trigger — so a
         // lift that guessed "plant fibre" would quietly TRANSFORM one catalogue item into another. That is
         // matter from nothing wearing a different hat.
-        jdbc.update("INSERT INTO placed_trap (object_id,chunk_id,trap_kind,set_by,set_at,baited_with,built_from) VALUES (?,?,?,?,?,?,?)",
+        jdbc.update("INSERT INTO placed_trap (object_id,chunk_id,trap_kind,set_by,set_at,baited_with,built_from,placement_share) VALUES (?,?,?,?,?,?,?,?)",
             trap, chunk, kind, chronicle, Timestamp.from(at), bait,
-            spent.isEmpty() ? null : spent.toArray(new String[0]));
+            spent.isEmpty() ? null : spent.toArray(new String[0]), Math.max(0.0, Math.min(0.40, placement)));
         jdbc.update("INSERT INTO object_transition (object_id,occurred_at,transition_type,payload) VALUES (?,?,'TRAP_SET',jsonb_build_object('kind',?))", trap, Timestamp.from(at), kind);
         if (whole != null)
             return new EncounterResult("SUCCEEDED","You lower the " + label.toLowerCase() + " into the water" + (bait != null ? ", baited," : "")
@@ -2441,7 +2450,7 @@ public class WildlifeEncounterService {
             // column was sort by it to pick the strongest. What a bait is WORTH is now what it is worth.
             "SELECT object_id,trap_kind,set_at,baited_with,built_from,holding_species, " +
             " (SELECT bp.potency FROM bait_profile bp WHERE bp.item_key=placed_trap.baited_with) AS bait_potency " +
-            " , checked_at, held_since " +
+            " , checked_at, held_since, placement_share " +
             "FROM placed_trap WHERE chunk_id=? AND NOT sprung ORDER BY set_at, object_id FOR UPDATE",
             (rs, row) -> {
                 java.util.Map<String,Object> m = new java.util.HashMap<>();
@@ -2459,6 +2468,7 @@ public class WildlifeEncounterService {
                 m.put("checked_at", checked == null ? null : checked.toInstant());
                 Timestamp heldSince = rs.getTimestamp(9);
                 m.put("held_since", heldSince == null ? null : heldSince.toInstant());
+                m.put("placement", rs.getDouble(10));
                 return m;
             }, chunk);
         if (standing.isEmpty()) {
@@ -2625,7 +2635,8 @@ public class WildlifeEncounterService {
             }
         }
         boolean baited = trap.get("bait") != null;
-        int chance = chanceOfACatch(hoursOut, baited ? ((Number) trap.getOrDefault("potency", 0)).intValue() : 0);
+        int chance = placedWell(chanceOfACatch(hoursOut, baited ? ((Number) trap.getOrDefault("potency", 0)).intValue() : 0),
+            trap.get("placement") == null ? 0.0 : ((Number) trap.get("placement")).doubleValue(), baited);
         // WHETHER IT HAS CAUGHT IS A FACT ABOUT THE TRAP, NOT ABOUT LOOKING AT IT (#1026).
         //
         // This drew on action.hashCode(), and every check is a NEW action — so each look was an independent
@@ -2956,6 +2967,17 @@ public class WildlifeEncounterService {
      * @param hoursOut    how long the set has stood since it was set or last reset
      * @param baitPotency the catalogued potency of what is in it, or 0 for a bare set
      */
+    /**
+     * A WELL-PLACED SET (#1134, V538): the setter's share of the headroom left above the standing chance, kept
+     * under the ceiling the set already has (bare or baited), so skill never makes a set certain and never lifts
+     * a bare set past what bait would. Pure, like {@link #chanceOfACatch}.
+     */
+    public static int placedWell(int chance, double placement, boolean baited) {
+        if (placement <= 0) return chance;
+        int ceiling = baited ? BAITED_CEILING : UNBAITED_CEILING;
+        return Math.max(chance, Math.min(ceiling, chance + (int) Math.round(placement * (100 - chance))));
+    }
+
     public static int chanceOfACatch(long hoursOut, int baitPotency) {
         int standing = (int) Math.min(UNBAITED_CEILING, 15 + Math.max(0, hoursOut) * 6);
         if (baitPotency <= 0) return standing;
@@ -3544,6 +3566,11 @@ public class WildlifeEncounterService {
      */
     @Transactional
     public EncounterResult snare(UUID chronicle, UUID chunk, UUID action, Instant at) {
+        return snare(chronicle, chunk, action, at, chance -> chance);
+    }
+
+    /**  practised what the snarer's HUNTING makes of the 45 in a hundred a snare across a run takes (#1134, V538). */
+    public EncounterResult snare(UUID chronicle, UUID chunk, UUID action, Instant at, java.util.function.IntUnaryOperator practised) {
         if (!items.hasAtLeast(chronicle,"plant_fiber",2) && !items.hasAtLeast(chronicle,"hazel_rod",1))
             return new EncounterResult("FAILED","You crouch over the run and find you have nothing to build a snare from.");
         String biome = jdbc.queryForObject("SELECT biome FROM world_chunk WHERE id=?", String.class, chunk);
@@ -3551,7 +3578,8 @@ public class WildlifeEncounterService {
         if (prey.isEmpty()) return new EncounterResult("FAILED","You set a snare across the run, but nothing here uses this ground.");
         if (items.hasAtLeast(chronicle,"plant_fiber",2)) { items.consumeOne(chronicle,"plant_fiber",at); items.consumeOne(chronicle,"plant_fiber",at); }
         else items.consumeOne(chronicle,"hazel_rod",at);
-        if (Math.floorMod(action.hashCode(),100) >= 45)
+        int snareChance = Math.max(45, Math.min(BAITED_CEILING, practised.applyAsInt(45)));
+        if (Math.floorMod(action.hashCode(),100) >= snareChance)
             return new EncounterResult("PARTIAL","You set the snare across a run and leave it standing. Whether anything comes to it is not yours to decide.");
         String caught = prey.get(Math.floorMod(action.hashCode(), prey.size()));
         int got = takeSpeciesDrops(chronicle, caught, at);
