@@ -1101,7 +1101,16 @@ public class ChronicleActionService {
         else if (intent == Intent.GATHER_MINERAL) { String[] r=items.gatherMineral(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.CRAFT_GARMENT) { String[] r=items.craftGarment(chronicle.id(),text,resolvedAt); outcome=r[0]; perception=r[1]; }
         else if (intent == Intent.LURE) { WildlifeEncounterService.EncounterResult r=wildlife.lure(chronicle.id(),chronicle.location(),resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
-        else if (intent == Intent.SET_TRAP) { WildlifeEncounterService.EncounterResult r=wildlife.setTrap(chronicle.id(),chronicle.location(),resolvedAt,text,setsAsked); outcome=r.outcome(); perception=r.narration(); }
+        else if (intent == Intent.SET_TRAP) {
+            // THE TRAPPER'S HAND (#1134, V538): read now, before this act's practice is credited, and kept on each set.
+            com.devosphere.draugr.skill.SkillPerformanceService.Effect trapper = performance.wiredFor(chronicle.id(),
+                skills.disciplineOf(intent.name(), null, null), com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS).orElse(null);
+            double placement = trapper == null ? 0.0 : trapper.success(0.0);
+            WildlifeEncounterService.EncounterResult r=wildlife.setTrap(chronicle.id(),chronicle.location(),resolvedAt,text,setsAsked,placement); outcome=r.outcome(); perception=r.narration();
+            if (trapper != null && "SUCCEEDED".equals(outcome))
+                performance.record(actionId, chronicle.id(), trapper, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS,
+                    0.0, placement, "SET_TRAP: share of the headroom a well-placed set takes");
+        }
         // TAKING A TRAP UP IS NOT CHECKING IT (#37, V418). `take up the snare` answered "The trap stands as you
         // left it" — the player asked to REMOVE it and was told it was still standing. Split here rather than by
         // a new intent, because the two share every word of their subject and differ only in the verb: checking
@@ -1170,7 +1179,12 @@ public class ChronicleActionService {
                 chance -> anglersChance(fishedBy, fishing, angler, chance));
             outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.RELEASE_CATCH) { WildlifeEncounterService.EncounterResult r=wildlife.releaseTheCatch(chronicle.id(),chronicle.location(),resolvedAt,text); outcome=r.outcome(); perception=r.narration(); }
-        else if (intent == Intent.SNARE) { WildlifeEncounterService.EncounterResult r=wildlife.snare(chronicle.id(),chronicle.location(),actionId,resolvedAt); outcome=r.outcome(); perception=r.narration(); }
+        else if (intent == Intent.SNARE) {
+            com.devosphere.draugr.skill.SkillPerformanceService.Effect snarer = performance.wiredFor(chronicle.id(),
+                skills.disciplineOf(intent.name(), null, null), com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS).orElse(null);
+            final UUID snaredBy = chronicle.id(); final UUID snaring = actionId;
+            WildlifeEncounterService.EncounterResult r=wildlife.snare(chronicle.id(),chronicle.location(),actionId,resolvedAt,
+                chance -> snarersChance(snaredBy, snaring, snarer, chance)); outcome=r.outcome(); perception=r.narration(); }
         else if (intent == Intent.RAID_NEST) { WildlifeEncounterService.EncounterResult r = wildlife.robNest(chronicle.id(), chronicle.location(), resolvedAt, actionId); outcome = r.outcome(); perception = r.narration(); }
         else if (intent == Intent.RAID_HIVE) { PhysicalItemService.InsectHarvest r=items.raidHive(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r.outcome(); perception=r.narration(); applyInsectHazard(chronicle.id(),r,actionId,resolvedAt); }
         else if (intent == Intent.COLLECT_INSECTS) { PhysicalItemService.InsectHarvest r=items.collectInsects(chronicle.id(),chronicle.location(),text,resolvedAt); outcome=r.outcome(); perception=r.narration(); applyInsectHazard(chronicle.id(),r,actionId,resolvedAt); }
@@ -11290,6 +11304,16 @@ public class ChronicleActionService {
      * The chance a practised angler fishes at (#1134, V537): the method's own odds through the FISHING curve, in
      * whole hundredths, recorded as a SUCCESS receipt. No effect (a novice, or SUCCESS not wired) leaves it as set.
      */
+    /** The chance a practised snarer's snare takes (#1134, V538), recorded as a SUCCESS receipt; capped as a baited set is. */
+    private int snarersChance(UUID chronicle, UUID actionId,
+                              com.devosphere.draugr.skill.SkillPerformanceService.Effect snarer, int chance) {
+        if (snarer == null) return chance;
+        int practised = WildlifeEncounterService.placedWell(chance, snarer.success(0.0), true);
+        performance.record(actionId, chronicle, snarer, com.devosphere.draugr.skill.SkillPerformanceService.Metric.SUCCESS,
+            chance / 100.0, practised / 100.0, "SNARE: chance a snare across a run takes");
+        return practised;
+    }
+
     private int anglersChance(UUID chronicle, UUID actionId,
                               com.devosphere.draugr.skill.SkillPerformanceService.Effect angler, int chance) {
         if (angler == null) return chance;
